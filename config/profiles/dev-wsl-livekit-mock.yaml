@@ -1,0 +1,45 @@
+profile: dev-wsl-livekit-mock
+runtime:
+  media_backend: livekit
+  avatar_engine: test
+  execution: wsl-processes
+accelerator:
+  required: false
+  visible_devices: none
+security:
+  internal_mtls: false
+scheduler:
+  implementation: static
+  bindings:
+    orchestrator: 127.0.0.1:50051
+    avatar: 127.0.0.1:50104
+    asr: 127.0.0.1:50101
+    llm: 127.0.0.1:50102
+    tts: 127.0.0.1:50103
+    voice_conversion: 127.0.0.1:50105
+services:
+  gateway: 127.0.0.1:8080
+  scheduler: 127.0.0.1:50052
+  session_directory: 127.0.0.1:50053
+storage:
+  realtime_url: redis://127.0.0.1:16379/0
+features:
+  voice_conversion: true
+  text_input: true
+  avatar_action: true
+  audio_reactive_motion: true
+  text_semantic_motion: true
+  recording: false
+  multi_participant: true
+  external_audio_ingress: false
+livekit:
+  ws_url: ws://127.0.0.1:7880
+  server_api_url: http://127.0.0.1:7880
+  server_config_file: .local/livekit/livekit.yaml
+  api_key_file: .local/secrets/livekit-api-key
+  api_secret_file: .local/secrets/livekit-api-secret
+auth:
+  implementation: dev-oidc
+  issuer: http://127.0.0.1:50110
+network:
+  allow_public_egress: false

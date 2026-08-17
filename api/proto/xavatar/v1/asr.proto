@@ -1,0 +1,64 @@
+syntax = "proto3";
+
+package xavatar.v1;
+
+import "xavatar/v1/common.proto";
+
+service AsrService {
+  rpc Recognize(stream AsrStreamRequest) returns (stream AsrStreamEvent);
+}
+
+message AsrStart {
+  RequestContext context = 1;
+  string stream_id = 2;
+  string language = 3;
+  AudioFormat audio_format = 4;
+}
+
+message AsrControl {
+  enum Type {
+    TYPE_UNSPECIFIED = 0;
+    CANCEL = 1;
+    END_OF_STREAM = 2;
+  }
+
+  Type type = 1;
+  string reason = 2;
+}
+
+message AsrStreamRequest {
+  oneof message {
+    AsrStart start = 1;
+    AudioChunk audio = 2;
+    AsrControl control = 3;
+  }
+}
+
+message Transcript {
+  string text = 1;
+  bool is_final = 2;
+  float confidence = 3;
+  int64 begin_ms = 4;
+  int64 end_ms = 5;
+}
+
+message SpeechBoundary {
+  enum Type {
+    TYPE_UNSPECIFIED = 0;
+    SPEECH_START = 1;
+    SPEECH_END = 2;
+  }
+
+  Type type = 1;
+  int64 at_ms = 2;
+}
+
+message AsrStreamEvent {
+  RequestContext context = 1;
+  string utterance_id = 2;
+  uint64 revision = 3;
+  oneof event {
+    Transcript transcript = 4;
+    SpeechBoundary speech_boundary = 5;
+  }
+}

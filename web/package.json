@@ -1,0 +1,7 @@
+{
+  "name": "xavatar-next-web",
+  "private": true,
+  "dependencies": {
+    "livekit-client": "2.21.0"
+  }
+}

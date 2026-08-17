@@ -1,0 +1,9 @@
+[project]
+name = "xavatar-avatar-worker"
+version = "0.1.0"
+requires-python = ">=3.12,<3.15"
+dependencies = ["aiortc>=1.13,<2", "av>=16,<18", "grpcio>=1.74,<2", "xavatar-common"]
+
+[tool.uv.sources]
+xavatar-common = { path = "../../libs/python", editable = true }
+

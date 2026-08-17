@@ -1,0 +1,11 @@
+[project]
+name = "xavatar-asr-service"
+version = "0.1.0"
+description = "Deterministic transport-independent ASR model mock core"
+requires-python = ">=3.12,<3.15"
+dependencies = []
+
+[build-system]
+requires = []
+build-backend = "setuptools.build_meta:__legacy__"
+

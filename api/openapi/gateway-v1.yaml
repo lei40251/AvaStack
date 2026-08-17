@@ -1,0 +1,587 @@
+openapi: 3.1.0
+info:
+  title: XAvatar Gateway API
+  version: 1.0.0
+  description: >-
+    Browser control-plane contract for immutable PipelineSpec sessions. Media
+    implementation is selected by the deployment profile, never by a client.
+servers:
+  - url: /
+security:
+  - bearerAuth: []
+tags:
+  - name: sessions
+  - name: session-events
+
+paths:
+  /api/v1/sessions:
+    post:
+      tags: [sessions]
+      operationId: createSession
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateSessionRequest'
+      responses:
+        '201':
+          description: Session allocated with an immutable PipelineSpec.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/PermissionDenied'
+        '409':
+          $ref: '#/components/responses/SessionStateConflict'
+        '422':
+          $ref: '#/components/responses/ModelNotSupported'
+        '429':
+          $ref: '#/components/responses/CapacityExhausted'
+
+  /api/v1/sessions/{session_id}:
+    parameters:
+      - $ref: '#/components/parameters/SessionId'
+    get:
+      tags: [sessions]
+      operationId: getSession
+      responses:
+        '200':
+          description: Current session record and media descriptor.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/PermissionDenied'
+        '404':
+          $ref: '#/components/responses/SessionNotFound'
+    delete:
+      tags: [sessions]
+      operationId: deleteSession
+      description: Idempotently starts termination; completed tombstones return 204.
+      responses:
+        '202':
+          description: Termination accepted and cleanup is asynchronous.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        '204':
+          description: Session is already terminated.
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/PermissionDenied'
+        '404':
+          $ref: '#/components/responses/SessionNotFound'
+        '409':
+          $ref: '#/components/responses/SessionStateConflict'
+
+  /api/v1/sessions/{session_id}/webrtc/offer:
+    parameters:
+      - $ref: '#/components/parameters/SessionId'
+    post:
+      tags: [sessions]
+      operationId: negotiateWebRtcOffer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WebRtcOffer'
+      responses:
+        '200':
+          description: WebRTC SDP answer.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebRtcAnswer'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/PermissionDenied'
+        '404':
+          $ref: '#/components/responses/SessionNotFound'
+        '409':
+          $ref: '#/components/responses/SessionStateConflict'
+
+  /api/v1/sessions/{session_id}/events:
+    parameters:
+      - $ref: '#/components/parameters/SessionId'
+    post:
+      tags: [session-events]
+      operationId: submitSessionEvent
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SessionEventRequest'
+      responses:
+        '202':
+          description: Event accepted for asynchronous processing.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EventAccepted'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/PermissionDenied'
+        '404':
+          $ref: '#/components/responses/SessionNotFound'
+
+        '409':
+          $ref: '#/components/responses/SessionStateConflict'
+        '422':
+          $ref: '#/components/responses/UnsupportedAction'
+    get:
+      tags: [session-events]
+      operationId: streamSessionEvents
+      parameters:
+        - $ref: '#/components/parameters/LastEventId'
+      responses:
+        '200':
+          description: Reconnectable server-sent event stream.
+          content:
+            text/event-stream:
+              schema:
+                $ref: '#/components/schemas/SseEvent'
+              examples:
+                sessionState:
+                  value: >-
+                    event: session.state\ndata: {"event_id":42,"session_id":"0198...","generation":1}
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/PermissionDenied'
+        '404':
+          $ref: '#/components/responses/SessionNotFound'
+
+  /api/v1/sessions/{session_id}/participants/token:
+    parameters:
+      - $ref: '#/components/parameters/SessionId'
+    post:
+      tags: [sessions]
+      operationId: issueParticipantToken
+      description: Issues a short-lived controller or viewer token for a LiveKit Session.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ParticipantTokenRequest'
+      responses:
+        '200':
+          description: Role-scoped LiveKit room credential.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ParticipantToken'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/PermissionDenied'
+        '404':
+          $ref: '#/components/responses/SessionNotFound'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema:
+        type: string
+        minLength: 1
+    SessionId:
+      name: session_id
+      in: path
+      required: true
+      schema:
+        type: string
+        minLength: 1
+    LastEventId:
+      name: Last-Event-ID
+      in: header
+      required: false
+      schema:
+        type: integer
+        format: int64
+        minimum: 0
+
+  responses:
+    InvalidRequest:
+      description: Input or immutable PipelineSpec validation failed.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    Unauthenticated:
+      description: Authentication is missing or invalid.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    PermissionDenied:
+      description: Caller is not authorized for the tenant or session.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    SessionNotFound:
+      description: No session is visible to this tenant.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    SessionStateConflict:
+      description: Session version or lifecycle state conflicts with the request.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    ModelNotSupported:
+      description: The selected role/profile cannot support this PipelineSpec.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    UnsupportedAction:
+      description: Avatar capability, allowlist, or action limits rejected the action.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    CapacityExhausted:
+      description: No eligible capacity is available; honor retry_after_ms.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+
+  schemas:
+    ParticipantTokenRequest:
+      type: object
+      additionalProperties: false
+      required: [role]
+      properties:
+        role:
+          type: string
+          enum: [controller, viewer]
+        identity:
+          type: string
+          minLength: 1
+          maxLength: 128
+    ParticipantToken:
+      type: object
+      additionalProperties: false
+      required: [ws_url, room_name, participant_identity, participant_token, role, expires_in_seconds]
+      properties:
+        ws_url: {type: string}
+        room_name: {type: string}
+        participant_identity: {type: string}
+        participant_token: {type: string}
+        role: {type: string, enum: [controller, viewer]}
+        expires_in_seconds: {type: integer, minimum: 1}
+    PipelineSpec:
+      type: object
+      additionalProperties: false
+      x-xavatar-allowed-combinations:
+        - [live_audio, bypass, passthrough]
+        - [live_audio, bypass, voice_conversion]
+        - [text, bypass, tts]
+        - [live_audio, llm_chat, tts]
+        - [text, llm_chat, tts]
+      required:
+        - input_mode
+        - conversation_mode
+        - speech_output_mode
+        - motion_mode
+      properties:
+        input_mode:
+          type: string
+          enum: [live_audio, text, external_audio]
+        conversation_mode:
+          type: string
+          enum: [bypass, llm_chat]
+        speech_output_mode:
+          type: string
+          enum: [passthrough, voice_conversion, tts]
+        motion_mode:
+          type: string
+          enum: [manual, audio_reactive, text_semantic, hybrid]
+        voice_id:
+          type: string
+        voice_conversion_profile_id:
+          type: string
+
+    ClientCapabilities:
+      type: object
+      additionalProperties: false
+      properties:
+        webrtc:
+          type: boolean
+        video_codecs:
+          type: array
+          items: {type: string}
+        audio_codecs:
+          type: array
+          items: {type: string}
+
+    CreateSessionRequest:
+      type: object
+      additionalProperties: false
+      required: [character_id, source_type, pipeline, client_capabilities]
+      properties:
+        character_id:
+          type: string
+          minLength: 1
+        language:
+          type: string
+        source_type:
+          type: string
+          enum: [browser, service]
+        pipeline:
+          $ref: '#/components/schemas/PipelineSpec'
+        client_capabilities:
+          $ref: '#/components/schemas/ClientCapabilities'
+
+    MediaDescriptor:
+      type: object
+      additionalProperties: false
+      required: [transport]
+      properties:
+        transport:
+          type: string
+          enum: [aiortc-direct, livekit-room]
+        offer_url:
+          type: string
+        ice_servers:
+          type: array
+          items:
+            $ref: '#/components/schemas/IceServer'
+        ws_url:
+          type: string
+        room_name:
+          type: string
+        participant_token:
+          type: string
+          writeOnly: true
+        recording:
+          type: object
+          additionalProperties: false
+          properties:
+            enabled: {type: boolean}
+
+    IceServer:
+      type: object
+      additionalProperties: false
+      required: [urls]
+      properties:
+        urls:
+          type: array
+          items: {type: string}
+        username: {type: string}
+        credential:
+          type: string
+          writeOnly: true
+
+    Avatar:
+      type: object
+      additionalProperties: false
+      required: [engine, capabilities]
+      properties:
+        engine: {type: string}
+        capabilities:
+          type: array
+          items: {type: string}
+
+    Session:
+      type: object
+      additionalProperties: false
+      required: [session_id, pipeline, status, generation, media, avatar]
+      properties:
+        session_id: {type: string}
+        pipeline:
+          $ref: '#/components/schemas/PipelineSpec'
+        status:
+          type: string
+          enum: [ALLOCATING, ALLOCATED, CONNECTING, ACTIVE, RECONNECTING, TERMINATING, TERMINATED, FAILED]
+        generation:
+          type: integer
+          format: int64
+          minimum: 1
+        expires_at:
+          type: string
+          format: date-time
+        media:
+          $ref: '#/components/schemas/MediaDescriptor'
+        avatar:
+          $ref: '#/components/schemas/Avatar'
+
+    WebRtcOffer:
+      type: object
+      additionalProperties: false
+      required: [type, sdp]
+      properties:
+        type:
+          type: string
+          enum: [offer]
+        sdp: {type: string}
+        ice_restart: {type: boolean}
+
+    WebRtcAnswer:
+      type: object
+      additionalProperties: false
+      required: [type, sdp]
+      properties:
+        type:
+          type: string
+          enum: [answer]
+        sdp: {type: string}
+
+    AvatarAction:
+      type: object
+      additionalProperties: false
+      required: [action_id, channel, name, intensity, duration_ms, interrupt_policy]
+      properties:
+        action_id: {type: string, minLength: 1}
+        channel:
+          type: string
+          enum: [gesture, expression, gaze, posture]
+        name: {type: string, minLength: 1}
+        intensity: {type: number, format: float, minimum: 0, maximum: 1}
+        start_at_media_timestamp_samples:
+          type: integer
+          format: int64
+          minimum: 0
+        media_timebase_hz:
+          type: integer
+          minimum: 1
+        duration_ms:
+          type: integer
+          minimum: 1
+          maximum: 60000
+        blend_in_ms: {type: integer, minimum: 0, maximum: 60000}
+        blend_out_ms: {type: integer, minimum: 0, maximum: 60000}
+        interrupt_policy:
+          type: string
+          enum: [replace, queue, blend, ignore_if_busy]
+
+    InterruptEvent:
+      type: object
+      additionalProperties: false
+      required: [event, client_event_id]
+      properties:
+        event: {const: INTERRUPT}
+        client_event_id: {type: string, minLength: 1}
+
+    TextInputEvent:
+      type: object
+      additionalProperties: false
+      required: [event, client_event_id, text]
+      properties:
+        event: {const: TEXT_INPUT}
+        client_event_id: {type: string, minLength: 1}
+        text: {type: string, minLength: 1}
+
+    AvatarActionEvent:
+      type: object
+      additionalProperties: false
+      required: [event, client_event_id, action]
+      properties:
+        event: {const: AVATAR_ACTION}
+        client_event_id: {type: string, minLength: 1}
+        action:
+          $ref: '#/components/schemas/AvatarAction'
+
+    SessionEventRequest:
+      oneOf:
+        - $ref: '#/components/schemas/InterruptEvent'
+        - $ref: '#/components/schemas/TextInputEvent'
+        - $ref: '#/components/schemas/AvatarActionEvent'
+      discriminator:
+        propertyName: event
+        mapping:
+          INTERRUPT: '#/components/schemas/InterruptEvent'
+          TEXT_INPUT: '#/components/schemas/TextInputEvent'
+          AVATAR_ACTION: '#/components/schemas/AvatarActionEvent'
+
+    EventAccepted:
+      type: object
+      additionalProperties: false
+      required: [client_event_id, accepted]
+      properties:
+        client_event_id: {type: string}
+        accepted: {const: true}
+
+    SseEvent:
+      type: object
+      additionalProperties: false
+      required: [event_id, session_id, generation, server_time, type, payload]
+      properties:
+        event_id:
+          type: integer
+          format: int64
+          minimum: 1
+        session_id: {type: string}
+        generation:
+          type: integer
+          format: int64
+          minimum: 1
+        server_time:
+          type: string
+          format: date-time
+        type:
+          type: string
+          enum: [session.state, action.ack, action.rejected, action.completed, error, session.ended, turn.state, interrupt.ack, asr.partial, asr.final, voice_conversion.state, session.snapshot]
+        payload:
+          type: object
+          additionalProperties: true
+
+    Error:
+      type: object
+      additionalProperties: false
+      required: [code, message, request_id, retryable, retry_after_ms, details]
+      properties:
+        code:
+          type: string
+          enum: [INVALID_REQUEST, UNAUTHENTICATED, PERMISSION_DENIED, SESSION_NOT_FOUND, SESSION_STATE_CONFLICT, MODEL_NOT_SUPPORTED, UNSUPPORTED_ACTION, SESSION_CAPACITY_EXHAUSTED, DEADLINE_EXCEEDED, UPSTREAM_UNAVAILABLE, LEASE_EXPIRED, INTERNAL_ERROR, FEATURE_DISABLED]
+        message: {type: string}
+        request_id: {type: string}
+        retryable: {type: boolean}
+        retry_after_ms:
+          type: integer
+          minimum: 0
+        details:
+          type: object
+          additionalProperties: true
+
+    ErrorEnvelope:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          $ref: '#/components/schemas/Error'

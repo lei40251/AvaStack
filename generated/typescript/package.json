@@ -1,0 +1,8 @@
+{
+  "name": "@xavatar/gateway-client",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": "./gateway.ts"
+}
+

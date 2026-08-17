@@ -1,0 +1,109 @@
+syntax = "proto3";
+
+package xavatar.v1;
+
+import "google/protobuf/empty.proto";
+import "xavatar/v1/common.proto";
+
+service ResourceSchedulerService {
+  rpc AcquireResources(AcquireResourcesRequest) returns (ResourceBindings);
+  rpc RenewLease(RenewLeaseRequest) returns (Lease);
+  rpc ReleaseLease(ReleaseLeaseRequest) returns (google.protobuf.Empty);
+  rpc RegisterInstance(RegisterInstanceRequest) returns (InstanceRegistration);
+  rpc Heartbeat(HeartbeatRequest) returns (HeartbeatResponse);
+  rpc BeginDrain(BeginDrainRequest) returns (google.protobuf.Empty);
+}
+
+enum ResourceKind {
+  RESOURCE_KIND_UNSPECIFIED = 0;
+  RESOURCE_KIND_ORCHESTRATOR = 1;
+  RESOURCE_KIND_AVATAR = 2;
+  RESOURCE_KIND_ASR = 3;
+  RESOURCE_KIND_LLM = 4;
+  RESOURCE_KIND_TTS = 5;
+  RESOURCE_KIND_VOICE_CONVERSION = 6;
+}
+
+message ResourceRequirement {
+  ResourceKind kind = 1;
+  string model_group = 2;
+  map<string, string> capabilities = 3;
+}
+
+message BoundResource {
+  ResourceKind kind = 1;
+  InstanceEndpoint endpoint = 2;
+}
+
+message ResourceBindings {
+  string lease_id = 1;
+  int64 expires_unix_ms = 2;
+  LeaseScope scope = 3;
+  string scope_id = 4;
+  repeated BoundResource resources = 5;
+  string owner_instance_id = 6;
+  uint64 owner_epoch = 7;
+}
+
+message AcquireResourcesRequest {
+  RequestContext context = 1;
+  LeaseScope scope = 2;
+  string scope_id = 3;
+  repeated ResourceRequirement requirements = 4;
+  string requirement_hash = 5;
+  string idempotency_key = 6;
+  string tenant_id = 7;
+}
+
+message RenewLeaseRequest {
+  RequestContext context = 1;
+  string lease_id = 2;
+  string owner_instance_id = 3;
+  uint64 owner_epoch = 4;
+}
+
+message ReleaseLeaseRequest {
+  RequestContext context = 1;
+  string lease_id = 2;
+}
+
+message InstanceRegistration {
+  string instance_id = 1;
+  string service = 2;
+  string endpoint = 3;
+  string model_id = 4;
+  string model_version = 5;
+  map<string, string> capabilities = 6;
+  uint32 max_concurrent_streams = 7;
+  uint32 current_concurrent_streams = 8;
+  bool draining = 9;
+  string last_error = 10;
+  uint64 owner_epoch = 11;
+}
+
+message RegisterInstanceRequest {
+  RequestContext context = 1;
+  InstanceRegistration registration = 2;
+}
+
+message HeartbeatRequest {
+  RequestContext context = 1;
+  string instance_id = 2;
+  string endpoint = 3;
+  uint64 owner_epoch = 4;
+  uint32 current_concurrent_streams = 5;
+  bool draining = 6;
+  string last_error = 7;
+}
+
+message HeartbeatResponse {
+  bool accepted = 1;
+  int64 expires_unix_ms = 2;
+  bool draining = 3;
+}
+
+message BeginDrainRequest {
+  RequestContext context = 1;
+  string instance_id = 2;
+  uint32 grace_period_seconds = 3;
+}

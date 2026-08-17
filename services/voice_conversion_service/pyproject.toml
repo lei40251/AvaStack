@@ -1,0 +1,11 @@
+[project]
+name = "xavatar-voice-conversion-service"
+version = "0.1.0"
+description = "Deterministic transport-independent voice conversion model mock core"
+requires-python = ">=3.12,<3.15"
+dependencies = []
+
+[build-system]
+requires = []
+build-backend = "setuptools.build_meta:__legacy__"
+

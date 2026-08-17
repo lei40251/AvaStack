@@ -1,0 +1,14 @@
+version: v2
+
+# The generated tree is intentionally kept out of source control as a set of
+# hand-written stubs.  Run `buf generate api` with the pinned remote plugins in
+# an environment that has the Buf plugin cache populated.
+plugins:
+  - remote: buf.build/protocolbuffers/python
+    out: ../generated/python
+    opt:
+      - paths=source_relative
+  - remote: buf.build/grpc/python
+    out: ../generated/python
+    opt:
+      - paths=source_relative

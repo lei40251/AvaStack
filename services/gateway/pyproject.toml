@@ -1,0 +1,15 @@
+[project]
+name = "xavatar-gateway"
+version = "0.1.0"
+requires-python = ">=3.12,<3.15"
+dependencies = [
+  "fastapi>=0.116,<1",
+  "grpcio>=1.74,<2",
+  "pydantic>=2.11,<3",
+  "uvicorn>=0.35,<1",
+  "xavatar-common",
+]
+
+[tool.uv.sources]
+xavatar-common = { path = "../../libs/python", editable = true }
+

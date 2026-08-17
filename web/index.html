@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark light" />
+    <title>XAvatar Next · M1 Console</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <main>
+      <header>
+        <div>
+          <p class="eyebrow">XAVATAR NEXT / M1</p>
+          <h1>实时数字人开发控制台</h1>
+          <p class="lede">本机无 GPU Mock · FastAPI · gRPC · aiortc / LiveKit</p>
+        </div>
+        <div class="header-status">
+          <button id="themeToggle" class="theme-toggle" aria-label="切换浅色模式" aria-pressed="false">浅色模式</button>
+          <div id="systemBadge" class="badge" data-state="idle">系统检测中</div>
+          <div id="connectionBadge" class="badge" data-state="idle">媒体未连接</div>
+        </div>
+      </header>
+
+      <section class="health panel" aria-labelledby="healthTitle">
+        <div class="section-title compact">
+          <span>00</span>
+          <h2 id="healthTitle">服务健康</h2>
+          <p id="healthSummary" class="section-summary">等待第一次检测</p>
+          <label class="toggle"><input id="healthAuto" type="checkbox" checked /> 自动刷新</label>
+          <button id="refreshHealthButton" class="text-button">立即刷新</button>
+        </div>
+        <div id="healthGrid" class="health-grid" aria-live="polite"></div>
+      </section>
+
+      <section class="stage" aria-label="数字人视频舞台">
+        <video id="avatarVideo" autoplay playsinline></video>
+        <audio id="avatarAudio" autoplay></audio>
+        <div id="emptyStage" class="empty-stage">
+          <span class="orb"></span>
+          <strong>等待 WebRTC 媒体</strong>
+          <small>创建会话并连接后显示 640 × 360 测试数字人</small>
+        </div>
+        <div class="media-meta">
+          <span id="sessionLabel">Session —</span>
+          <span id="generationLabel">Generation —</span>
+        </div>
+      </section>
+
+      <section class="workspace">
+        <div class="controls panel">
+          <div class="section-title">
+            <span>01</span>
+            <h2>会话与媒体</h2>
+          </div>
+          <label>
+            Pipeline
+            <select id="pipelinePreset">
+              <option value="text-ai">文本 AI 对话 · LLM + TTS</option>
+              <option value="text-bypass">文本播报 · TTS</option>
+              <option value="live-ai">实时语音对话 · ASR + LLM + TTS</option>
+              <option value="live-direct">原声直驱</option>
+              <option value="live-vc">实时变声</option>
+            </select>
+          </label>
+          <div class="button-grid">
+            <button id="createButton" class="primary">创建会话</button>
+            <button id="connectButton" disabled>连接 WebRTC</button>
+            <button id="closeButton" disabled>关闭会话</button>
+          </div>
+          <p id="micStatus" class="hint">麦克风仅在实时语音 Pipeline 中请求。</p>
+
+          <div class="session-diagnostics" aria-live="polite">
+            <div><span>Profile</span><strong id="profileValue">—</strong></div>
+            <div><span>Transport</span><strong id="transportValue">—</strong></div>
+            <div><span>Session status</span><strong id="sessionStatusValue">—</strong></div>
+            <div><span>Participant</span><strong id="participantValue">—</strong></div>
+          </div>
+          <div class="button-grid secondary-actions">
+            <button id="copySessionButton" disabled>复制 Session ID</button>
+            <button id="querySessionButton" disabled>刷新 Session</button>
+            <button id="viewerTokenButton" disabled>创建 Viewer Token</button>
+          </div>
+
+          <div class="section-title spaced">
+            <span>02</span>
+            <h2>文本与动作</h2>
+          </div>
+          <label>
+            文本输入
+            <textarea id="textInput" rows="3">你好，请介绍一下 XAvatar Next。</textarea>
+          </label>
+          <div class="button-grid">
+            <button id="sendTextButton" disabled class="primary">发送文本</button>
+            <button id="waveButton" disabled>挥手</button>
+            <button id="interruptButton" disabled>打断</button>
+          </div>
+        </div>
+
+        <div class="events panel">
+          <div class="section-title">
+            <span>03</span>
+            <h2>实时事件</h2>
+            <input id="eventFilter" class="event-filter" type="search" placeholder="过滤事件" aria-label="过滤事件" />
+            <button id="exportEventsButton" class="text-button">导出</button>
+            <button id="clearEventsButton" class="text-button">清空</button>
+          </div>
+          <ol id="eventList" aria-live="polite"></ol>
+        </div>
+      </section>
+    </main>
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

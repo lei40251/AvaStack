@@ -1,0 +1,20 @@
+workload:
+  online_sessions: 100
+  active_generations: 30
+  max_session_seconds: 7200
+audio:
+  microphone_sample_rate_hz: 16000
+  output_sample_rate_hz: 24000
+  channels: 1
+  frame_duration_ms: 20
+video:
+  width: 1280
+  height: 720
+  fps: 25
+slo_ms:
+  asr_final_p95: 500
+  llm_first_token_p95: 400
+  tts_first_pcm_p95: 300
+  end_to_end_first_audio_p95: 1800
+  interrupt_stop_p95: 300
+

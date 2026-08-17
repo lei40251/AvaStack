@@ -1,0 +1,61 @@
+[project]
+name = "xavatar-next"
+version = "0.1.0"
+description = "Private real-time avatar platform"
+requires-python = ">=3.12,<3.15"
+dependencies = [
+  "aiortc>=1.13,<2",
+  "fastapi>=0.116,<1",
+  "grpcio>=1.74,<2",
+  "grpcio-health-checking>=1.74,<2",
+  "grpcio-tools>=1.74,<2",
+  "httpx>=0.28,<1",
+  "jsonschema>=4.25,<5",
+  "livekit>=1.1.13,<2",
+  "livekit-api>=1.0,<2",
+  "opentelemetry-api>=1.36,<2",
+  "prometheus-client>=0.22,<1",
+  "pydantic>=2.11,<3",
+  "pydantic-settings>=2.10,<3",
+  "pyyaml>=6.0,<7",
+  "redis>=6.4,<7",
+  "uvicorn>=0.35,<1",
+]
+
+[dependency-groups]
+dev = [
+  "pytest>=8.4,<9",
+  "pytest-asyncio>=1.1,<2",
+  "ruff>=0.12,<1",
+]
+
+[tool.pytest.ini_options]
+addopts = "-ra"
+asyncio_mode = "auto"
+testpaths = ["tests", "libs/python/tests"]
+pythonpath = [
+  "generated/python",
+  "libs/python",
+  "services/gateway/src",
+  "services/orchestrator/src",
+  "services/resource_scheduler/src",
+  "services/session_directory/src",
+  "services/asr_service/src",
+  "services/llm_service/src",
+  "services/tts_service/src",
+  "services/voice_conversion_service/src",
+  "services/avatar_worker/src",
+]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "ASYNC"]
+
+[tool.ruff.lint.per-file-ignores]
+"services/gateway/src/xavatar_gateway/app.py" = ["B008"]
+
+[tool.uv]
+package = false

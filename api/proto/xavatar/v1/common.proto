@@ -1,0 +1,277 @@
+syntax = "proto3";
+
+package xavatar.v1;
+
+// The business error vocabulary is shared by REST error envelopes and the
+// google.rpc.Status details attached to internal gRPC failures.
+enum ErrorCode {
+  ERROR_CODE_UNSPECIFIED = 0;
+  INVALID_REQUEST = 1;
+  UNAUTHENTICATED = 2;
+  PERMISSION_DENIED = 3;
+  SESSION_NOT_FOUND = 4;
+  SESSION_STATE_CONFLICT = 5;
+  MODEL_NOT_SUPPORTED = 6;
+  UNSUPPORTED_ACTION = 7;
+  SESSION_CAPACITY_EXHAUSTED = 8;
+  DEADLINE_EXCEEDED = 9;
+  UPSTREAM_UNAVAILABLE = 10;
+  LEASE_EXPIRED = 11;
+  INTERNAL_ERROR = 12;
+  // Returned when an optional profile capability, such as recording or
+  // external audio, is not enabled by the selected deployment profile.
+  FEATURE_DISABLED = 13;
+}
+
+message BusinessError {
+  ErrorCode code = 1;
+  string message = 2;
+  string request_id = 3;
+  bool retryable = 4;
+  uint32 retry_after_ms = 5;
+  map<string, string> details = 6;
+}
+
+enum InputMode {
+  INPUT_MODE_UNSPECIFIED = 0;
+  INPUT_MODE_LIVE_AUDIO = 1;
+  INPUT_MODE_TEXT = 2;
+  INPUT_MODE_EXTERNAL_AUDIO = 3;
+}
+
+enum ConversationMode {
+  CONVERSATION_MODE_UNSPECIFIED = 0;
+  CONVERSATION_MODE_BYPASS = 1;
+  CONVERSATION_MODE_LLM_CHAT = 2;
+}
+
+enum SpeechOutputMode {
+  SPEECH_OUTPUT_MODE_UNSPECIFIED = 0;
+  SPEECH_OUTPUT_MODE_PASSTHROUGH = 1;
+  SPEECH_OUTPUT_MODE_VOICE_CONVERSION = 2;
+  SPEECH_OUTPUT_MODE_TTS = 3;
+}
+
+enum MotionMode {
+  MOTION_MODE_UNSPECIFIED = 0;
+  MOTION_MODE_MANUAL = 1;
+  MOTION_MODE_AUDIO_REACTIVE = 2;
+  MOTION_MODE_TEXT_SEMANTIC = 3;
+  MOTION_MODE_HYBRID = 4;
+}
+
+// All four mode fields are required by the business validator even though
+// proto3 represents scalar enum fields with their zero value.  A session
+// stores this message immutably after creation. The five base combinations
+// are LIVE_AUDIO/BYPASS/PASSTHROUGH, LIVE_AUDIO/BYPASS/VOICE_CONVERSION,
+// TEXT/BYPASS/TTS, LIVE_AUDIO/LLM_CHAT/TTS, and TEXT/LLM_CHAT/TTS. EXTERNAL_AUDIO
+// is an opt-in profile extension and is not enabled by the default API build.
+message PipelineSpec {
+  InputMode input_mode = 1;
+  ConversationMode conversation_mode = 2;
+  SpeechOutputMode speech_output_mode = 3;
+  MotionMode motion_mode = 4;
+  string voice_id = 5;
+  string voice_conversion_profile_id = 6;
+}
+
+message RequestContext {
+  string request_id = 1;
+  string trace_id = 2;
+  string tenant_id = 3;
+  string session_id = 4;
+  uint64 generation = 5;
+  int64 deadline_unix_ms = 6;
+}
+
+message InstanceEndpoint {
+  string instance_id = 1;
+  string endpoint = 2;
+  string model_id = 3;
+  string zone = 4;
+}
+
+message AudioFormat {
+  enum Encoding {
+    ENCODING_UNSPECIFIED = 0;
+    PCM_S16LE = 1;
+  }
+
+  Encoding encoding = 1;
+  uint32 sample_rate_hz = 2;
+  uint32 channels = 3;
+  uint32 frame_duration_ms = 4;
+}
+
+message AudioChunk {
+  RequestContext context = 1;
+  string stream_id = 2;
+  uint64 sequence = 3;
+  uint64 media_timestamp_samples = 4;
+  AudioFormat format = 5;
+  bytes pcm = 6;
+  bool end_of_stream = 7;
+}
+
+enum AvatarActionChannel {
+  AVATAR_ACTION_CHANNEL_UNSPECIFIED = 0;
+  AVATAR_ACTION_CHANNEL_GESTURE = 1;
+  AVATAR_ACTION_CHANNEL_EXPRESSION = 2;
+  AVATAR_ACTION_CHANNEL_GAZE = 3;
+  AVATAR_ACTION_CHANNEL_POSTURE = 4;
+}
+
+enum AvatarActionSource {
+  AVATAR_ACTION_SOURCE_UNSPECIFIED = 0;
+  AVATAR_ACTION_SOURCE_SYSTEM = 1;
+  AVATAR_ACTION_SOURCE_API = 2;
+  AVATAR_ACTION_SOURCE_TEXT = 3;
+  AVATAR_ACTION_SOURCE_AUDIO = 4;
+  AVATAR_ACTION_SOURCE_IDLE = 5;
+}
+
+enum AvatarActionInterruptPolicy {
+  AVATAR_ACTION_INTERRUPT_POLICY_UNSPECIFIED = 0;
+  AVATAR_ACTION_INTERRUPT_POLICY_REPLACE = 1;
+  AVATAR_ACTION_INTERRUPT_POLICY_QUEUE = 2;
+  AVATAR_ACTION_INTERRUPT_POLICY_BLEND = 3;
+  AVATAR_ACTION_INTERRUPT_POLICY_IGNORE_IF_BUSY = 4;
+}
+
+enum AvatarActionState {
+  AVATAR_ACTION_STATE_UNSPECIFIED = 0;
+  AVATAR_ACTION_STATE_RECEIVED = 1;
+  AVATAR_ACTION_STATE_REJECTED = 2;
+  AVATAR_ACTION_STATE_ACCEPTED = 3;
+  AVATAR_ACTION_STATE_QUEUED = 4;
+  AVATAR_ACTION_STATE_RUNNING = 5;
+  AVATAR_ACTION_STATE_COMPLETED = 6;
+  AVATAR_ACTION_STATE_CANCELLED = 7;
+}
+
+// Gateway/Orchestrator set source and normalized priority.  Public clients
+// may submit neither field; they are retained here for the internal contract.
+message AvatarAction {
+  RequestContext context = 1;
+  string action_id = 2;
+  AvatarActionChannel channel = 3;
+  string name = 4;
+  float intensity = 5;
+  uint64 start_at_media_timestamp_samples = 6;
+  uint32 media_timebase_hz = 7;
+  uint32 duration_ms = 8;
+  uint32 priority = 9;
+  uint32 blend_in_ms = 10;
+  uint32 blend_out_ms = 11;
+  AvatarActionInterruptPolicy interrupt_policy = 12;
+  AvatarActionSource source = 13;
+}
+
+message AvatarActionAccepted {
+  string action_id = 1;
+  AvatarActionState state = 2;
+}
+
+message AvatarActionRejected {
+  string action_id = 1;
+  AvatarActionState state = 2;
+  BusinessError error = 3;
+}
+
+message AvatarActionCompleted {
+  string action_id = 1;
+  AvatarActionState state = 2;
+}
+
+enum SessionStatus {
+  SESSION_STATUS_UNSPECIFIED = 0;
+  SESSION_STATUS_ALLOCATING = 1;
+  SESSION_STATUS_ALLOCATED = 2;
+  SESSION_STATUS_CONNECTING = 3;
+  SESSION_STATUS_ACTIVE = 4;
+  SESSION_STATUS_RECONNECTING = 5;
+  SESSION_STATUS_TERMINATING = 6;
+  SESSION_STATUS_TERMINATED = 7;
+  SESSION_STATUS_FAILED = 8;
+}
+
+enum TurnStatus {
+  TURN_STATUS_UNSPECIFIED = 0;
+  TURN_STATUS_READY = 1;
+  TURN_STATUS_RECOGNIZING = 2;
+  TURN_STATUS_THINKING = 3;
+  TURN_STATUS_SYNTHESIZING = 4;
+  TURN_STATUS_SPEAKING = 5;
+  TURN_STATUS_INTERRUPTING = 6;
+  TURN_STATUS_COMPLETED = 7;
+  TURN_STATUS_CANCELLED = 8;
+  TURN_STATUS_FAILED = 9;
+}
+
+enum LeaseScope {
+  LEASE_SCOPE_UNSPECIFIED = 0;
+  LEASE_SCOPE_SESSION = 1;
+  LEASE_SCOPE_STREAM = 2;
+  LEASE_SCOPE_TASK = 3;
+}
+
+enum LeaseState {
+  LEASE_STATE_UNSPECIFIED = 0;
+  LEASE_STATE_ACQUIRED = 1;
+  LEASE_STATE_ACTIVE = 2;
+  LEASE_STATE_DRAINING = 3;
+  LEASE_STATE_RELEASED = 4;
+  LEASE_STATE_EXPIRED = 5;
+}
+
+message Lease {
+  string lease_id = 1;
+  int64 expires_unix_ms = 2;
+  LeaseScope scope = 3;
+  string scope_id = 4;
+  string owner_instance_id = 5;
+  uint64 owner_epoch = 6;
+  LeaseState state = 7;
+}
+
+message LiveKitJoin {
+  string ws_url = 1;
+  string room_name = 2;
+  string participant_token = 3;
+  string controller_identity = 4;
+  uint64 controller_version = 5;
+}
+
+message IceServer {
+  repeated string urls = 1;
+  string username = 2;
+  string credential = 3;
+}
+
+message MediaDescriptor {
+  string transport = 1;
+  string offer_url = 2;
+  repeated IceServer ice_servers = 3;
+  string ws_url = 4;
+  string room_name = 5;
+  string participant_token = 6;
+  bool recording_enabled = 7;
+}
+
+message ClientCapabilities {
+  bool webrtc = 1;
+  repeated string video_codecs = 2;
+  repeated string audio_codecs = 3;
+}
+
+message AvatarControl {
+  enum Type {
+    TYPE_UNSPECIFIED = 0;
+    INTERRUPT = 1;
+    CLOSE = 2;
+  }
+
+  Type type = 1;
+  uint64 generation = 2;
+  string reason = 3;
+}
