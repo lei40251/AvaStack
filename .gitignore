@@ -8,10 +8,10 @@ __pycache__/
 coverage.xml
 .local/
 .tmp/
-.xavatar-dev/
+.avastack-dev/
 dist/
 build/
 node_modules/
-generated/python/xavatar/v1/*_pb2.py
-generated/python/xavatar/v1/*_pb2_grpc.py
-!generated/python/xavatar/v1/__init__.py
+generated/python/avastack/v1/*_pb2.py
+generated/python/avastack/v1/*_pb2_grpc.py
+!generated/python/avastack/v1/__init__.py

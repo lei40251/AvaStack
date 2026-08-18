@@ -1,14 +1,9 @@
-# LLM Service Mock core
+# LLM 服务 Mock 核心
 
-`ScriptedLLM` is a deterministic, transport-independent streaming generator
-for M1.  It emits a configured sequence of text deltas followed by exactly
-one finish event, with monotonically increasing event sequence numbers.  The
-stream has explicit cancellation and optional delay/error injection; a
-cancelled generation cannot publish a late delta or finish.
+`ScriptedLLM` 是 M1 阶段的确定性、与传输无关的流式生成器。它先发射一段配置好的
+文本增量序列，随后恰好发射一个结束事件，事件序号单调递增。流支持显式取消与
+可选的延迟/错误注入；已取消的生成不会发布迟到的增量或结束事件。
 
-The package does not start an HTTP/gRPC server and does not import another
-service.  A later adapter can translate the dataclasses to the generated
-protobuf contract.  There is no service-local `uv.lock` in this clean-room
-M1 package.  The core uses only Python's standard library and the shared
-`xavatar_common` error type, and the Dockerfile performs no package download.
-
+该包不启动 HTTP/gRPC 服务器，也不导入其它服务。后续适配器可以将这些数据类
+转换为生成的 protobuf 契约。该洁净室 M1 包内没有服务本地的 `uv.lock`。核心只
+使用 Python 标准库与共享的 `avastack_common` 错误类型，Dockerfile 不做任何包下载。

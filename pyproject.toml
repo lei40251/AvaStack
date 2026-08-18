@@ -1,5 +1,5 @@
 [project]
-name = "xavatar-next"
+name = "avastack"
 version = "0.1.0"
 description = "Private real-time avatar platform"
 requires-python = ">=3.12,<3.15"
@@ -55,7 +55,7 @@ line-length = 100
 select = ["E", "F", "I", "UP", "B", "ASYNC"]
 
 [tool.ruff.lint.per-file-ignores]
-"services/gateway/src/xavatar_gateway/app.py" = ["B008"]
+"services/gateway/src/avastack_gateway/app.py" = ["B008"]
 
 [tool.uv]
 package = false

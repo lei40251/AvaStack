@@ -1,0 +1,89 @@
+// =============================================================================
+// llm.proto —— 大语言模型（LLM）服务契约
+// -----------------------------------------------------------------------------
+// 本文件定义 LLM 服务进程对外暴露的跨进程契约。LLM 服务负责根据多轮
+// 对话消息流式生成文本回复（token 流），供编排器在 LLM 对话模式下
+// 驱动会话回复。调用方需在请求中携带上下文与生成参数。
+// =============================================================================
+syntax = "proto3";
+
+// 包名：avastack.v1。
+package avastack.v1;
+
+// 引入 google.protobuf.Empty（空消息类型）与公共契约。
+import "google/protobuf/empty.proto";
+import "avastack/v1/common.proto";
+
+// LlmService：LLM 服务，提供生成与取消两个 RPC。
+service LlmService {
+  // Generate：发起一次文本生成，服务端以事件流返回增量 token 与用量统计。
+  rpc Generate(GenerateRequest) returns (stream GenerateEvent);
+  // Cancel：取消一次正在进行的生成任务。
+  rpc Cancel(CancelGenerationRequest) returns (google.protobuf.Empty);
+}
+
+// ChatMessage：一条对话消息，是模型上下文的基本单元。
+message ChatMessage {
+  // 角色：消息发送者角色，如 "system"（系统）、"user"（用户）、"assistant"（助手）。
+  string role = 1;
+  // 内容：消息正文文本。
+  string content = 2;
+}
+
+// GenerateRequest：一次生成任务的请求参数。
+message GenerateRequest {
+  // 请求上下文。
+  RequestContext context = 1;
+  // 生成 ID：本次生成任务的唯一标识，用于后续取消与结果关联。
+  string generation_id = 2;
+  // 模型组：模型分组标识，由调度器据此路由到具体模型实例。
+  string model_group = 3;
+  // 消息列表：完整的对话上下文（按时间顺序）。
+  repeated ChatMessage messages = 4;
+  // 最大生成 token 数：本次生成的上限。
+  uint32 max_tokens = 5;
+  // 温度：采样温度（0.0 ~ 1.0，越高越发散）。
+  float temperature = 6;
+}
+
+// Usage：一次生成任务的 token 用量统计。
+message Usage {
+  // 提示 token 数：输入上下文消耗的 token 数。
+  uint32 prompt_tokens = 1;
+  // 生成 token 数：模型新生成的 token 数。
+  uint32 completion_tokens = 2;
+  // 总 token 数：prompt 与 completion 之和。
+  uint32 total_tokens = 3;
+}
+
+// Finish：生成结束标记。
+message Finish {
+  // 结束原因：如 "stop"（自然结束）、"length"（触达长度上限）、"cancel"（被取消）。
+  string reason = 1;
+}
+
+// GenerateEvent：生成过程中的下行事件（oneof 三选一）。
+message GenerateEvent {
+  // 请求上下文。
+  RequestContext context = 1;
+  // 序号：事件流中的单调递增序号。
+  uint64 sequence = 2;
+  oneof payload {
+    // 文本增量：模型新生成的一段文本片段。
+    string text_delta = 3;
+    // 用量统计：生成结束时的 token 用量。
+    Usage usage = 4;
+    // 结束标记：生成结束原因。
+    Finish finish = 5;
+  }
+}
+
+// CancelGenerationRequest：取消生成任务的请求。
+message CancelGenerationRequest {
+  // 请求上下文。
+  RequestContext context = 1;
+  // 生成 ID：要取消的生成任务标识。
+  string generation_id = 2;
+  // 原因：取消原因说明。
+  string reason = 3;
+}

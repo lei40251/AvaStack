@@ -11,13 +11,13 @@
 - 内部实时数据：gRPC Streaming。
 - 离线长任务：消息队列，不进入实时对话链路。
 
-正式实现必须从 `api/proto/xavatar/v1/*.proto` 和 `api/openapi/gateway-v1.yaml` 生成客户端/服务端代码。业务服务不得手写一套字段相似但不兼容的 DTO。
+正式实现必须从 `api/proto/avastack/v1/*.proto` 和 `api/openapi/gateway-v1.yaml` 生成客户端/服务端代码。业务服务不得手写一套字段相似但不兼容的 DTO。
 
 ## 通用消息
 
 ```proto
 syntax = "proto3";
-package xavatar.v1;
+package avastack.v1;
 
 enum InputMode {
   INPUT_MODE_UNSPECIFIED = 0;
@@ -559,7 +559,7 @@ class MediaAdapter(Protocol):
 
 ## 可选External Audio Bridge与Gateway
 
-现有 SIP 客户端和 SIP Server继续拥有注册、号码、呼叫路由和SIP信令。首版不部署LiveKit SIP。若SIP客户端或业务前端直接通过普通WebRTC加入XAvatar，电话原媒体不进入AI，本节能力不生成也不启动。
+现有 SIP 客户端和 SIP Server继续拥有注册、号码、呼叫路由和SIP信令。首版不部署LiveKit SIP。若SIP客户端或业务前端直接通过普通WebRTC加入AvaStack，电话原媒体不进入AI，本节能力不生成也不启动。
 
 只有业务确认电话上行必须进入ASR、TTS必须回到原电话时，才启用External Audio Bridge，把现有SIP媒体层输出的双向PCM或RTP转换为LiveKit Participant音频轨。
 

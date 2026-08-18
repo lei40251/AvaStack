@@ -1,0 +1,51 @@
+// =============================================================================
+// tts.proto —— 文本转语音（TTS）服务契约
+// -----------------------------------------------------------------------------
+// 本文件定义 TTS 服务进程对外暴露的跨进程契约。TTS 服务负责将文本
+// 合成为 PCM 音频，并以分块流式返回给调用方，供编排器在 TTS 输出
+// 模式下驱动会话语音。
+// =============================================================================
+syntax = "proto3";
+
+// 包名：avastack.v1。
+package avastack.v1;
+
+// 引入 google.protobuf.Empty（空消息类型）与公共契约。
+import "google/protobuf/empty.proto";
+import "avastack/v1/common.proto";
+
+// TtsService：TTS 服务，提供合成与取消两个 RPC。
+service TtsService {
+  // Synthesize：将文本合成为语音，服务端以 AudioChunk 流式返回音频分块。
+  rpc Synthesize(SynthesizeRequest) returns (stream AudioChunk);
+  // Cancel：取消一次正在进行的合成任务。
+  rpc Cancel(CancelSynthesisRequest) returns (google.protobuf.Empty);
+}
+
+// SynthesizeRequest：一次合成任务的请求参数。
+message SynthesizeRequest {
+  // 请求上下文。
+  RequestContext context = 1;
+  // 合成 ID：本次合成任务的唯一标识。
+  string synthesis_id = 2;
+  // 音色 ID：使用的音色标识。
+  string voice_id = 3;
+  // 文本：要合成的文本内容。
+  string text = 4;
+  // 语速：语速倍率（1.0 为正常语速）。
+  float speaking_rate = 5;
+  // 目标音频格式：输出 PCM 的格式要求。
+  AudioFormat target_audio_format = 6;
+  // 分段序号：长文本分段合成时的段序号。
+  uint32 segment_index = 7;
+}
+
+// CancelSynthesisRequest：取消合成任务的请求。
+message CancelSynthesisRequest {
+  // 请求上下文。
+  RequestContext context = 1;
+  // 合成 ID：要取消的合成任务标识。
+  string synthesis_id = 2;
+  // 原因：取消原因说明。
+  string reason = 3;
+}

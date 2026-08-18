@@ -1,1 +1,0 @@
-"""XAvatar public Gateway."""

@@ -1,29 +1,59 @@
-name: xavatar-next-dev
+# =============================================================================
+# compose.yaml —— 本地开发依赖服务的 Docker Compose 编排
+# -----------------------------------------------------------------------------
+# 本文件定义本地开发环境需要的基础设施容器：
+#   1) valkey：内存实时存储（替代 Redis，供会话目录/实时状态使用）；
+#   2) web：nginx 静态站点，挂载仓库 web/ 目录，供前端开发调试。
+# 两个容器均只绑定 127.0.0.1（仅本机可访问），并启用最小权限加固。
+# 注意：本编排只提供依赖服务，AvaStack 各业务进程由 make 脚本直接启动。
+# =============================================================================
+# Compose 项目名：avastack-dev。
+name: avastack-dev
+# 服务列表。
 services:
+  # 服务一：valkey —— 内存键值存储（实时存储后端）。
   valkey:
+    # 镜像：valkey 8.1 官方 Alpine 版。
     image: valkey/valkey:8.1-alpine
+    # 启动命令：关闭持久化（--save "" 不落盘，--appendonly no 关闭 AOF），
+    # 仅作开发期内存存储，重启即清空。
     command: ["valkey-server", "--save", "", "--appendonly", "no"]
+    # 端口映射：宿主机 127.0.0.1:16379 -> 容器 6379（仅本机）。
     ports:
       - "127.0.0.1:16379:6379"
+    # 健康检查：用 valkey-cli ping 探测存活。
     healthcheck:
       test: ["CMD", "valkey-cli", "ping"]
+      # 检查间隔：2 秒。
       interval: 2s
+      # 单次超时：1 秒。
       timeout: 1s
+      # 连续重试次数：20 次后判为不健康。
       retries: 20
+    # 只读根文件系统：容器内禁止写盘。
     read_only: true
+    # 临时文件系统：数据目录挂到内存（tmpfs），不落盘。
     tmpfs:
       - /data
+    # 安全加固：禁止容器内进程提升权限。
     security_opt:
       - no-new-privileges:true
+  # 服务二：web —— nginx 静态站点（前端开发预览）。
   web:
+    # 镜像：nginx 1.29 官方 Alpine 版。
     image: nginx:1.29-alpine
+    # 端口映射：宿主机 127.0.0.1:5173 -> 容器 80（仅本机）。
     ports:
       - "127.0.0.1:5173:80"
+    # 卷挂载：把仓库 web/ 目录以只读方式挂为站点根目录。
     volumes:
       - ../../web:/usr/share/nginx/html:ro
+    # 只读根文件系统：容器内禁止写盘。
     read_only: true
+    # 临时文件系统：nginx 缓存与运行目录挂到内存（tmpfs）。
     tmpfs:
       - /var/cache/nginx
       - /var/run
+    # 安全加固：禁止容器内进程提升权限。
     security_opt:
       - no-new-privileges:true

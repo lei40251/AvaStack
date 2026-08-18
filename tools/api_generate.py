@@ -1,3 +1,17 @@
+"""api-generate 代码生成工具（make api-generate 的入口）。
+
+职责：
+- 用 grpc_tools.protoc 从 api/proto/avastack/v1/*.proto 生成 Python gRPC 桩
+  （写入 generated/python）；
+- 从 api/openapi/gateway-v1.yaml 生成 TypeScript Gateway 客户端
+  （写入 generated/typescript/gateway.ts）；
+- 把全部契约源文件（*.proto + gateway-v1.yaml）的 SHA-256 写入
+  generated/manifest.json，用于校验生成产物与源契约一致。
+
+遵循“只改契约源、生成物不手改”的仓库规则（见 AGENTS.md）：
+契约变更后必须重新运行本工具，而不是直接编辑 generated/ 下的文件。
+"""
+
 from __future__ import annotations
 
 import hashlib
@@ -8,14 +22,19 @@ import grpc_tools
 import yaml
 from grpc_tools import protoc
 
+# 仓库根目录（本文件位于 tools/ 下）。
 ROOT = Path(__file__).parents[1]
+# 契约源与生成物路径：生成物统一落在 generated/ 下（只改源、勿手改生成物）。
 PROTO_ROOT = ROOT / "api/proto"
 PYTHON_OUT = ROOT / "generated/python"
 TYPESCRIPT_OUT = ROOT / "generated/typescript"
 
 
 def generate_python() -> None:
-    proto_files = sorted((PROTO_ROOT / "xavatar/v1").glob("*.proto"))
+    """调用 protoc 生成 Python gRPC 桩（含 *_pb2 与 *_pb2_grpc）。"""
+    # 按文件名排序保证生成顺序稳定（可复现产物）。
+    proto_files = sorted((PROTO_ROOT / "avastack/v1").glob("*.proto"))
+    # grpc_tools 自带 google/protobuf 的 include 路径，供 import 解析。
     google_include = Path(grpc_tools.__file__).parent / "_proto"
     PYTHON_OUT.mkdir(parents=True, exist_ok=True)
     result = protoc.main(
@@ -28,19 +47,31 @@ def generate_python() -> None:
             *[str(path.relative_to(PROTO_ROOT)) for path in proto_files],
         ]
     )
+    # protoc 返回非零表示编译失败，直接以非零退出码终止 make 目标。
     if result:
         raise SystemExit(f"protoc generation failed with status {result}")
 
 
 def enum_union(schema: dict[str, object]) -> str:
+    """把 OpenAPI 枚举 schema 渲染为 TypeScript 联合类型字符串。
+
+    参数：
+        schema: 含 "enum" 键的 OpenAPI schema。
+    返回：
+        形如 "A" | "B" 的 TS 联合类型文本。
+    """
     return " | ".join(json.dumps(item) for item in schema["enum"])
 
 
 def generate_typescript() -> None:
+    """从 gateway-v1.yaml 生成 TypeScript Gateway 客户端（gateway.ts）。"""
     contract = yaml.safe_load((ROOT / "api/openapi/gateway-v1.yaml").read_text(encoding="utf-8"))
     schemas = contract["components"]["schemas"]
     pipeline = schemas["PipelineSpec"]["properties"]
     TYPESCRIPT_OUT.mkdir(parents=True, exist_ok=True)
+    # f-string 模板：首行固定注释声明“生成物，勿手改”；
+    # 四个模式枚举的联合类型由 enum_union 从 YAML 动态渲染，
+    # 其余接口定义与契约文件一一对应（含幂等键请求头）。
     source = f"""// Generated from api/openapi/gateway-v1.yaml. Do not edit.
 export type InputMode = {enum_union(pipeline["input_mode"])};
 export type ConversationMode = {enum_union(pipeline["conversation_mode"])};
@@ -118,6 +149,10 @@ export class GatewayClient {{
 
 
 def write_manifest() -> None:
+    """把全部契约源文件的 SHA-256 摘要写入 generated/manifest.json。
+
+    生成物一致性检查可据此判断契约源是否在生成后被改动。
+    """
     sources = sorted((ROOT / "api").rglob("*.proto")) + [ROOT / "api/openapi/gateway-v1.yaml"]
     manifest = {
         str(path.relative_to(ROOT)): hashlib.sha256(path.read_bytes()).hexdigest()
@@ -129,6 +164,7 @@ def write_manifest() -> None:
 
 
 def main() -> None:
+    """依次执行 Python 桩、TypeScript 客户端与 manifest 生成。"""
     generate_python()
     generate_typescript()
     write_manifest()

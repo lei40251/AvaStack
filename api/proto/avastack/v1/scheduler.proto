@@ -1,0 +1,195 @@
+// =============================================================================
+// scheduler.proto —— 资源调度器（Scheduler）契约
+// -----------------------------------------------------------------------------
+// 本文件定义资源调度器进程对外暴露的跨进程契约。调度器负责：实例注册
+// 与心跳保活、资源（模型实例）的获取/续租/释放，以及实例排空。
+// 编排器与各服务通过它获得运行实例的绑定端点。
+// =============================================================================
+syntax = "proto3";
+
+// 包名：avastack.v1。
+package avastack.v1;
+
+// 引入 google.protobuf.Empty（空消息类型）与公共契约。
+import "google/protobuf/empty.proto";
+import "avastack/v1/common.proto";
+
+// ResourceSchedulerService：资源调度器对外暴露的全部 RPC。
+service ResourceSchedulerService {
+  // AcquireResources：按需求获取一组资源绑定（带租约）。
+  rpc AcquireResources(AcquireResourcesRequest) returns (ResourceBindings);
+  // RenewLease：续期一个资源租约。
+  rpc RenewLease(RenewLeaseRequest) returns (Lease);
+  // ReleaseLease：主动释放一个资源租约。
+  rpc ReleaseLease(ReleaseLeaseRequest) returns (google.protobuf.Empty);
+  // RegisterInstance：实例上线注册（服务发现）。
+  rpc RegisterInstance(RegisterInstanceRequest) returns (InstanceRegistration);
+  // Heartbeat：实例心跳保活，同时上报负载。
+  rpc Heartbeat(HeartbeatRequest) returns (HeartbeatResponse);
+  // BeginDrain：请求实例进入排空状态（不再分配新工作）。
+  rpc BeginDrain(BeginDrainRequest) returns (google.protobuf.Empty);
+}
+
+// ResourceKind：资源种类，标识可被调度的服务类型。
+enum ResourceKind {
+  // 未指定（proto3 零值，业务上不允许使用）。
+  RESOURCE_KIND_UNSPECIFIED = 0;
+  // 编排器实例。
+  RESOURCE_KIND_ORCHESTRATOR = 1;
+  // 头像工作进程实例。
+  RESOURCE_KIND_AVATAR = 2;
+  // ASR 实例。
+  RESOURCE_KIND_ASR = 3;
+  // LLM 实例。
+  RESOURCE_KIND_LLM = 4;
+  // TTS 实例。
+  RESOURCE_KIND_TTS = 5;
+  // 变声服务实例。
+  RESOURCE_KIND_VOICE_CONVERSION = 6;
+}
+
+// ResourceRequirement：一次资源需求描述。
+message ResourceRequirement {
+  // 资源种类：需要哪种服务实例。
+  ResourceKind kind = 1;
+  // 模型组：所需模型分组标识。
+  string model_group = 2;
+  // 能力要求：键值对形式的能力约束（如 {"gpu": "false"}）。
+  map<string, string> capabilities = 3;
+}
+
+// BoundResource：一条已绑定的资源。
+message BoundResource {
+  // 资源种类。
+  ResourceKind kind = 1;
+  // 端点：被绑定实例的网络端点。
+  InstanceEndpoint endpoint = 2;
+}
+
+// ResourceBindings：一组资源绑定结果（含租约信息）。
+message ResourceBindings {
+  // 租约 ID：这批绑定的资源租约标识。
+  string lease_id = 1;
+  // 过期时间：租约到期时刻（Unix 毫秒）。
+  int64 expires_unix_ms = 2;
+  // 租约作用域：会话 / 流 / 任务。
+  LeaseScope scope = 3;
+  // 作用域 ID：绑定所服务的对象标识。
+  string scope_id = 4;
+  // 绑定列表：本批获取到的资源。
+  repeated BoundResource resources = 5;
+  // 持有者实例 ID：租约持有者。
+  string owner_instance_id = 6;
+  // 持有者纪元：持有者重启纪元。
+  uint64 owner_epoch = 7;
+}
+
+// AcquireResourcesRequest：获取资源的请求。
+message AcquireResourcesRequest {
+  // 请求上下文。
+  RequestContext context = 1;
+  // 租约作用域：会话 / 流 / 任务。
+  LeaseScope scope = 2;
+  // 作用域 ID：租约所服务的对象标识。
+  string scope_id = 3;
+  // 需求列表：要获取的资源需求。
+  repeated ResourceRequirement requirements = 4;
+  // 需求哈希：需求列表的规范化哈希，用于相同需求复用绑定。
+  string requirement_hash = 5;
+  // 幂等键：用于重试去重，保证同一请求不会重复分配资源。
+  string idempotency_key = 6;
+  // 租户 ID：请求所属租户，用于多租户容量隔离。
+  string tenant_id = 7;
+}
+
+// RenewLeaseRequest：续租请求。
+message RenewLeaseRequest {
+  // 请求上下文。
+  RequestContext context = 1;
+  // 租约 ID：要续期的租约。
+  string lease_id = 2;
+  // 持有者实例 ID：证明持有者身份。
+  string owner_instance_id = 3;
+  // 持有者纪元：持有者重启纪元。
+  uint64 owner_epoch = 4;
+}
+
+// ReleaseLeaseRequest：释放租约的请求。
+message ReleaseLeaseRequest {
+  // 请求上下文。
+  RequestContext context = 1;
+  // 租约 ID：要释放的租约。
+  string lease_id = 2;
+}
+
+// InstanceRegistration：实例的完整注册信息。
+message InstanceRegistration {
+  // 实例 ID：实例的唯一标识。
+  string instance_id = 1;
+  // 服务名：实例提供的服务类型名（如 "orchestrator"、"asr"）。
+  string service = 2;
+  // 端点：实例的服务地址。
+  string endpoint = 3;
+  // 模型 ID：实例承载的模型标识。
+  string model_id = 4;
+  // 模型版本：模型版本号。
+  string model_version = 5;
+  // 能力：实例支持的能力键值对。
+  map<string, string> capabilities = 6;
+  // 最大并发流数：实例可承载的最大并发上限。
+  uint32 max_concurrent_streams = 7;
+  // 当前并发流数：实例当前负载。
+  uint32 current_concurrent_streams = 8;
+  // 是否排空：true 表示实例不再接受新工作。
+  bool draining = 9;
+  // 最近错误：实例最近一次的错误描述。
+  string last_error = 10;
+  // 持有者纪元：实例的重启纪元（旧实例重启后递增）。
+  uint64 owner_epoch = 11;
+}
+
+// RegisterInstanceRequest：实例注册请求。
+message RegisterInstanceRequest {
+  // 请求上下文。
+  RequestContext context = 1;
+  // 注册信息：实例的完整注册数据。
+  InstanceRegistration registration = 2;
+}
+
+// HeartbeatRequest：实例心跳请求。
+message HeartbeatRequest {
+  // 请求上下文。
+  RequestContext context = 1;
+  // 实例 ID：发送心跳的实例。
+  string instance_id = 2;
+  // 端点：实例的服务地址。
+  string endpoint = 3;
+  // 持有者纪元：实例的重启纪元。
+  uint64 owner_epoch = 4;
+  // 当前并发流数：实例当前负载上报。
+  uint32 current_concurrent_streams = 5;
+  // 是否排空：实例是否已进入排空。
+  bool draining = 6;
+  // 最近错误：实例最近一次错误（如有）。
+  string last_error = 7;
+}
+
+// HeartbeatResponse：心跳响应。
+message HeartbeatResponse {
+  // 是否接受：false 表示实例已失效，需要重新注册。
+  bool accepted = 1;
+  // 过期时间：新的租约过期时刻（Unix 毫秒）。
+  int64 expires_unix_ms = 2;
+  // 是否排空：调度器要求实例进入排空。
+  bool draining = 3;
+}
+
+// BeginDrainRequest：开始排空的请求。
+message BeginDrainRequest {
+  // 请求上下文。
+  RequestContext context = 1;
+  // 实例 ID：要排空的实例。
+  string instance_id = 2;
+  // 宽限期（秒）：排空前的宽限时间，用于完成在途任务。
+  uint32 grace_period_seconds = 3;
+}

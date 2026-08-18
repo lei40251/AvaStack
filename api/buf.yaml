@@ -1,13 +1,31 @@
+# =============================================================================
+# buf.yaml —— Buf 模块与 lint/breaking 检查配置
+# -----------------------------------------------------------------------------
+# 本文件是 Buf（protobuf 工具链）在仓库根（api/）的配置文件，声明：
+# 1) 模块（modules）：将 proto 目录作为名为 buf.build/avastack/avastack 的
+#    模块参与构建与依赖解析；
+# 2) lint：代码风格与契约规范检查规则集；
+# 3) breaking：向后兼容性检查规则集。
+# 说明：修改契约源文件后需运行 make api-generate 重新生成代码。
+# =============================================================================
+# Buf 配置格式版本：v2。
 version: v2
 
+# 模块定义列表。
 modules:
+  # 模块一：proto 目录，即 api/proto 下的契约源文件。
   - path: proto
-    name: buf.build/xavatar/xavatar
+    # 模块名（Buf Schema Registry 命名空间，avastack/avastack）。
+    name: buf.build/avastack/avastack
 
+# lint 检查：对契约风格与规范性做静态检查。
 lint:
+  # 启用的规则集：STANDARD（Buf 内置的标准规则集）。
   use:
     - STANDARD
 
+# breaking 检查：检测对既有契约的破坏性变更。
 breaking:
+  # 启用的规则集：FILE（按文件级别比较，检测消息/服务/字段的删除与变更）。
   use:
     - FILE

@@ -1,8 +1,17 @@
+# AvaStack 网关服务（Gateway）容器镜像
+# 说明：网关为纯控制面进程（不加载模型权重），镜像仅包含 Python 运行时与应用源码。
+# 基础镜像：官方 Python 3.12 slim（与 pyproject.toml 的 requires-python 保持一致）
 FROM python:3.12-slim AS runtime
-RUN useradd --create-home --uid 10001 xavatar
+# 创建非 root 运行用户 avastack（固定 UID 10001），遵循最小权限原则
+RUN useradd --create-home --uid 10001 avastack
+# 统一工作目录
 WORKDIR /app
+# 仅拷贝应用源码（src/ 下为 avastack_gateway 包），镜像内不安装任何模型或权重
 COPY src ./src
+# 切换为非 root 用户运行
 USER 10001:10001
+# 设置 PYTHONPATH 指向源码目录，使 `python -m avastack_gateway.app` 可直接导入包
 ENV PYTHONPATH=/app/src
-CMD ["python", "-m", "xavatar_gateway.app"]
+# 启动命令：以模块方式运行网关应用（运行期读取 AVASTACK_CONFIG/AVASTACK_BIND 环境变量）
+CMD ["python", "-m", "avastack_gateway.app"]
 

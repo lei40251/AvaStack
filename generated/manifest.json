@@ -1,12 +1,12 @@
 {
-  "api/openapi/gateway-v1.yaml": "42ccb17fea5026307d2e1127f236a827a211072647baffe5dfc36b18884d7871",
-  "api/proto/xavatar/v1/asr.proto": "b9fdf97abeca525b64f80f9dcd68491f11725897e5bf28e98e3445a70c8b4708",
-  "api/proto/xavatar/v1/avatar.proto": "b4252c4399920616f9de99a21d999bec25d3dec7a051ea7f4465dd8b8afdb4e5",
-  "api/proto/xavatar/v1/common.proto": "9f9a6b9a797cc7daa6f3137225bb4a9d9257409bce1b5f82fafd6f24b61649c8",
-  "api/proto/xavatar/v1/llm.proto": "5912a032827772c2ae420ab34e7f7cc1b9b7cb5c5b33d7414876fc27b1755ffa",
-  "api/proto/xavatar/v1/orchestrator.proto": "fb401310b6024a44e2987e5e4e9af8d8cd8e59dc2155407d6dd6f5b57757d802",
-  "api/proto/xavatar/v1/scheduler.proto": "5d953369ae79d1e11d49b7ac1f930612a1a5af86c8c619b26eb0a978ac2fc469",
-  "api/proto/xavatar/v1/session_directory.proto": "424db0591c01931bbd40831df26fd21fa01b641255f68dfd5e17dfeb09cfff58",
-  "api/proto/xavatar/v1/tts.proto": "8edc183d153cb970ae324e8b6e2ca61f8b9c5a4d31dada75ab9cb1494bd18ac4",
-  "api/proto/xavatar/v1/voice_conversion.proto": "cadb151e890906968705c88f31dad04d571aff89c4e002b6d0eff29e89cd9faa"
+  "api/openapi/gateway-v1.yaml": "55dee86a09fbeb7e9a598544d3169168a74244f6eb314813c61fd58e2d9b34ce",
+  "api/proto/avastack/v1/asr.proto": "1613e1a2311821c4f3ba3366d25f25a9de5c7af5f0e738932310bcf2e3fa8703",
+  "api/proto/avastack/v1/avatar.proto": "04e3e43eabe331e44f04b5ca6165b4cfb6d0078e852e8f1e61d7c918f9d1de24",
+  "api/proto/avastack/v1/common.proto": "c2d8607c436f400a9819ffe976287dd0b3f37603ffe47f98496d16d3f4373292",
+  "api/proto/avastack/v1/llm.proto": "ee35ee914c0f910f30bef7bf58a91c7213ecb6d437f060ba2250f1a6af067af1",
+  "api/proto/avastack/v1/orchestrator.proto": "d9152065e719e0c8819bb9fc687dc5d7ea60b4a2295b6d1b23609e20c4773bdb",
+  "api/proto/avastack/v1/scheduler.proto": "8cfad6ef7f8e6d83b9f50bf273f30d0658f77b4440a1fc7762e8929a2ece91f2",
+  "api/proto/avastack/v1/session_directory.proto": "f7c0934bd49714c925261a9233114db439da2f1739ff05a07fe9fc91a41c727d",
+  "api/proto/avastack/v1/tts.proto": "5ec6c2db9da56f1fcad5fdb7e26db8ded1505ba19c62123755c81ada49dcf9b3",
+  "api/proto/avastack/v1/voice_conversion.proto": "fe04fa232ef7c0364fd87e8828b73c323be6b8d87eeb696dc48bca70144eac5c"
 }

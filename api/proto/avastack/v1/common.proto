@@ -1,0 +1,498 @@
+// =============================================================================
+// common.proto —— AvaStack 公共契约
+// -----------------------------------------------------------------------------
+// 本文件集中定义所有 avastack.v1 服务共享的基础类型：业务错误码、会话
+// 管线规格、请求上下文、音频格式/分块、资源租约、头像动作与媒体描述等。
+// 各服务的 .proto 文件均依赖本文件，因此任何跨服务复用的通用类型都应
+// 放在这里，避免在单个服务契约中重复定义。
+// =============================================================================
+syntax = "proto3";
+
+// 包名：avastack.v1，所有 AvaStack 契约共用同一个包命名空间。
+package avastack.v1;
+
+// The business error vocabulary is shared by REST error envelopes and the
+// google.rpc.Status details attached to internal gRPC failures.
+// （以上为原始英文注释：业务错误词表同时被 REST 错误信封与内部 gRPC 失败
+//   所附带的 google.rpc.Status 详情共用。以下为逐项中文说明。）
+// ErrorCode：全系统统一的业务错误码枚举。
+// REST 层将其映射为 HTTP 状态码与 JSON 错误信封；gRPC 层将其放入状态详情。
+enum ErrorCode {
+  // 未指定（proto3 零值，业务上不允许使用）。
+  ERROR_CODE_UNSPECIFIED = 0;
+  // 请求不合法：参数缺失、格式错误或业务校验失败。
+  INVALID_REQUEST = 1;
+  // 未认证：缺少或提供了无效的认证凭证。
+  UNAUTHENTICATED = 2;
+  // 权限不足：调用方无权访问该租户或会话。
+  PERMISSION_DENIED = 3;
+  // 会话不存在：指定的会话 ID 没有对应会话记录。
+  SESSION_NOT_FOUND = 4;
+  // 会话状态冲突：会话当前状态与请求期望的生命周期状态不一致。
+  SESSION_STATE_CONFLICT = 5;
+  // 模型不支持：所选角色/模型无法承载该管线规格。
+  MODEL_NOT_SUPPORTED = 6;
+  // 操作不被支持：对当前会话或能力而言该动作不被允许。
+  UNSUPPORTED_ACTION = 7;
+  // 会话容量耗尽：没有足够的在线会话或代次容量可用。
+  SESSION_CAPACITY_EXHAUSTED = 8;
+  // 超时：请求在截止时间内未能完成。
+  DEADLINE_EXCEEDED = 9;
+  // 上游不可用：依赖的下游服务或模型实例不可用。
+  UPSTREAM_UNAVAILABLE = 10;
+  // 租约过期：持有的资源租约已过期或已被收回。
+  LEASE_EXPIRED = 11;
+  // 内部错误：发生未预期的服务端内部故障。
+  INTERNAL_ERROR = 12;
+  // Returned when an optional profile capability, such as recording or
+  // external audio, is not enabled by the selected deployment profile.
+  // （以上为原始英文注释：当所选部署配置未启用某些可选能力（如录制或
+  //   外部音频）时返回该错误码。）
+  // 功能未启用：请求依赖的能力未被当前部署配置（profile）开启。
+  FEATURE_DISABLED = 13;
+}
+
+// BusinessError：统一的业务错误载体。
+// REST 错误信封与 gRPC 失败详情都使用该结构承载错误信息。
+message BusinessError {
+  // 错误码：指向 ErrorCode 枚举中的具体错误类别。
+  ErrorCode code = 1;
+  // 人类可读的错误描述消息。
+  string message = 2;
+  // 请求 ID：产生该错误的请求标识，便于日志关联与排查。
+  string request_id = 3;
+  // 是否可重试：true 表示客户端可在稍后安全地重试该请求。
+  bool retryable = 4;
+  // 建议重试等待时长（毫秒）；仅当 retryable 为 true 时有意义。
+  uint32 retry_after_ms = 5;
+  // 附加详情：键值对形式补充的机器可读错误信息。
+  map<string, string> details = 6;
+}
+
+// InputMode：会话输入模式，决定用户以何种方式向会话提供输入。
+enum InputMode {
+  // 未指定（proto3 零值，业务上不允许使用）。
+  INPUT_MODE_UNSPECIFIED = 0;
+  // 实时语音输入：通过麦克风采集的实时音频。
+  INPUT_MODE_LIVE_AUDIO = 1;
+  // 文本输入：用户直接输入文本。
+  INPUT_MODE_TEXT = 2;
+  // 外部音频输入：由外部系统注入音频（可选能力，需部署配置开启）。
+  INPUT_MODE_EXTERNAL_AUDIO = 3;
+}
+
+// ConversationMode：会话对话模式，决定输入文本/语音如何被处理。
+enum ConversationMode {
+  // 未指定（proto3 零值，业务上不允许使用）。
+  CONVERSATION_MODE_UNSPECIFIED = 0;
+  // 直通模式：不经过 LLM，输入直接走输出链路（如实时转写加变声）。
+  CONVERSATION_MODE_BYPASS = 1;
+  // LLM 对话模式：输入交给大语言模型生成回复。
+  CONVERSATION_MODE_LLM_CHAT = 2;
+}
+
+// SpeechOutputMode：语音输出模式，决定会话如何生成说话内容。
+enum SpeechOutputMode {
+  // 未指定（proto3 零值，业务上不允许使用）。
+  SPEECH_OUTPUT_MODE_UNSPECIFIED = 0;
+  // 直通：输入音频原样输出（不做任何语音合成）。
+  SPEECH_OUTPUT_MODE_PASSTHROUGH = 1;
+  // 变声：对输入语音做音色转换后输出。
+  SPEECH_OUTPUT_MODE_VOICE_CONVERSION = 2;
+  // TTS 合成：将文本合成为语音输出。
+  SPEECH_OUTPUT_MODE_TTS = 3;
+}
+
+// MotionMode：虚拟形象动作模式，决定数字人如何驱动肢体/表情动作。
+enum MotionMode {
+  // 未指定（proto3 零值，业务上不允许使用）。
+  MOTION_MODE_UNSPECIFIED = 0;
+  // 手动模式：动作完全由外部 API 或人工控制。
+  MOTION_MODE_MANUAL = 1;
+  // 音频驱动：根据音频能量/节奏自动生成口型与动作。
+  MOTION_MODE_AUDIO_REACTIVE = 2;
+  // 文本语义驱动：根据文本语义自动生成相应动作。
+  MOTION_MODE_TEXT_SEMANTIC = 3;
+  // 混合模式：综合音频与文本语义驱动动作。
+  MOTION_MODE_HYBRID = 4;
+}
+
+// All four mode fields are required by the business validator even though
+// proto3 represents scalar enum fields with their zero value.  A session
+// stores this message immutably after creation. The five base combinations
+// are LIVE_AUDIO/BYPASS/PASSTHROUGH, LIVE_AUDIO/BYPASS/VOICE_CONVERSION,
+// TEXT/BYPASS/TTS, LIVE_AUDIO/LLM_CHAT/TTS, and TEXT/LLM_CHAT/TTS. EXTERNAL_AUDIO
+// is an opt-in profile extension and is not enabled by the default API build.
+// （以上为原始英文注释：尽管 proto3 用零值表示标量枚举字段，业务校验器
+//   仍要求这四个模式字段必须被显式设置；会话创建后该消息不可变存储。）
+// PipelineSpec：会话管线规格，描述一次会话的完整处理链路配置。
+// 它是会话的「不可变身份证」：会话创建后任何字段都不得修改。
+message PipelineSpec {
+  // 输入模式：语音 / 文本 / 外部音频。
+  InputMode input_mode = 1;
+  // 对话模式：直通或 LLM 对话。
+  ConversationMode conversation_mode = 2;
+  // 语音输出模式：直通 / 变声 / TTS。
+  SpeechOutputMode speech_output_mode = 3;
+  // 动作模式：手动 / 音频驱动 / 文本语义 / 混合。
+  MotionMode motion_mode = 4;
+  // 音色 ID：TTS 输出使用的音色标识。
+  string voice_id = 5;
+  // 变声配置 ID：变声输出使用的音色转换配置标识。
+  string voice_conversion_profile_id = 6;
+}
+
+// RequestContext：请求上下文，随几乎所有 RPC 传递的公共元信息，
+// 用于分布式追踪、租户隔离与请求关联。
+message RequestContext {
+  // 请求 ID：本次请求的唯一标识。
+  string request_id = 1;
+  // 跟踪 ID：跨服务串联同一条业务链路的追踪标识。
+  string trace_id = 2;
+  // 租户 ID：请求所属租户，用于多租户隔离与鉴权。
+  string tenant_id = 3;
+  // 会话 ID：请求所关联的会话标识。
+  string session_id = 4;
+  // 代次：会话的代次号，用于区分打断/重启后的新旧状态。
+  uint64 generation = 5;
+  // 截止时间：请求必须完成的截止时刻（Unix 毫秒）。
+  int64 deadline_unix_ms = 6;
+}
+
+// InstanceEndpoint：运行实例的网络端点描述，用于服务发现与绑定。
+message InstanceEndpoint {
+  // 实例 ID：运行实例的唯一标识。
+  string instance_id = 1;
+  // 端点地址：实例的服务地址（如 "127.0.0.1:50051"）。
+  string endpoint = 2;
+  // 模型 ID：该实例承载的模型标识。
+  string model_id = 3;
+  // 可用区/区域：实例所在部署区域。
+  string zone = 4;
+}
+
+// AudioFormat：音频格式描述，声明 PCM 音频的编码参数。
+message AudioFormat {
+  // 编码类型枚举。
+  enum Encoding {
+    // 未指定（proto3 零值，业务上不允许使用）。
+    ENCODING_UNSPECIFIED = 0;
+    // PCM 16 位小端有符号整数编码。
+    PCM_S16LE = 1;
+  }
+
+  // 编码类型。
+  Encoding encoding = 1;
+  // 采样率（赫兹），如 16000 或 24000。
+  uint32 sample_rate_hz = 2;
+  // 声道数：1 为单声道、2 为双声道。
+  uint32 channels = 3;
+  // 每帧时长（毫秒），音频按帧切分传输。
+  uint32 frame_duration_ms = 4;
+}
+
+// AudioChunk：音频数据分块，是各音频类服务间传输的基本单位。
+message AudioChunk {
+  // 请求上下文：携带公共元信息。
+  RequestContext context = 1;
+  // 流 ID：该音频块所属的音频流标识。
+  string stream_id = 2;
+  // 序号：块在流内的单调递增序号，用于乱序检测与重排。
+  uint64 sequence = 3;
+  // 媒体时间戳：以采样点计数的媒体时间，用于音画同步。
+  uint64 media_timestamp_samples = 4;
+  // 音频格式：该块 PCM 数据的格式描述。
+  AudioFormat format = 5;
+  // PCM 音频数据本体（原始字节）。
+  bytes pcm = 6;
+  // 是否为流的最后一个块（流结束标记）。
+  bool end_of_stream = 7;
+}
+
+// AvatarActionChannel：头像动作通道，区分动作作用的表达维度。
+enum AvatarActionChannel {
+  // 未指定（proto3 零值，业务上不允许使用）。
+  AVATAR_ACTION_CHANNEL_UNSPECIFIED = 0;
+  // 手势：手臂、手部等肢体动作。
+  AVATAR_ACTION_CHANNEL_GESTURE = 1;
+  // 表情：面部表情动作。
+  AVATAR_ACTION_CHANNEL_EXPRESSION = 2;
+  // 视线：眼神与注视方向动作。
+  AVATAR_ACTION_CHANNEL_GAZE = 3;
+  // 姿态：整体身体姿态动作。
+  AVATAR_ACTION_CHANNEL_POSTURE = 4;
+}
+
+// AvatarActionSource：头像动作的来源，用于审计与冲突仲裁。
+enum AvatarActionSource {
+  // 未指定（proto3 零值，业务上不允许使用）。
+  AVATAR_ACTION_SOURCE_UNSPECIFIED = 0;
+  // 系统来源：由系统内部逻辑自动产生。
+  AVATAR_ACTION_SOURCE_SYSTEM = 1;
+  // API 来源：由外部 API 调用提交。
+  AVATAR_ACTION_SOURCE_API = 2;
+  // 文本来源：由文本语义驱动产生。
+  AVATAR_ACTION_SOURCE_TEXT = 3;
+  // 音频来源：由音频分析驱动产生。
+  AVATAR_ACTION_SOURCE_AUDIO = 4;
+  // 空闲来源：由空闲状态自动行为产生。
+  AVATAR_ACTION_SOURCE_IDLE = 5;
+}
+
+// AvatarActionInterruptPolicy：动作抢占策略，决定新动作与正在执行动作的关系。
+enum AvatarActionInterruptPolicy {
+  // 未指定（proto3 零值，业务上不允许使用）。
+  AVATAR_ACTION_INTERRUPT_POLICY_UNSPECIFIED = 0;
+  // 替换：新动作立即替换正在执行的动作。
+  AVATAR_ACTION_INTERRUPT_POLICY_REPLACE = 1;
+  // 排队：新动作进入队列，等待当前动作完成。
+  AVATAR_ACTION_INTERRUPT_POLICY_QUEUE = 2;
+  // 融合：新动作与当前动作平滑混合过渡。
+  AVATAR_ACTION_INTERRUPT_POLICY_BLEND = 3;
+  // 忙时忽略：当前动作执行期间直接忽略新动作。
+  AVATAR_ACTION_INTERRUPT_POLICY_IGNORE_IF_BUSY = 4;
+}
+
+// AvatarActionState：头像动作的生命周期状态机。
+enum AvatarActionState {
+  // 未指定（proto3 零值，业务上不允许使用）。
+  AVATAR_ACTION_STATE_UNSPECIFIED = 0;
+  // 已接收：服务端已收到动作请求。
+  AVATAR_ACTION_STATE_RECEIVED = 1;
+  // 已拒绝：动作请求被拒绝（如策略不允许）。
+  AVATAR_ACTION_STATE_REJECTED = 2;
+  // 已接受：动作请求被接受。
+  AVATAR_ACTION_STATE_ACCEPTED = 3;
+  // 已排队：动作进入执行队列等待。
+  AVATAR_ACTION_STATE_QUEUED = 4;
+  // 执行中：动作正在播放。
+  AVATAR_ACTION_STATE_RUNNING = 5;
+  // 已完成：动作播放完毕。
+  AVATAR_ACTION_STATE_COMPLETED = 6;
+  // 已取消：动作被取消，未完整播放。
+  AVATAR_ACTION_STATE_CANCELLED = 7;
+}
+
+// Gateway/Orchestrator set source and normalized priority.  Public clients
+// may submit neither field; they are retained here for the internal contract.
+// （以上为原始英文注释：网关/编排器会填充来源与归一化优先级；公开客户端
+//   可以不提交这两个字段，它们在此保留以满足内部契约。）
+// AvatarAction：一条头像动作指令，描述数字人需要执行的一次动作。
+message AvatarAction {
+  // 请求上下文。
+  RequestContext context = 1;
+  // 动作 ID：该动作的唯一标识，用于状态回执与关联。
+  string action_id = 2;
+  // 动作通道：手势 / 表情 / 视线 / 姿态。
+  AvatarActionChannel channel = 3;
+  // 动作名称：具体动作名（如 "wave"、"smile"）。
+  string name = 4;
+  // 强度：0.0 ~ 1.0，动作的幅度或力度。
+  float intensity = 5;
+  // 起始时间：以采样点计数的媒体时间戳，指定动作何时开始。
+  uint64 start_at_media_timestamp_samples = 6;
+  // 媒体时基：媒体时间戳的采样率基准（赫兹）。
+  uint32 media_timebase_hz = 7;
+  // 时长（毫秒）：动作的总播放时长。
+  uint32 duration_ms = 8;
+  // 优先级：归一化优先级，数值越大越优先，供仲裁排序。
+  uint32 priority = 9;
+  // 淡入时长（毫秒）：动作开始时平滑过渡的时间。
+  uint32 blend_in_ms = 10;
+  // 淡出时长（毫秒）：动作结束时平滑过渡的时间。
+  uint32 blend_out_ms = 11;
+  // 抢占策略：如何处理与当前动作的冲突。
+  AvatarActionInterruptPolicy interrupt_policy = 12;
+  // 动作来源：系统 / API / 文本 / 音频 / 空闲。
+  AvatarActionSource source = 13;
+}
+
+// AvatarActionAccepted：动作被接受的回执消息。
+message AvatarActionAccepted {
+  // 被接受的动作 ID。
+  string action_id = 1;
+  // 接受后的状态（通常为 ACCEPTED 或 QUEUED）。
+  AvatarActionState state = 2;
+}
+
+// AvatarActionRejected：动作被拒绝的回执消息。
+message AvatarActionRejected {
+  // 被拒绝的动作 ID。
+  string action_id = 1;
+  // 拒绝时的状态（通常为 REJECTED）。
+  AvatarActionState state = 2;
+  // 拒绝原因：携带的业务错误详情。
+  BusinessError error = 3;
+}
+
+// AvatarActionCompleted：动作完成（或取消）的回执消息。
+message AvatarActionCompleted {
+  // 完成/取消的动作 ID。
+  string action_id = 1;
+  // 结束时的状态（COMPLETED 或 CANCELLED）。
+  AvatarActionState state = 2;
+}
+
+// SessionStatus：会话生命周期状态机。
+enum SessionStatus {
+  // 未指定（proto3 零值，业务上不允许使用）。
+  SESSION_STATUS_UNSPECIFIED = 0;
+  // 分配中：正在为会话分配资源。
+  SESSION_STATUS_ALLOCATING = 1;
+  // 已分配：资源分配完成，等待建立连接。
+  SESSION_STATUS_ALLOCATED = 2;
+  // 连接中：正在建立媒体连接。
+  SESSION_STATUS_CONNECTING = 3;
+  // 活动中：会话正常运行。
+  SESSION_STATUS_ACTIVE = 4;
+  // 重连中：连接中断，正在重连。
+  SESSION_STATUS_RECONNECTING = 5;
+  // 终止中：正在执行清理与释放资源。
+  SESSION_STATUS_TERMINATING = 6;
+  // 已终止：会话结束，资源已释放。
+  SESSION_STATUS_TERMINATED = 7;
+  // 失败：会话异常终止。
+  SESSION_STATUS_FAILED = 8;
+}
+
+// TurnStatus：单轮对话（turn）的生命周期状态机。
+enum TurnStatus {
+  // 未指定（proto3 零值，业务上不允许使用）。
+  TURN_STATUS_UNSPECIFIED = 0;
+  // 就绪：等待新输入开始新一轮。
+  TURN_STATUS_READY = 1;
+  // 识别中：正在对语音输入进行 ASR 识别。
+  TURN_STATUS_RECOGNIZING = 2;
+  // 思考中：正在等待 LLM 生成回复。
+  TURN_STATUS_THINKING = 3;
+  // 合成中：正在将文本合成为语音。
+  TURN_STATUS_SYNTHESIZING = 4;
+  // 播放中：正在播放合成语音。
+  TURN_STATUS_SPEAKING = 5;
+  // 打断中：正在处理打断/抢占。
+  TURN_STATUS_INTERRUPTING = 6;
+  // 已完成：本轮正常结束。
+  TURN_STATUS_COMPLETED = 7;
+  // 已取消：本轮被取消。
+  TURN_STATUS_CANCELLED = 8;
+  // 失败：本轮执行失败。
+  TURN_STATUS_FAILED = 9;
+}
+
+// LeaseScope：资源租约的作用域。
+enum LeaseScope {
+  // 未指定（proto3 零值，业务上不允许使用）。
+  LEASE_SCOPE_UNSPECIFIED = 0;
+  // 会话级租约：覆盖整个会话生命周期。
+  LEASE_SCOPE_SESSION = 1;
+  // 流级租约：覆盖单条媒体流。
+  LEASE_SCOPE_STREAM = 2;
+  // 任务级租约：覆盖单个任务。
+  LEASE_SCOPE_TASK = 3;
+}
+
+// LeaseState：资源租约的生命周期状态。
+enum LeaseState {
+  // 未指定（proto3 零值，业务上不允许使用）。
+  LEASE_STATE_UNSPECIFIED = 0;
+  // 已获取：租约刚刚获得。
+  LEASE_STATE_ACQUIRED = 1;
+  // 生效中：租约正在有效期内被使用。
+  LEASE_STATE_ACTIVE = 2;
+  // 排空中：租约进入排空，不再接受新工作。
+  LEASE_STATE_DRAINING = 3;
+  // 已释放：租约被持有者主动释放。
+  LEASE_STATE_RELEASED = 4;
+  // 已过期：租约到期未续期而失效。
+  LEASE_STATE_EXPIRED = 5;
+}
+
+// Lease：资源租约，表示对某资源的独占/借用权。
+message Lease {
+  // 租约 ID：租约的唯一标识。
+  string lease_id = 1;
+  // 过期时间：租约失效的截止时刻（Unix 毫秒）。
+  int64 expires_unix_ms = 2;
+  // 作用域：会话 / 流 / 任务。
+  LeaseScope scope = 3;
+  // 作用域 ID：租约所作用的具体对象标识。
+  string scope_id = 4;
+  // 持有者实例 ID：当前持有租约的实例。
+  string owner_instance_id = 5;
+  // 持有者纪元：持有者的重启纪元，用于区分新旧持有者。
+  uint64 owner_epoch = 6;
+  // 租约状态。
+  LeaseState state = 7;
+}
+
+// LiveKitJoin：LiveKit 媒体房间的加入凭证（LiveKit 后端专用）。
+message LiveKitJoin {
+  // WebSocket 地址：LiveKit 服务器的连接地址。
+  string ws_url = 1;
+  // 房间名：要加入的 LiveKit 房间。
+  string room_name = 2;
+  // 参与者令牌：加入房间所需的短期 JWT。
+  string participant_token = 3;
+  // 控制器身份：作为控制方的参与者身份标识。
+  string controller_identity = 4;
+  // 控制器版本：控制方协议版本号。
+  uint64 controller_version = 5;
+}
+
+// IceServer：ICE 服务器（STUN/TURN）配置。
+message IceServer {
+  // 服务器地址列表（可多个）。
+  repeated string urls = 1;
+  // 用户名（TURN 认证用）。
+  string username = 2;
+  // 凭据（TURN 认证用，敏感信息）。
+  string credential = 3;
+}
+
+// MediaDescriptor：媒体连接描述，告知客户端如何建立媒体通道。
+message MediaDescriptor {
+  // 传输方式：如 "aiortc-direct"（直接 WebRTC）或 "livekit-room"（经 LiveKit 房间）。
+  string transport = 1;
+  // Offer 地址：直连 WebRTC 模式下的 SDP 协商端点。
+  string offer_url = 2;
+  // ICE 服务器列表。
+  repeated IceServer ice_servers = 3;
+  // WebSocket 地址：LiveKit 房间的连接地址。
+  string ws_url = 4;
+  // 房间名：LiveKit 房间名。
+  string room_name = 5;
+  // 参与者令牌：LiveKit 参与者令牌。
+  string participant_token = 6;
+  // 是否启用录制。
+  bool recording_enabled = 7;
+}
+
+// ClientCapabilities：客户端能力声明，用于协商媒体参数。
+message ClientCapabilities {
+  // 是否支持 WebRTC。
+  bool webrtc = 1;
+  // 支持的视频编码列表（如 ["H264","VP8"]）。
+  repeated string video_codecs = 2;
+  // 支持的音频编码列表（如 ["opus"]）。
+  repeated string audio_codecs = 3;
+}
+
+// AvatarControl：面向头像服务的控制指令（独立于音频与动作）。
+message AvatarControl {
+  // 控制类型枚举。
+  enum Type {
+    // 未指定（proto3 零值，业务上不允许使用）。
+    TYPE_UNSPECIFIED = 0;
+    // 打断：中断当前正在播放的内容。
+    INTERRUPT = 1;
+    // 关闭：关闭当前媒体会话。
+    CLOSE = 2;
+  }
+
+  // 控制类型。
+  Type type = 1;
+  // 代次：控制指令作用的会话代次。
+  uint64 generation = 2;
+  // 原因：可选的人类可读说明。
+  string reason = 3;
+}

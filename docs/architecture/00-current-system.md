@@ -1,6 +1,6 @@
 # 架构 00：当前实现与模型调用链
 
-> **当前行为（Current behavior）：** XAvatar 当前仍是一个 Python 单体进程。ASR、LLM、TTS、数字人并不是四个相互直连的微服务；进程内部通过 Python 方法、回调和内存 Queue 协作，只有调用外部模型服务时才使用 HTTP、SSE 或 WebSocket。
+> **当前行为（Current behavior）：** AvaStack 当前仍是一个 Python 单体进程。ASR、LLM、TTS、数字人并不是四个相互直连的微服务；进程内部通过 Python 方法、回调和内存 Queue 协作，只有调用外部模型服务时才使用 HTTP、SSE 或 WebSocket。
 
 本页先记录当前源码事实，避免把后续微服务目标误认为已经实现。
 
@@ -10,7 +10,7 @@
 flowchart LR
     Browser["浏览器"]
 
-    subgraph App["XAvatar Python进程"]
+    subgraph App["AvaStack Python进程"]
         Entry["app.py"]
         Routes["HTTP Routes"]
         RTC["RTCManager"]

@@ -1,0 +1,64 @@
+// =============================================================================
+// voice_conversion.proto —— 变声（语音转换）服务契约
+// -----------------------------------------------------------------------------
+// 本文件定义变声服务进程对外暴露的跨进程契约。变声服务负责将输入语音
+// 转换为目标音色的语音，采用全双工流式设计：上行持续发送输入音频，
+// 下行持续返回转换后的音频分块。
+// =============================================================================
+syntax = "proto3";
+
+// 包名：avastack.v1。
+package avastack.v1;
+
+// 引入公共契约：请求上下文、音频格式、音频分块等通用类型。
+import "avastack/v1/common.proto";
+
+// VoiceConversionService：变声服务，提供转换 RPC。
+service VoiceConversionService {
+  // Convert：建立一条变声流，上行发送输入音频，下行流式返回转换结果。
+  rpc Convert(stream VoiceConversionRequest) returns (stream AudioChunk);
+}
+
+// VoiceConversionStart：变声流的启动消息，声明转换参数。
+message VoiceConversionStart {
+  // 请求上下文。
+  RequestContext context = 1;
+  // 变声流 ID：本条变声流的唯一标识。
+  string voice_stream_id = 2;
+  // 变声配置 ID：目标音色的转换配置标识。
+  string voice_conversion_profile_id = 3;
+  // 输入音频格式：上行 PCM 的格式描述。
+  AudioFormat input_format = 4;
+  // 输出音频格式：下行 PCM 的格式描述。
+  AudioFormat output_format = 5;
+}
+
+// VoiceConversionControl：变声流内的控制指令。
+message VoiceConversionControl {
+  // 控制类型枚举。
+  enum Type {
+    // 未指定（proto3 零值，业务上不允许使用）。
+    TYPE_UNSPECIFIED = 0;
+    // 取消：中止当前变声流。
+    CANCEL = 1;
+    // 流结束：声明输入音频发送完毕。
+    END_OF_STREAM = 2;
+  }
+
+  // 控制类型。
+  Type type = 1;
+  // 原因：可选的人类可读说明。
+  string reason = 2;
+}
+
+// VoiceConversionRequest：上行流统一消息载体（oneof 三选一）。
+message VoiceConversionRequest {
+  oneof payload {
+    // 启动消息：流的第一个消息必须是 start。
+    VoiceConversionStart start = 1;
+    // 音频分块：输入音频数据。
+    AudioChunk audio = 2;
+    // 控制指令：取消或声明流结束。
+    VoiceConversionControl control = 3;
+  }
+}

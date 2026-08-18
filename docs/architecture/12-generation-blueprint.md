@@ -2,7 +2,7 @@
 
 ## 生成目标
 
-本页定义从规格生成一个全新的 `xavatar-next` 项目时必须得到的仓库、可运行闭环和完成标准。默认采用一个Monorepo管理协议、服务、部署和测试；每个服务仍可独立构建和发布。
+本页定义从规格生成一个全新的 `avastack` 项目时必须得到的仓库、可运行闭环和完成标准。默认采用一个Monorepo管理协议、服务、部署和测试；每个服务仍可独立构建和发布。
 
 ## 技术基线
 
@@ -27,7 +27,7 @@
 ## 仓库结构
 
 ```text
-xavatar-next/                                      # 新一代XAvatar Monorepo根目录
+avastack/                                      # 新一代AvaStack Monorepo根目录
 ├── README.md                                      # 项目入口、开发命令、架构链接和运维边界
 ├── Makefile                                       # API生成、测试、构建、启动和发布的稳定命令入口
 ├── pyproject.toml                                 # 控制面Python workspace、工具和测试公共配置
@@ -38,7 +38,7 @@ xavatar-next/                                      # 新一代XAvatar Monorepo�
 │   ├── openapi/                                   # Gateway对外HTTP契约目录
 │   │   └── gateway-v1.yaml                        # /api/v1 REST与SSE OpenAPI 3.1契约
 │   └── proto/                                     # 集群内部gRPC protobuf源目录
-│       └── xavatar/                               # 项目protobuf命名空间
+│       └── avastack/                               # 项目protobuf命名空间
 │           └── v1/                                # v1接口版本目录
 │               ├── common.proto                   # PipelineSpec、RequestContext、AudioChunk和AvatarAction
 │               ├── scheduler.proto                # SESSION/STREAM/TASK分配、租约和实例注册
@@ -66,7 +66,7 @@ xavatar-next/                                      # 新一代XAvatar Monorepo�
 │   └── llm/                                       # vLLM/SGLang sidecar镜像、启动和localhost:8000健康检查
 ├── libs/                                          # 不含业务状态机的项目共享库
 │   └── python/                                    # Python公共包工作区
-│       └── xavatar_common/                        # 所有服务复用的基础库
+│       └── avastack_common/                        # 所有服务复用的基础库
 │           ├── config/                            # 强类型配置、Profile合并和未知键校验
 │           ├── errors/                            # 业务错误与HTTP/gRPC状态映射
 │           ├── grpc/                              # client/server、deadline、拦截器和mTLS
@@ -139,7 +139,7 @@ xavatar-next/                                      # 新一代XAvatar Monorepo�
 只有D-019确认电话原媒体必须进入AI并完成PCM/RTP对接PoC后，才追加以下可选项：
 
 ```text
-api/proto/xavatar/v1/external_audio.proto          # 可选电话授权、媒体许可和Bridge控制契约
+api/proto/avastack/v1/external_audio.proto          # 可选电话授权、媒体许可和Bridge控制契约
 extensions/                                       # 不进入默认核心Profile的扩展根目录
 └── external_audio_bridge/                         # PCM/RTP与LiveKit Participant之间的可选转换服务
 config/profiles/prod-livekit-external-audio.yaml   # 显式启用Bridge的生产Profile覆盖
@@ -314,7 +314,7 @@ FR-008 -> generation/Interrupt -> orchestrator/avatar -> TEST-E2E-003 -> artifac
 
 ## 开始生成前的输入清单
 
-生成M0/M1只需要确认仓库名和代码托管；仓库名已确认为`xavatar-next`（新建独立仓库），代码托管仍需确认；开发机已经冻结为[规格19](19-windows-wsl-dev.md)定义的Windows + WSL2 + Docker无GPU环境。进入M2/M3前必须提供：
+生成M0/M1只需要确认仓库名和代码托管；仓库名已确认为`avastack`（新建独立仓库），代码托管仍需确认；开发机已经冻结为[规格19](19-windows-wsl-dev.md)定义的Windows + WSL2 + Docker无GPU环境。进入M2/M3前必须提供：
 
 - ASR、LLM、TTS、Voice Conversion、Avatar五类真实模型及版本/许可证；Voice Conversion模型未冻结时不得宣称变声生产就绪。
 - Ditto/所选Avatar引擎可支持的gesture、expression、gaze、posture动作白名单、参数范围和角色资产能力。

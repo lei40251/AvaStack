@@ -1,14 +1,10 @@
-# TTS Service Mock core
+# TTS 服务 Mock 核心
 
-`ToneTTS` is a deterministic, transport-independent M1 TTS core.  It emits
-finite 24 kHz mono `PCM_S16LE` 20 ms chunks containing a configurable tone;
-the waveform is generated without external libraries so tests can verify
-format, sequence, sample timebase and reproducibility.  The final data chunk
-has `end_of_stream=True`, and cancellation/error paths never emit a late EOS
-or late PCM chunk.
+`ToneTTS` 是确定性的、与传输无关的 M1 TTS 核心。它发射有限的 24 kHz 单声道
+`PCM_S16LE` 20ms 块，其中包含可配置的音调；波形在不依赖外部库的情况下生成，
+因此测试可以验证格式、序列、采样时间基准与可复现性。最后一个数据块的
+`end_of_stream=True`，取消/错误路径绝不会发出迟到的 EOS 或迟到的 PCM 块。
 
-The implementation is pull-based and has no HTTP/gRPC startup or unbounded
-queue.  A future adapter can map the dataclasses to the generated protobuf
-contract.  There is no service-local `uv.lock` in this clean-room M1 package;
-the Dockerfile performs no dependency install or network download.
-
+该实现是基于拉取的，没有 HTTP/gRPC 启动，也没有无界队列。后续适配器可以把
+数据类映射到生成的 protobuf 契约。该洁净室 M1 包内没有服务本地的 `uv.lock`；
+Dockerfile 不做依赖安装或网络下载。

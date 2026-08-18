@@ -1,11 +1,28 @@
+# ============================================================================
+# avastack-asr-service 包构建配置（pyproject.toml）
+# ----------------------------------------------------------------------------
+# 本服务是一个"纯模型 mock 核心"包：不依赖任何第三方运行库（dependencies
+# 为空），因此可以独立打包、独立做冒烟测试，而把 gRPC 传输适配放在
+# 部署镜像中（见 Dockerfile 的说明）。
+# ============================================================================
+
+# ---- 项目元信息 ----
 [project]
-name = "xavatar-asr-service"
+# 包名：安装后可通过 `import asr_service` 引入。
+name = "avastack-asr-service"
+# 语义化版本号。
 version = "0.1.0"
+# 包用途的一句话说明。
 description = "Deterministic transport-independent ASR model mock core"
+# 支持的 Python 版本区间：>=3.12 且 <3.15（与 monorepo 其余服务保持一致）。
 requires-python = ">=3.12,<3.15"
+# 运行期依赖：刻意留空——核心只使用标准库。
 dependencies = []
 
+# ---- 构建后端配置 ----
 [build-system]
+# 不需要任何构建期依赖（源码目录即包布局，使用 legacy 回退模式）。
 requires = []
+# 使用 setuptools 的旧式（legacy）构建入口，适配"纯源码目录即包"的布局。
 build-backend = "setuptools.build_meta:__legacy__"
 

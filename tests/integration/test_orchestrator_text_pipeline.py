@@ -1,3 +1,13 @@
+"""Orchestrator 文本驱动的 Turn 流水线集成测试（TEST-CT-022，FR-003/034）。
+
+在内存中启动 Avatar/LLM/TTS/Scheduler/Orchestrator 五个 gRPC 服务，
+验证 TEXT_INPUT 正式生产入口（FR-034）：
+- BYPASS：文本直接进入 TTS 播报（不调用 LLM）；
+- LLM_CHAT：文本先进入 LLM 再 TTS 合成；
+两者都不创建 ASR 流；TTS PCM 必须驱动 Avatar（audio_source=TTS），
+Turn 状态机 READY -> SYNTHESIZING -> SPEAKING -> COMPLETED，结束后
+全部租约释放。
+"""
 from __future__ import annotations
 
 import asyncio
@@ -7,9 +17,7 @@ from pathlib import Path
 import grpc
 import pytest
 import yaml
-from llm_service.server import LlmServicer
-from tts_service.server import TtsServicer
-from xavatar.v1 import (
+from avastack.v1 import (
     avatar_pb2_grpc,
     common_pb2,
     llm_pb2_grpc,
@@ -19,24 +27,28 @@ from xavatar.v1 import (
     scheduler_pb2_grpc,
     tts_pb2_grpc,
 )
-from xavatar_avatar.core import AvatarState
-from xavatar_avatar.server import AvatarServicer
-from xavatar_common.pipeline import PipelineSpec
-from xavatar_common.proto import pipeline_to_proto
-from xavatar_orchestrator.server import ModelClients, OrchestratorServicer
-from xavatar_orchestrator.state import OrchestratorState
-from xavatar_scheduler.core import StaticScheduler
-from xavatar_scheduler.server import SchedulerServicer
+from avastack_avatar.core import AvatarState
+from avastack_avatar.server import AvatarServicer
+from avastack_common.pipeline import PipelineSpec
+from avastack_common.proto import pipeline_to_proto
+from avastack_orchestrator.server import ModelClients, OrchestratorServicer
+from avastack_orchestrator.state import OrchestratorState
+from avastack_scheduler.core import StaticScheduler
+from avastack_scheduler.server import SchedulerServicer
+from llm_service.server import LlmServicer
+from tts_service.server import TtsServicer
 
 ROOT = Path(__file__).parents[2]
 
 
 class FakeMediaAdapter:
+    """测试用假媒体适配器：仅提供 close，不建立真实媒体传输。"""
     async def close(self, session_id: str) -> None:
         return None
 
 
 async def start_server(register: Callable[[grpc.aio.Server], None]):
+    """在随机空闲端口启动内存 gRPC 服务，返回 (server, endpoint)。"""
     server = grpc.aio.server()
     register(server)
     port = server.add_insecure_port("127.0.0.1:0")
@@ -45,6 +57,7 @@ async def start_server(register: Callable[[grpc.aio.Server], None]):
 
 
 def context(session_id: str) -> common_pb2.RequestContext:
+    """构造携带指定 session_id 的公共请求上下文。"""
     return common_pb2.RequestContext(
         request_id="req-1",
         trace_id="trace-1",
@@ -65,6 +78,15 @@ def context(session_id: str) -> common_pb2.RequestContext:
 async def test_text_pipeline_drives_tts_pcm_to_avatar(
     tmp_path: Path, conversation_mode: str, expected_text: str
 ) -> None:
+    """文本 Pipeline 驱动 TTS PCM 到 Avatar（TEST-CT-022，FR-003/034）。
+
+    参数化 BYPASS（期望“请播报”）与 LLM_CHAT（期望 LLM 确定性回复）。
+    流程：启动五服务 -> StartSession 绑定 Avatar -> 经 SessionEvents
+    提交 TEXT_INPUT -> 订阅 Turn 事件，断言状态序列 READY ->
+    SYNTHESIZING -> SPEAKING -> COMPLETED，终态文本与期望一致 ->
+    断言 Avatar 会话音频源为 TTS 且收到 3 段 PCM（last_audio_sequence=3）
+    -> 断言调度器租约全部释放（_leases 为空，无租约泄漏）。
+    """
     avatar_state = AvatarState()
     avatar_server, avatar_endpoint = await start_server(
         lambda server: avatar_pb2_grpc.add_AvatarWorkerServiceServicer_to_server(
@@ -97,7 +119,7 @@ async def test_text_pipeline_drives_tts_pcm_to_avatar(
     config_path = tmp_path / "profile.yaml"
     config_path.write_text(yaml.safe_dump(profile), encoding="utf-8")
 
-    from xavatar_common.config import load_config
+    from avastack_common.config import load_config
 
     clients = ModelClients(load_config(config_path))
     orchestrator_state = OrchestratorState()

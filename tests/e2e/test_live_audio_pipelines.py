@@ -1,3 +1,11 @@
+"""live_audio 直驱 Pipeline 的端到端测试（TEST-E2E-015/016，FR-032/033）。
+
+需要运行中的 dev-mock Profile。用 aiortc 客户端推入本地 440 Hz 音调，
+分别验证两种 LIVE_AUDIO 直驱组合：
+- BYPASS + PASSTHROUGH：浏览器原声直驱（TEST-E2E-015）——下行音频非静音；
+- BYPASS + VOICE_CONVERSION：浏览器变声驱动（TEST-E2E-016，FR-033）——
+  下行音频非静音（确定性变声输出）。
+"""
 from __future__ import annotations
 
 import asyncio
@@ -12,16 +20,22 @@ import pytest
 from aiortc import AudioStreamTrack, RTCPeerConnection, RTCSessionDescription
 from av import AudioFrame
 
-BASE_URL = os.environ.get("XAVATAR_E2E_BASE_URL")
+BASE_URL = os.environ.get("AVASTACK_E2E_BASE_URL")
 pytestmark = pytest.mark.skipif(not BASE_URL, reason="running dev-mock profile is required")
 
 
 class ToneInputTrack(AudioStreamTrack):
+    """生成 48 kHz 单声道 440 Hz 正弦波音调的本地音频轨。
+
+    每 20 ms（960 采样）产出一帧，模拟浏览器麦克风上行音频，
+    供 Avatar 原声直驱 / 变声路径消费。
+    """
     def __init__(self) -> None:
         super().__init__()
         self._pts = 0
 
     async def recv(self) -> AudioFrame:
+        """产出下一帧 20 ms 440 Hz 正弦波 PCM（48 kHz 单声道）。"""
         await asyncio.sleep(0.02)
         samples = array(
             "h",
@@ -61,6 +75,13 @@ class ToneInputTrack(AudioStreamTrack):
 async def test_running_live_audio_pipeline_returns_non_silent_audio(
     pipeline: dict[str, str],
 ) -> None:
+    """live_audio 直驱 Pipeline 必须回传非静音下行音频（TEST-E2E-015/016）。
+
+    参数化两种 Pipeline：PASSTHROUGH 原声直驱与 VOICE_CONVERSION 变声。
+    流程：创建 Session -> WebRTC 协商 -> 上行推入音调 -> 订阅 Avatar
+    下行音频轨，在 80 帧（约 1.6 秒）内必须收到非静音 PCM——
+    证明下行音频确实来自浏览器原声/变声输出，而非静音占位。
+    """
     peer = RTCPeerConnection()
     remote_audio: asyncio.Future = asyncio.get_running_loop().create_future()
     session_id: str | None = None

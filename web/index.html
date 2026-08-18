@@ -1,58 +1,87 @@
 <!doctype html>
+<!--
+  AvaStack · M1 开发控制台（index.html）
+  ------------------------------------------------------------------
+  本地开发控制台页面结构（默认 http://127.0.0.1:5173），由三个功能区块组成：
+    1. 服务健康（section.health）：聚合健康概览 + 各服务状态卡片 + 自动/手动刷新；
+    2. 数字人舞台（section.stage）：WebRTC/LiveKit 音视频展示与媒体元信息；
+    3. 工作区（section.workspace）：会话与媒体控制、文本与动作、实时事件面板。
+  交互逻辑全部位于 /app.js，样式位于 /styles.css（支持暗色/浅色主题）。
+-->
 <html lang="zh-CN">
   <head>
+    <!-- 字符编码与响应式视口设置；color-scheme 声明页面同时支持暗色与浅色两种系统配色。 -->
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="dark light" />
-    <title>XAvatar Next · M1 Console</title>
+    <title>AvaStack · M1 Console</title>
+    <!-- 引入全局样式表（主题变量、布局与组件样式）。 -->
     <link rel="stylesheet" href="/styles.css" />
   </head>
   <body>
     <main>
+      <!-- 页头：左侧为产品标题与简介，右侧为状态区（主题切换 + 系统健康徽章 + 媒体连接徽章）。 -->
       <header>
         <div>
-          <p class="eyebrow">XAVATAR NEXT / M1</p>
+          <p class="eyebrow">AVASTACK NEXT / M1</p>
           <h1>实时数字人开发控制台</h1>
           <p class="lede">本机无 GPU Mock · FastAPI · gRPC · aiortc / LiveKit</p>
         </div>
+        <!-- 状态区：主题切换按钮、系统健康徽章、媒体连接徽章。 -->
         <div class="header-status">
+          <!-- 主题切换按钮：文案与 aria 属性由 app.js 的 applyTheme() 动态维护。 -->
           <button id="themeToggle" class="theme-toggle" aria-label="切换浅色模式" aria-pressed="false">浅色模式</button>
+          <!-- 系统健康徽章：由健康检查结果驱动（健康 / 降级 / 失败）。 -->
           <div id="systemBadge" class="badge" data-state="idle">系统检测中</div>
+          <!-- 媒体连接徽章：由 setBadge() 驱动，展示 WebRTC/LiveKit 连接状态。 -->
           <div id="connectionBadge" class="badge" data-state="idle">媒体未连接</div>
         </div>
       </header>
 
+      <!-- 服务健康面板：展示 Gateway 聚合的健康快照（含各服务延迟与详情）。 -->
       <section class="health panel" aria-labelledby="healthTitle">
         <div class="section-title compact">
           <span>00</span>
           <h2 id="healthTitle">服务健康</h2>
+          <!-- 健康概览：healthy/total 与最近检测时间。 -->
           <p id="healthSummary" class="section-summary">等待第一次检测</p>
+          <!-- 自动刷新开关：勾选后每 5 秒刷新一次健康状态。 -->
           <label class="toggle"><input id="healthAuto" type="checkbox" checked /> 自动刷新</label>
+          <!-- 手动立即刷新按钮。 -->
           <button id="refreshHealthButton" class="text-button">立即刷新</button>
         </div>
+        <!-- 服务健康卡片网格：由 renderHealthCard() 动态生成；aria-live 让读屏软件播报更新。 -->
         <div id="healthGrid" class="health-grid" aria-live="polite"></div>
       </section>
 
+      <!-- 数字人舞台：展示 Avatar 推来的视频画面与音频（创建会话并连接媒体后生效）。 -->
       <section class="stage" aria-label="数字人视频舞台">
+        <!-- 视频画面：连接后由 app.js 把远端媒体流挂到 srcObject 并显示。 -->
         <video id="avatarVideo" autoplay playsinline></video>
+        <!-- 音频输出：播放数字人声音（autoplay 自动播放）。 -->
         <audio id="avatarAudio" autoplay></audio>
+        <!-- 空状态占位：未连接媒体时展示，连接后由 .has-video 隐藏。 -->
         <div id="emptyStage" class="empty-stage">
           <span class="orb"></span>
           <strong>等待 WebRTC 媒体</strong>
           <small>创建会话并连接后显示 640 × 360 测试数字人</small>
         </div>
+        <!-- 媒体元信息：当前 Session ID 与 Generation 编号（由 app.js 更新）。 -->
         <div class="media-meta">
           <span id="sessionLabel">Session —</span>
           <span id="generationLabel">Generation —</span>
         </div>
       </section>
 
+      <!-- 工作区：左侧控制面板 + 右侧实时事件面板（双栏网格布局）。 -->
       <section class="workspace">
+        <!-- 控制面板：会话与媒体控制、Session 诊断、文本与动作控制。 -->
         <div class="controls panel">
           <div class="section-title">
             <span>01</span>
             <h2>会话与媒体</h2>
           </div>
+          <!-- Pipeline 预设选择：决定会话的输入/对话/语音输出/动作模式（见 app.js 的 presets）。 -->
           <label>
             Pipeline
             <select id="pipelinePreset">
@@ -63,33 +92,40 @@
               <option value="live-vc">实时变声</option>
             </select>
           </label>
+          <!-- 会话生命周期控制：创建 / 连接媒体 / 关闭。 -->
           <div class="button-grid">
             <button id="createButton" class="primary">创建会话</button>
             <button id="connectButton" disabled>连接 WebRTC</button>
             <button id="closeButton" disabled>关闭会话</button>
           </div>
+          <!-- 麦克风状态提示：随 Pipeline 预设与连接过程动态更新。 -->
           <p id="micStatus" class="hint">麦克风仅在实时语音 Pipeline 中请求。</p>
 
+          <!-- Session 诊断信息：Profile / 传输方式 / 状态 / 参与者，连接后填充。 -->
           <div class="session-diagnostics" aria-live="polite">
             <div><span>Profile</span><strong id="profileValue">—</strong></div>
             <div><span>Transport</span><strong id="transportValue">—</strong></div>
             <div><span>Session status</span><strong id="sessionStatusValue">—</strong></div>
             <div><span>Participant</span><strong id="participantValue">—</strong></div>
           </div>
+          <!-- 会话辅助操作：复制 ID / 刷新快照 / 生成 LiveKit Viewer Token。 -->
           <div class="button-grid secondary-actions">
             <button id="copySessionButton" disabled>复制 Session ID</button>
             <button id="querySessionButton" disabled>刷新 Session</button>
             <button id="viewerTokenButton" disabled>创建 Viewer Token</button>
           </div>
 
+          <!-- 文本与动作控制：向会话发送文本、挥手动作或打断指令。 -->
           <div class="section-title spaced">
             <span>02</span>
             <h2>文本与动作</h2>
           </div>
           <label>
             文本输入
-            <textarea id="textInput" rows="3">你好，请介绍一下 XAvatar Next。</textarea>
+            <!-- 文本输入框：Ctrl/Cmd + Enter 也可快速发送。 -->
+            <textarea id="textInput" rows="3">你好，请介绍一下 AvaStack。</textarea>
           </label>
+          <!-- 动作按钮：发送文本 / 挥手 / 打断（未连接会话时禁用）。 -->
           <div class="button-grid">
             <button id="sendTextButton" disabled class="primary">发送文本</button>
             <button id="waveButton" disabled>挥手</button>
@@ -97,18 +133,24 @@
           </div>
         </div>
 
+        <!-- 实时事件面板：SSE 事件流展示、过滤、导出与清空。 -->
         <div class="events panel">
           <div class="section-title">
             <span>03</span>
             <h2>实时事件</h2>
+            <!-- 关键字过滤输入框：实时隐藏不匹配的事件条目。 -->
             <input id="eventFilter" class="event-filter" type="search" placeholder="过滤事件" aria-label="过滤事件" />
+            <!-- 导出事件存档为 JSON 文件。 -->
             <button id="exportEventsButton" class="text-button">导出</button>
+            <!-- 清空事件列表与存档。 -->
             <button id="clearEventsButton" class="text-button">清空</button>
           </div>
+          <!-- 事件条目列表：由 log() 顶部插入，倒序展示最新事件。 -->
           <ol id="eventList" aria-live="polite"></ol>
         </div>
       </section>
     </main>
+    <!-- 引入主逻辑模块（ES Module，异步加载，不阻塞首屏渲染）。 -->
     <script type="module" src="/app.js"></script>
   </body>
 </html>

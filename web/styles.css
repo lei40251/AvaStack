@@ -1,3 +1,12 @@
+/*
+ * AvaStack · M1 开发控制台 —— 样式表（styles.css）
+ * ------------------------------------------------------------------
+ * 控制台全局样式，覆盖：主题变量、页面骨架、健康面板、数字人舞台、
+ * 控制面板（表单/按钮/诊断）、实时事件列表以及窄屏响应式布局。
+ * 采用 CSS 变量（--panel/--line/--muted/--mint/--amber）+ [data-theme]
+ * 实现暗色/浅色双主题；所有颜色同时满足 WCAG AA 对比度要求。
+ */
+/* 暗色主题（默认）：定义基础字体、正文颜色与语义色变量；color-scheme: dark 让原生控件跟随暗色。 */
 :root {
   font-family: Inter, "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
   color: #edf4f2;
@@ -11,6 +20,7 @@
   color-scheme: dark;
 }
 
+/* 浅色主题：覆盖同一组 CSS 变量为浅色系，其余样式自动复用变量，无需重复声明。 */
 :root[data-theme="light"] {
   color: #15322c;
   background: #edf5f1;
@@ -22,8 +32,10 @@
   color-scheme: light;
 }
 
+/* 全局盒模型统一为 border-box，避免内边距撑破布局。 */
 * { box-sizing: border-box; }
 
+/* 页面主体：深色底 + 两处径向渐变光晕（左上绿色、右上紫色），营造舞台氛围。 */
 body {
   margin: 0;
   min-width: 320px;
@@ -34,6 +46,7 @@ body {
     #07100f;
 }
 
+/* 浅色主题下的页面背景（同样保留两处径向渐变，颜色更淡）。 */
 :root[data-theme="light"] body {
   background:
     radial-gradient(circle at 15% 0%, rgba(70, 190, 151, 0.22), transparent 36rem),
@@ -41,23 +54,34 @@ body {
     #edf5f1;
 }
 
+/* 主容器：最大宽度 1180px，左右留 16px 安全边距，垂直方向上下留白。 */
 main { width: min(1180px, calc(100% - 32px)); margin: 0 auto; padding: 38px 0 60px; }
 
+/* 页头：标题区与状态区两端对齐（flex 布局）。 */
 header { display: flex; justify-content: space-between; align-items: flex-start; gap: 24px; }
+/* 状态区（主题切换 + 徽章）：右对齐并允许换行。 */
 .header-status { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+/* 主标题：随视口宽度响应式缩放（30px → 54px），负字距更紧凑。 */
 h1 { margin: 4px 0 8px; font-size: clamp(30px, 5vw, 54px); letter-spacing: -0.045em; }
+/* 眉题（AVASTACK NEXT / M1）：小号、加宽字距的品牌标识。 */
 .eyebrow { margin: 0; color: var(--mint); font-size: 12px; letter-spacing: 0.22em; font-weight: 800; }
+/* 辅助说明文字（lede 页头简介、hint 表单提示）：统一使用弱化前景色。 */
 .lede, .hint { color: var(--muted); }
 .lede { margin: 0; }
 .hint { font-size: 12px; line-height: 1.55; }
 
+/* 状态徽章（系统健康 / 媒体连接）：胶囊形描边，默认弱化色。 */
 .badge { border: 1px solid var(--line); border-radius: 999px; padding: 9px 14px; color: var(--muted); white-space: nowrap; }
+/* 徽章就绪状态：薄荷绿文字 + 半透明薄荷绿描边；错误状态：珊瑚红。 */
 .badge[data-state="ready"] { color: var(--mint); border-color: rgba(104, 245, 193, 0.45); }
 .badge[data-state="error"] { color: #ff8e80; border-color: rgba(255, 142, 128, 0.45); }
+/* 浅色主题下的就绪/错误徽章配色（加深对比以满足 AA）。 */
 :root[data-theme="light"] .badge[data-state="ready"] { color: #056647; border-color: rgba(5, 102, 71, 0.48); background: rgba(5, 102, 71, 0.07); }
 :root[data-theme="light"] .badge[data-state="error"] { color: #a32118; border-color: rgba(163, 33, 24, 0.42); background: rgba(163, 33, 24, 0.06); }
+/* 主题切换按钮：胶囊形透明底，与徽章视觉统一。 */
 .theme-toggle { min-height: auto; border-radius: 999px; padding: 9px 14px; color: var(--muted); background: transparent; white-space: nowrap; }
 
+/* 数字人舞台：相对定位的圆角容器，带渐变背景与投影；高度随视口变化（最大 520px）。 */
 .stage {
   position: relative;
   overflow: hidden;
@@ -68,85 +92,129 @@ h1 { margin: 4px 0 8px; font-size: clamp(30px, 5vw, 54px); letter-spacing: -0.04
   background: linear-gradient(145deg, #0a1715, #101927);
   box-shadow: 0 40px 90px rgba(0, 0, 0, 0.36);
 }
+/* 浅色主题下的舞台背景与投影。 */
 :root[data-theme="light"] .stage { background: linear-gradient(145deg, #e3efea, #e8e9f2); box-shadow: 0 30px 70px rgba(39, 81, 69, 0.16); }
 
+/* 视频元素：默认隐藏（未连接媒体时不占位）；连接后由 .stage.has-video 显示。 */
 video { display: none; width: 100%; height: 100%; min-height: inherit; object-fit: contain; background: #020404; }
+/* 舞台已连接媒体：显示视频并隐藏空状态占位。 */
 .stage.has-video video { display: block; }
 .stage.has-video .empty-stage { display: none; }
 
+/* 空状态占位：绝对定位铺满舞台，居中展示圆点装饰与提示文案。 */
 .empty-stage { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 10px; color: var(--muted); text-align: center; }
 .empty-stage strong { color: #d9e9e5; font-size: 18px; }
 :root[data-theme="light"] .empty-stage strong { color: #234a40; }
+/* 装饰圆点（orb）：径向渐变模拟发光球体，带薄荷绿光晕。 */
 .orb { width: 92px; height: 92px; margin-bottom: 14px; border-radius: 50%; background: radial-gradient(circle at 34% 30%, #d5fff0, var(--mint) 15%, #16483b 62%, transparent 64%); filter: drop-shadow(0 0 30px rgba(104, 245, 193, 0.28)); }
+/* 媒体元信息（Session / Generation）：悬浮于舞台左右下角，等宽字体。 */
 .media-meta { position: absolute; left: 18px; right: 18px; bottom: 16px; display: flex; justify-content: space-between; gap: 16px; color: #bcd0cb; font: 11px ui-monospace, SFMono-Regular, Consolas, monospace; }
 :root[data-theme="light"] .media-meta { color: #526f67; }
 
+/* 工作区：双栏网格（控制面板窄列 + 事件面板宽列），窄屏时降为单列（见底部媒体查询）。 */
 .workspace { display: grid; grid-template-columns: minmax(300px, 0.9fr) minmax(340px, 1.1fr); gap: 18px; margin-top: 18px; }
+/* 通用面板：半透明底 + 背景模糊 + 圆角描边。 */
 .panel { border: 1px solid var(--line); border-radius: 22px; background: var(--panel); backdrop-filter: blur(18px); padding: 22px; }
 .health { margin-top: 28px; }
+/* 紧凑型区块标题（健康面板）：压缩底部间距。 */
 .section-title.compact { margin-bottom: 14px; }
+/* 健康概览文字：等宽小字。 */
 .section-summary { margin: 0 0 0 8px; color: var(--muted); font: 11px ui-monospace, monospace; }
+/* 自动刷新开关：靠右排列的复选框标签。 */
 .toggle { display: flex; grid-auto-flow: column; align-items: center; gap: 6px; margin-left: auto; font-weight: 500; }
+/* 复选框高亮色跟随主题薄荷绿。 */
 .toggle input { accent-color: var(--mint); }
+/* 健康卡片网格：自动换列（每列最小 155px）。 */
 .health-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(155px, 1fr)); gap: 8px; }
+/* 健康卡片：深色半透明底 + 圆角描边。 */
 .health-card { min-width: 0; padding: 11px 12px; border: 1px solid var(--line); border-radius: 12px; background: rgba(4, 12, 11, 0.52); }
 :root[data-theme="light"] .health-card { background: rgba(247, 252, 249, 0.92); }
+/* 卡片首行（服务名 + 状态）：两端对齐。 */
 .health-card > div { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+/* 服务名：超长省略。 */
 .health-card strong { overflow: hidden; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+/* 状态文字：等宽小字大写。 */
 .health-card span { color: var(--muted); font: 9px ui-monospace, monospace; text-transform: uppercase; }
+/* 元信息行（类型 · 延迟 · 详情）：单行省略。 */
 .health-card small { display: block; overflow: hidden; margin-top: 7px; color: var(--muted); font: 9px ui-monospace, monospace; text-overflow: ellipsis; white-space: nowrap; }
+/* 健康状态配色（暗色主题）：healthy 绿 / degraded 琥珀 / down 红。 */
 .health-card[data-status="healthy"] { border-color: rgba(104, 245, 193, 0.28); }
 .health-card[data-status="healthy"] span { color: var(--mint); }
 .health-card[data-status="degraded"] { border-color: rgba(245, 189, 104, 0.45); }
 .health-card[data-status="degraded"] span { color: var(--amber); }
 .health-card[data-status="down"] { border-color: rgba(255, 142, 128, 0.5); }
 .health-card[data-status="down"] span { color: #ff8e80; }
+/* 健康状态配色（浅色主题，加深以满足 AA）。 */
 :root[data-theme="light"] .health-card[data-status="healthy"] { border-color: rgba(5, 102, 71, 0.3); }
 :root[data-theme="light"] .health-card[data-status="degraded"] { border-color: rgba(138, 77, 0, 0.38); }
 :root[data-theme="light"] .health-card[data-status="down"] { border-color: rgba(163, 33, 24, 0.4); }
 :root[data-theme="light"] .health-card[data-status="down"] span { color: #a32118; }
+/* 区块标题：编号 + 标题 + 右置操作（过滤/导出等）。 */
 .section-title { display: flex; align-items: center; gap: 10px; margin-bottom: 17px; }
+/* 带间距的区块标题（文本与动作分区）：加大上边距。 */
 .section-title.spaced { margin-top: 30px; }
+/* 标题编号（00/01/02...）：等宽薄荷绿小字。 */
 .section-title span { color: var(--mint); font: 11px ui-monospace, monospace; }
 .section-title h2 { margin: 0; font-size: 15px; letter-spacing: 0.02em; }
+/* 文字按钮（立即刷新 / 导出 / 清空）：无边框透明底，靠右。 */
 .text-button { margin-left: auto; border: 0; padding: 4px; color: var(--muted); background: transparent; }
 
+/* 表单标签：纵向排列（标签在上、控件在下）。 */
 label { display: grid; gap: 8px; color: #b9cac6; font-size: 12px; font-weight: 700; }
 :root[data-theme="light"] label { color: #315b50; }
+/* 下拉框与文本框：深色底圆角输入控件，聚焦时高亮描边。 */
 select, textarea { width: 100%; border: 1px solid var(--line); border-radius: 12px; padding: 12px 13px; color: #edf4f2; background: #091412; outline: none; }
 :root[data-theme="light"] select, :root[data-theme="light"] textarea, :root[data-theme="light"] .event-filter { color: #15322c; background: #f8fcfa; }
+/* 聚焦态：薄荷绿描边提示当前输入位置。 */
 select:focus, textarea:focus { border-color: rgba(104, 245, 193, 0.6); }
 :root[data-theme="light"] select:focus, :root[data-theme="light"] textarea:focus, :root[data-theme="light"] .event-filter:focus { border-color: rgba(6, 116, 81, 0.72); box-shadow: 0 0 0 3px rgba(6, 116, 81, 0.1); }
+/* 浅色主题占位符颜色（默认偏透明，此处显式加深）。 */
 :root[data-theme="light"] input::placeholder, :root[data-theme="light"] textarea::placeholder { color: #617b73; opacity: 1; }
+/* 文本框：允许垂直拉伸，继承字体与行高。 */
 textarea { resize: vertical; font: inherit; line-height: 1.5; }
+/* 事件过滤输入框：窄宽靠右，与导出/清空按钮同行。 */
 .event-filter { width: min(150px, 30%); margin-left: auto; border: 1px solid var(--line); border-radius: 9px; padding: 7px 9px; color: #edf4f2; background: #091412; outline: none; }
 
+/* 按钮网格：三列等宽（窄屏降为单列）。 */
 .button-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 9px; margin-top: 12px; }
+/* 通用按钮：深色底圆角，粗字重。 */
 button { min-height: 42px; border: 1px solid var(--line); border-radius: 11px; color: #dce9e6; background: #132522; font-weight: 750; cursor: pointer; }
 :root[data-theme="light"] button { color: #234a40; background: #f7fbf9; }
+/* 悬停态（未禁用时）：薄荷绿描边 + 轻微上浮。 */
 button:hover:not(:disabled) { border-color: rgba(104, 245, 193, 0.55); transform: translateY(-1px); }
+/* 主按钮（创建会话 / 发送文本）：薄荷绿实底高亮。 */
 button.primary { color: #052118; border-color: var(--mint); background: var(--mint); }
 :root[data-theme="light"] button.primary { color: #fff; border-color: var(--mint); background: var(--mint); }
 :root[data-theme="light"] button.text-button { color: var(--muted); background: transparent; }
+/* 禁用态：降透明度并禁止点击。 */
 button:disabled { opacity: 0.38; cursor: not-allowed; }
 :root[data-theme="light"] button:disabled { color: #536f67; background: #e7efeb; opacity: 0.72; }
 :root[data-theme="light"] button:hover:not(:disabled) { border-color: rgba(6, 116, 81, 0.62); }
 
+/* Session 诊断面板：两列网格，单元格间以描边色作分隔线。 */
 .session-diagnostics { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; overflow: hidden; margin-top: 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--line); }
 .session-diagnostics div { min-width: 0; padding: 10px 11px; background: #091412; }
 :root[data-theme="light"] .session-diagnostics div { background: #f8fcfa; }
+/* 诊断标签：等宽小写大写。 */
 .session-diagnostics span { display: block; color: var(--muted); font-size: 9px; text-transform: uppercase; letter-spacing: 0.08em; }
+/* 诊断值：等宽小字，超长省略。 */
 .session-diagnostics strong { display: block; overflow: hidden; margin-top: 4px; color: #dce9e6; font: 10px ui-monospace, monospace; text-overflow: ellipsis; white-space: nowrap; }
 :root[data-theme="light"] .session-diagnostics strong { color: #234a40; }
+/* 辅助操作按钮行：保持三列等宽布局。 */
 .secondary-actions { grid-template-columns: repeat(3, 1fr); }
 
+/* 事件列表：column-reverse 使新条目显示在顶部（倒序），最高 430px 可滚动。 */
 #eventList { display: flex; flex-direction: column-reverse; gap: 9px; max-height: 430px; overflow: auto; margin: 0; padding: 0; list-style: none; }
+/* 事件条目：左侧时间、右侧 JSON 内容，左侧色条为状态指示。 */
 #eventList li { display: grid; grid-template-columns: 72px 1fr; gap: 12px; padding: 11px 12px; border-left: 2px solid var(--line); background: rgba(4, 12, 11, 0.52); }
 :root[data-theme="light"] #eventList li { background: rgba(247, 252, 249, 0.95); }
+/* 事件时间戳：等宽小字。 */
 #eventList time { color: var(--muted); font: 10px ui-monospace, monospace; }
+/* 事件内容 JSON：等宽字体、保留换行与缩进，允许任意位置换行。 */
 #eventList code { overflow-wrap: anywhere; color: #cfe0dc; font: 11px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; white-space: pre-wrap; }
 :root[data-theme="light"] #eventList code { color: #294d44; }
 
+/* 窄屏（≤760px）适配：主容器收窄、双栏降单栏、按钮变一列、过滤框换行。 */
 @media (max-width: 760px) {
   main { width: min(100% - 20px, 680px); padding-top: 22px; }
   header { align-items: flex-end; }

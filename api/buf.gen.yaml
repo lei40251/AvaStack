@@ -1,14 +1,33 @@
+# =============================================================================
+# buf.gen.yaml —— Buf 代码生成（buf generate）插件配置
+# -----------------------------------------------------------------------------
+# 本文件声明使用哪些远程插件、输出到哪个目录，以及各插件的生成选项。
+# 生成的代码目录被有意排除在版本控制之外（以手写桩代替），
+# 生成时需要具备已填充的 Buf 插件缓存环境。
+# =============================================================================
+# Buf 配置格式版本：v2。
 version: v2
 
 # The generated tree is intentionally kept out of source control as a set of
 # hand-written stubs.  Run `buf generate api` with the pinned remote plugins in
 # an environment that has the Buf plugin cache populated.
+# （以上为原始英文注释：生成树有意以手写桩的形式排除在版本控制之外；
+#   请在已填充 Buf 插件缓存的环境中运行 `buf generate api`。）
+# 插件列表：每个插件将 proto 契约生成对应语言的代码。
 plugins:
+  # 插件一：protocolbuffers/python —— 生成 Python 消息类代码。
   - remote: buf.build/protocolbuffers/python
+    # 输出目录：仓库 generated/python（相对 api/）。
     out: ../generated/python
+    # 插件选项。
     opt:
+      # 按源文件相对路径生成，保持与 proto 目录结构一致。
       - paths=source_relative
+  # 插件二：grpc/python —— 生成 Python gRPC 服务桩代码。
   - remote: buf.build/grpc/python
+    # 输出目录：与消息类同目录。
     out: ../generated/python
+    # 插件选项。
     opt:
+      # 按源文件相对路径生成。
       - paths=source_relative

@@ -4,11 +4,11 @@
 
 本规格不是核心系统必选项。出现以下任一情况时不生成、不部署Bridge：
 
-- SIP客户端或业务前端另外通过普通WebRTC加入XAvatar。
-- SIP只负责另一条电话业务，电话音频不进入XAvatar的原声、变声、AI或Avatar媒体流水线。
+- SIP客户端或业务前端另外通过普通WebRTC加入AvaStack。
+- SIP只负责另一条电话业务，电话音频不进入AvaStack的原声、变声、AI或Avatar媒体流水线。
 - 只需要浏览器/SDK数字人通话和LiveKit录制。
 
-只有电话中的上行声音必须作为`EXTERNAL_AUDIO`进入XAvatar，并且原声、变声或TTS输出必须回到原电话媒体时，本页才成为实施和发布门禁。启用与否必须记录D-019 ADR，默认值为关闭；纯`TEXT_INPUT`控制或浏览器另行加入不需要Bridge。
+只有电话中的上行声音必须作为`EXTERNAL_AUDIO`进入AvaStack，并且原声、变声或TTS输出必须回到原电话媒体时，本页才成为实施和发布门禁。启用与否必须记录D-019 ADR，默认值为关闭；纯`TEXT_INPUT`控制或浏览器另行加入不需要Bridge。
 
 ## 已确认边界
 
@@ -18,7 +18,7 @@
 - SIP用户认证、号码、拨号规则、呼叫状态和挂断。
 - RTP/SRTP收发、编解码协商、DTMF以及必要的NAT处理。
 
-XAvatar不接收SIP报文。启用本扩展时，现有SIP系统通过项目定义的非SIP控制与媒体接口接入XAvatar；由External Audio Bridge把电话音频转换成一个普通LiveKit Participant。
+AvaStack不接收SIP报文。启用本扩展时，现有SIP系统通过项目定义的非SIP控制与媒体接口接入AvaStack；由External Audio Bridge把电话音频转换成一个普通LiveKit Participant。
 
 ## 目标拓扑
 
@@ -33,7 +33,7 @@ flowchart LR
     Room --> Egress["Egress录制"]
 ```
 
-这里没有`SIP → LiveKit SIP → Room`。电话呼叫在现有SIP系统内终止；XAvatar只看到经过授权的`call_id`、呼叫事件和双向媒体。
+这里没有`SIP → LiveKit SIP → Room`。电话呼叫在现有SIP系统内终止；AvaStack只看到经过授权的`call_id`、呼叫事件和双向媒体。
 
 首版电话到Bridge必须支持双向音频。数字人视频的终端呈现需要单独冻结：
 
@@ -42,7 +42,7 @@ flowchart LR
 
 在没有明确SIP视频能力前，不把“数字人视频经SIP回传”写成首版已确认能力。
 
-## 一通电话如何进入XAvatar
+## 一通电话如何进入AvaStack
 
 ```mermaid
 sequenceDiagram
@@ -88,7 +88,7 @@ Gateway拒绝时，SIP Server不得建立Bridge媒体流，应按原因返回适
 | 层次 | 执行者 | 输入 | 结果 |
 | --- | --- | --- | --- |
 | SIP身份认证 | 现有SIP Server | REGISTER/INVITE凭据 | 可信AOR、所属租户和呼叫权限 |
-| XAvatar业务授权 | Gateway | mTLS调用方身份、AOR、Call-ID、角色和业务参数 | Session及一次性`media_ticket` |
+| AvaStack业务授权 | Gateway | mTLS调用方身份、AOR、Call-ID、角色和业务参数 | Session及一次性`media_ticket` |
 
 Gateway只相信mTLS认证的SIP Server传来的已认证AOR，不能相信客户端可伪造的`From`号码或显示名称。
 
@@ -129,7 +129,7 @@ service ExternalAudioBridgeService {
 
 帧必须包含`session_id`、`call_id`、方向、sequence、单调时间戳、采样率、声道、编码、20ms帧时长和结束标志。队列必须有界；取消、挂断和deadline必须立即向两个方向传播。
 
-优点是XAvatar不需要实现SIP、SDP、G.711/Opus协商和RTP抖动处理。内网音频统一成PCM后，可直接按项目音频契约处理。
+优点是AvaStack不需要实现SIP、SDP、G.711/Opus协商和RTP抖动处理。内网音频统一成PCM后，可直接按项目音频契约处理。
 
 ### 备选：RTP媒体接口
 

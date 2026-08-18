@@ -1,17 +1,12 @@
-# Voice Conversion Service Mock core
+# 语音转换服务 Mock 核心
 
-`ScriptedVoiceConversion` is a deterministic, transport-independent M1
-streaming core.  It validates 16 kHz mono `PCM_S16LE` 20 ms input, applies a
-small deterministic gain/marker transform with stateful 16→24 kHz resampling,
-and emits 24 kHz mono 20 ms output with continuous sequence and sample
-timebase.  The output remains distinguishable from the input even for silent
-frames, which lets contract tests prove that the converted PCM is the driving
-source.
+`ScriptedVoiceConversion` 是确定性的、与传输无关的 M1 流式核心。它校验 16 kHz
+单声道 `PCM_S16LE` 20ms 输入，应用带状态的 16→24 kHz 重采样，并施加一个小的
+确定性增益/标记变换，随后发射连续的、序列与采样时间基准连续的 24 kHz 单声道
+20ms 输出。即使对于静音帧，输出也能与输入区分开，从而让契约测试证明转换后的
+PCM 就是驱动源。
 
-Profiles, delay, and error injection are explicit.  Cancellation is checked
-before and after delayed output; a cancelled stream never emits late PCM or
-EOS.  The implementation is pull-based with one-frame look-ahead only, not an
-unbounded queue.  It does not start HTTP/gRPC, import another service, or
-download model assets.  There is no service-local `uv.lock` in this clean-room
-M1 package.
-
+配置、延迟与错误注入都是显式的。取消在延迟输出前后都会被检查；已取消的流
+绝不会发出迟到的 PCM 或 EOS。该实现是基于拉取的，仅有一帧前瞻，没有无界队列。
+它不启动 HTTP/gRPC、不导入其它服务、也不下载模型资产。该洁净室 M1 包内没有
+服务本地的 `uv.lock`。

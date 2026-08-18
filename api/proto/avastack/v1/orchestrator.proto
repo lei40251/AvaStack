@@ -1,0 +1,211 @@
+// =============================================================================
+// orchestrator.proto —— 会话编排器（Orchestrator）契约
+// -----------------------------------------------------------------------------
+// 本文件定义编排器进程对外暴露的跨进程契约。编排器是会话的中枢，
+// 负责会话的启动/停止、Turn 与生成状态机、模型租约、取消处理，
+// 以及会话事件日志的统一出口。网关把客户端事件转发给编排器，
+// 编排器再把统一的事件流回传给网关。
+// =============================================================================
+syntax = "proto3";
+
+// 包名：avastack.v1。
+package avastack.v1;
+
+// 引入 google.protobuf.Empty（空消息类型）、公共契约与调度器契约
+// （ResourceBindings 资源绑定类型）。
+import "google/protobuf/empty.proto";
+import "avastack/v1/common.proto";
+import "avastack/v1/scheduler.proto";
+
+// OrchestratorService：编排器对外暴露的全部 RPC。
+service OrchestratorService {
+  // StartSession：启动一个会话，编排器将按管线规格协调各下游服务。
+  rpc StartSession(StartSessionRequest) returns (StartSessionResponse);
+  // SessionEvents：双向流式的会话事件通道（上行命令、下行事件实时双向传输）。
+  rpc SessionEvents(stream OrchestratorCommand) returns (stream OrchestratorEvent);
+  // IngestAudio：向编排器注入音频数据流（如外部音频输入场景）。
+  rpc IngestAudio(stream AudioChunk) returns (google.protobuf.Empty);
+  // SubscribeEvents：只读订阅会话事件流（支持断点续传）。
+  rpc SubscribeEvents(SubscribeEventsRequest) returns (stream OrchestratorEvent);
+  // StopSession：停止一个会话并触发资源清理。
+  rpc StopSession(StopSessionRequest) returns (google.protobuf.Empty);
+}
+
+// StartSessionRequest：启动会话的请求。
+message StartSessionRequest {
+  // 请求上下文。
+  RequestContext context = 1;
+  // 会话 ID：要启动的会话标识。
+  string session_id = 2;
+  // 管线规格：会话的不可变处理链路配置。
+  PipelineSpec pipeline_spec = 3;
+  // 编排器资源绑定：调度器为本会话编排器侧分配的资源。
+  ResourceBindings orchestrator_binding = 4;
+  // 头像资源绑定：调度器为本会话头像侧分配的资源。
+  ResourceBindings avatar_binding = 5;
+  // 头像会话 ID：已创建的头像会话标识。
+  string avatar_session_id = 6;
+  // 期望代次：调用方期望的会话代次，用于防重放与幂等。
+  uint64 expected_generation = 7;
+}
+
+// StartSessionResponse：启动会话的响应。
+message StartSessionResponse {
+  // 请求上下文。
+  RequestContext context = 1;
+  // 会话 ID。
+  string session_id = 2;
+  // 会话状态：启动后的当前状态。
+  SessionStatus status = 3;
+  // 代次：会话当前代次号。
+  uint64 generation = 4;
+  // 管线规格：回显的不可变管线规格。
+  PipelineSpec pipeline_spec = 5;
+}
+
+// InterruptCommand：打断命令，用于打断当前正在进行的 Turn。
+message InterruptCommand {
+  // 客户端事件 ID：客户端生成的事件标识，用于去重与回执关联。
+  string client_event_id = 1;
+  // 原因：打断原因说明。
+  string reason = 2;
+}
+
+// TextInputCommand：文本输入命令，向会话注入一条文本（文本输入模式）。
+message TextInputCommand {
+  // 客户端事件 ID。
+  string client_event_id = 1;
+  // 文本内容：用户输入的文本。
+  string text = 2;
+}
+
+// AvatarActionCommand：头像动作命令，向会话提交一条头像动作。
+message AvatarActionCommand {
+  // 客户端事件 ID。
+  string client_event_id = 1;
+  // 动作内容：要执行的头像动作。
+  AvatarAction action = 2;
+}
+
+// OrchestratorCommand：上行命令统一载体（oneof 四选一）。
+message OrchestratorCommand {
+  // 请求上下文。
+  RequestContext context = 1;
+  oneof command {
+    // 打断命令。
+    InterruptCommand interrupt = 2;
+    // 文本输入命令。
+    TextInputCommand text_input = 3;
+    // 头像动作命令。
+    AvatarActionCommand avatar_action = 4;
+    // 头像控制（打断/关闭等）。
+    AvatarControl control = 5;
+  }
+}
+
+// SessionStateEvent：会话状态变化事件。
+message SessionStateEvent {
+  // 新状态：会话进入的新状态。
+  SessionStatus status = 1;
+  // 详情：状态变化的可读说明。
+  string detail = 2;
+}
+
+// TurnStateEvent：Turn（单轮对话）状态变化事件。
+message TurnStateEvent {
+  // Turn ID：该轮对话的唯一标识。
+  string turn_id = 1;
+  // 状态：Turn 进入的新状态。
+  TurnStatus status = 2;
+  // 文本：该轮当前的文本内容（识别或生成结果）。
+  string text = 3;
+  // 代次：该轮所属的会话代次。
+  uint64 generation = 4;
+}
+
+// AsrTranscriptEvent：ASR 转写结果事件（转发给客户端/网关）。
+message AsrTranscriptEvent {
+  // 话语 ID：所属连续语音的标识。
+  string utterance_id = 1;
+  // 修订号：转写结果的修订版本。
+  uint64 revision = 2;
+  // 文本：转写文本内容。
+  string text = 3;
+  // 是否最终结果。
+  bool is_final = 4;
+}
+
+// InterruptAck：打断确认事件，告知客户端打断已被处理。
+message InterruptAck {
+  // 代次：打断后会话进入的代次。
+  uint64 generation = 1;
+  // 是否强制冲刷：true 表示旧内容被强制清空。
+  bool force_flushed = 2;
+}
+
+// VoiceConversionStateEvent：变声流状态事件。
+message VoiceConversionStateEvent {
+  // 变声流 ID：所关联的变声音频流标识。
+  string voice_stream_id = 1;
+  // 状态：变声流的当前状态。
+  string state = 2;
+}
+
+// SessionEndedEvent：会话结束事件，标记会话已终止。
+message SessionEndedEvent {
+  // 原因：会话结束原因。
+  string reason = 1;
+}
+
+// OrchestratorEvent：下行事件统一载体，所有事件共享同一结构。
+message OrchestratorEvent {
+  // 请求上下文。
+  RequestContext context = 1;
+  // 事件 ID：会话事件日志中的单调递增序号，用于断点续传与去重。
+  uint64 event_id = 2;
+  // 服务器时间：事件产生时刻（Unix 毫秒）。
+  int64 server_time_unix_ms = 3;
+  oneof event {
+    // 会话状态变化。
+    SessionStateEvent session_state = 4;
+    // Turn 状态变化。
+    TurnStateEvent turn_state = 5;
+    // ASR 转写结果。
+    AsrTranscriptEvent asr_transcript = 6;
+    // 变声流状态。
+    VoiceConversionStateEvent voice_conversion_state = 7;
+    // 打断确认。
+    InterruptAck interrupt_ack = 8;
+    // 动作已接受回执。
+    AvatarActionAccepted action_accepted = 9;
+    // 动作已拒绝回执。
+    AvatarActionRejected action_rejected = 10;
+    // 动作已完成回执。
+    AvatarActionCompleted action_completed = 11;
+    // 业务错误。
+    BusinessError error = 12;
+    // 会话结束。
+    SessionEndedEvent session_ended = 13;
+  }
+}
+
+// SubscribeEventsRequest：只读订阅会话事件流的请求。
+message SubscribeEventsRequest {
+  // 请求上下文。
+  RequestContext context = 1;
+  // 会话 ID：要订阅的会话。
+  string session_id = 2;
+  // 起始事件 ID：从该事件 ID 之后开始推送（0 表示从头开始），
+  // 用于断线重连时的断点续传。
+  uint64 after_event_id = 3;
+}
+
+// StopSessionRequest：停止会话的请求。
+message StopSessionRequest {
+  // 请求上下文。
+  RequestContext context = 1;
+  // 会话 ID：要停止的会话。
+  string session_id = 2;
+  // 原因：停止原因说明。
+  string reason = 3;
+}

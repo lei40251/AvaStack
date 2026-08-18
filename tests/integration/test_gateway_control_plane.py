@@ -1,3 +1,11 @@
+"""Gateway 控制面的进程内集成测试（TEST-E2E-005，FR-001/003/022）。
+
+在内存中启动 Avatar/Orchestrator/Scheduler/Directory 四个 gRPC 服务
+与 FastAPI Gateway，用 ASGI 传输的 httpx 客户端走真实 HTTP 路径，
+验证 Gateway 的 CORS、Session 生命周期（创建/幂等创建/查询/关闭）、
+TEXT_INPUT 事件提交，以及 Idempotency-Key 幂等语义（重复创建/重试
+不产生双 Session）。
+"""
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -7,26 +15,27 @@ import grpc
 import httpx
 import pytest
 import yaml
-from xavatar.v1 import (
+from avastack.v1 import (
     avatar_pb2_grpc,
     orchestrator_pb2_grpc,
     scheduler_pb2_grpc,
     session_directory_pb2_grpc,
 )
-from xavatar_avatar.core import AvatarState
-from xavatar_avatar.server import AvatarServicer
-from xavatar_directory.server import DirectoryServicer
-from xavatar_directory.store import MemoryDirectory
-from xavatar_gateway.app import create_app
-from xavatar_orchestrator.server import OrchestratorServicer
-from xavatar_orchestrator.state import OrchestratorState
-from xavatar_scheduler.core import StaticScheduler
-from xavatar_scheduler.server import SchedulerServicer
+from avastack_avatar.core import AvatarState
+from avastack_avatar.server import AvatarServicer
+from avastack_directory.server import DirectoryServicer
+from avastack_directory.store import MemoryDirectory
+from avastack_gateway.app import create_app
+from avastack_orchestrator.server import OrchestratorServicer
+from avastack_orchestrator.state import OrchestratorState
+from avastack_scheduler.core import StaticScheduler
+from avastack_scheduler.server import SchedulerServicer
 
 ROOT = Path(__file__).parents[2]
 
 
 class FakeMediaAdapter:
+    """测试用假媒体适配器：协商返回确定性的假 SDP answer，关闭为空操作。"""
     async def negotiate(self, session_id: str, *, sdp_type: str, sdp: str):
         return "answer", f"answer-for-{session_id}"
 
@@ -35,6 +44,10 @@ class FakeMediaAdapter:
 
 
 async def start_server(register: Callable[[grpc.aio.Server], None]):
+    """在随机空闲端口启动一个内存 gRPC 服务，返回服务实例与端点地址。
+
+    register 回调负责把具体 Servicer 注册到服务上。
+    """
     server = grpc.aio.server()
     register(server)
     port = server.add_insecure_port("127.0.0.1:0")
@@ -44,6 +57,15 @@ async def start_server(register: Callable[[grpc.aio.Server], None]):
 
 @pytest.mark.asyncio
 async def test_gateway_create_text_event_query_and_close(tmp_path: Path) -> None:
+    """Gateway 控制面全流程：CORS、创建、幂等、事件、查询、关闭。
+
+    流程：CORS 预检（允许 localhost:5173 与 authorization/idempotency-key
+    请求头）-> 创建文本 Session 断言 201/ACTIVE -> 用同一
+    Idempotency-Key 重复创建断言返回同一 session_id（幂等，对应
+    TEST-E2E-005）-> 提交 TEXT_INPUT 断言 202 -> GET 断言返回的
+    pipeline 与创建时一致（PipelineSpec 冻结，FR-032）-> DELETE
+    断言 202/TERMINATED。
+    """
     avatar_server, avatar_endpoint = await start_server(
         lambda server: avatar_pb2_grpc.add_AvatarWorkerServiceServicer_to_server(
             AvatarServicer(AvatarState(), FakeMediaAdapter()), server

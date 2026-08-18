@@ -1,43 +1,94 @@
+# =============================================================================
+# dev-wsl-mock.yaml —— 本地开发配置（WSL 环境、aiortc 媒体后端、全 mock）
+# -----------------------------------------------------------------------------
+# 本 profile 是默认的 aiortc 开发配置：在本机 WSL 环境中以多进程方式运行
+# 全部服务，模型与媒体均为确定性 mock 实现，无 GPU、无真实模型权重。
+# 真实模型 API、录制、TURN、SIP 与外部音频等能力在后续里程碑/ADR
+# 显式启用之前一律保持关闭。
+# =============================================================================
+# 配置档名称：dev-wsl-mock。
 profile: dev-wsl-mock
+# 运行时相关配置。
 runtime:
+  # 媒体后端：aiortc（进程内直连 WebRTC）。
   media_backend: aiortc
+  # 头像引擎：test（确定性测试实现）。
   avatar_engine: test
+  # 执行方式：wsl-processes（在 WSL 内以独立进程运行各服务）。
   execution: wsl-processes
+# 加速器（GPU）配置。
 accelerator:
+  # 是否必须使用 GPU：false（本机无 GPU 也可运行）。
   required: false
+  # 可见设备：none（不暴露任何 GPU 设备）。
   visible_devices: none
+# 安全配置。
 security:
+  # 内部服务间是否启用 mTLS：false（本地开发关闭）。
   internal_mtls: false
+# 调度器配置。
 scheduler:
+  # 实现方式：static（静态绑定，不做动态调度）。
   implementation: static
+  # 静态绑定：各模型/工作进程的本地地址。
   bindings:
+    # 编排器绑定地址。
     orchestrator: 127.0.0.1:50051
+    # 头像进程绑定地址。
     avatar: 127.0.0.1:50104
+    # ASR 进程绑定地址。
     asr: 127.0.0.1:50101
+    # LLM 进程绑定地址。
     llm: 127.0.0.1:50102
+    # TTS 进程绑定地址。
     tts: 127.0.0.1:50103
+    # 变声进程绑定地址。
     voice_conversion: 127.0.0.1:50105
+# 基础设施服务地址。
 services:
+  # 网关（HTTP 边缘）监听地址。
   gateway: 127.0.0.1:8080
+  # 调度器服务监听地址。
   scheduler: 127.0.0.1:50052
+  # 会话目录服务监听地址。
   session_directory: 127.0.0.1:50053
+# 存储配置。
 storage:
+  # 实时存储地址：本地 Redis（Valkey）连接串，使用数据库 0。
   realtime_url: redis://127.0.0.1:16379/0
+# 功能开关：按里程碑与 ADR 决定是否启用。
 features:
+  # 变声功能：启用。
   voice_conversion: true
+  # 文本输入功能：启用。
   text_input: true
+  # 头像动作功能：启用。
   avatar_action: true
+  # 音频驱动动作：启用。
   audio_reactive_motion: true
+  # 文本语义驱动动作：启用。
   text_semantic_motion: true
+  # 录制：关闭（本 profile 不允许）。
   recording: false
+  # 多参与者：关闭。
   multi_participant: false
+  # 外部音频接入：关闭。
   external_audio_ingress: false
+# WebRTC 配置。
 webrtc:
+  # 绑定主机：所有网卡（便于本机访问）。
   bind_host: 0.0.0.0
+  # 公网模式：wsl-localhost（在 WSL 内通过 localhost 访问）。
   public_mode: wsl-localhost
+  # ICE 服务器列表：空（不配置 STUN/TURN）。
   ice_servers: []
+# 认证配置。
 auth:
+  # 实现方式：dev-oidc（本地开发用 OIDC 模拟）。
   implementation: dev-oidc
+  # 签发方：本地 OIDC 模拟服务地址。
   issuer: http://127.0.0.1:50110
+# 网络配置。
 network:
+  # 是否允许公网出口：false（仅本机回环，禁止外联）。
   allow_public_egress: false

@@ -95,7 +95,7 @@ services:
   session_directory: dns:///session-directory:50053
 storage:
   realtime_url: redis://valkey:6379/0
-  gateway_public_url: https://xavatar.internal
+  gateway_public_url: https://avastack.internal
 ```
 
 开发和生产都使用这些逻辑名称；由 Docker Compose DNS、Kubernetes Service 或配置中心将它们解析到实际实例。
@@ -153,13 +153,13 @@ security:
 建议每类服务独立构建镜像，并在同一硬件家族的开发、测试、生产环境使用同一个服务版本号：
 
 ```text
-xavatar-gateway:1.4.0
-xavatar-orchestrator:1.4.0
-xavatar-asr:1.4.0
-xavatar-llm:1.4.0
-xavatar-tts:1.4.0
-xavatar-voice-conversion:1.4.0
-xavatar-avatar-worker:1.4.0
+avastack-gateway:1.4.0
+avastack-orchestrator:1.4.0
+avastack-asr:1.4.0
+avastack-llm:1.4.0
+avastack-tts:1.4.0
+avastack-voice-conversion:1.4.0
+avastack-avatar-worker:1.4.0
 ```
 
 Mock开发环境把每类服务副本数设为1并使用无GPU测试实现；生产环境根据GPU容量设为N。控制面镜像可以完全复用；模型适配层保持同一版本和契约，但Mock、NVIDIA、国产卡必须按Runtime兼容矩阵分别构建镜像，不能用一个万能镜像掩盖硬件差异。不要维护“开发单体分支”和“生产微服务分支”，否则两套调用行为会迅速分叉。

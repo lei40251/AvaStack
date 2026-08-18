@@ -1,3 +1,11 @@
+"""Mock Profile 的端到端冒烟测试（TEST-E2E-000/001，FR-001/002/013）。
+
+需要运行中的 dev-mock Profile。单条用例覆盖完整冒烟路径：
+创建 Session（ACTIVE）-> WebRTC 音视频轨接收 -> TEXT_INPUT 触发
+SSE 事件（turn.state、session.state、COMPLETED）-> AVATAR_ACTION 完成
+-> 查询 -> 关闭。同时验证 FR-001 的 create/query/close 生命周期与
+FR-022 的 SSE 下行事件。
+"""
 from __future__ import annotations
 
 import asyncio
@@ -8,14 +16,23 @@ import httpx
 import pytest
 from aiortc import RTCPeerConnection, RTCSessionDescription
 from av import AudioFrame, VideoFrame
-from xavatar_avatar.media import TestAudioTrack as AvatarTestAudioTrack
+from avastack_avatar.media import TestAudioTrack as AvatarTestAudioTrack
 
-BASE_URL = os.environ.get("XAVATAR_E2E_BASE_URL")
+BASE_URL = os.environ.get("AVASTACK_E2E_BASE_URL")
 pytestmark = pytest.mark.skipif(not BASE_URL, reason="running dev-mock profile is required")
 
 
 @pytest.mark.asyncio
 async def test_running_mock_profile_session_webrtc_text_sse_and_close() -> None:
+    """完整 Mock Profile 冒烟：Session 生命周期 + WebRTC + SSE + 动作 + 关闭。
+
+    流程：创建 TEXT + LLM_CHAT + TTS Session 并断言 201/ACTIVE ->
+    WebRTC 协商后收到音频与视频轨（AudioFrame/VideoFrame）-> 提交
+    TEXT_INPUT 并经 SSE 断言事件序列含 session.state、turn.state
+    至少 4 次、最终到达 status=COMPLETED -> 提交 wave 动作并经 SSE
+    收到 action.completed -> GET 查询仍为 ACTIVE -> DELETE 关闭。
+    对应 TEST-E2E-000/001（FR-001/002/013/022）。
+    """
     peer = RTCPeerConnection()
     tracks: dict[str, object] = {}
     received = asyncio.Event()

@@ -1,5 +1,5 @@
 {
-  "name": "@xavatar/gateway-client",
+  "name": "@avastack/gateway-client",
   "version": "0.1.0",
   "private": true,
   "type": "module",

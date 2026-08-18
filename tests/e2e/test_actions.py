@@ -1,3 +1,10 @@
+"""AVATAR_ACTION 显式动作的端到端测试（TEST-E2E-018，FR-035）。
+
+需要运行中的 dev-mock（或 livekit）Profile（AVASTACK_E2E_BASE_URL）。
+验证浏览器/客户端经 Gateway 提交显式动作时的契约：
+- 同一 client_event_id 的重复提交只产生一次 ack 与 completed（幂等）；
+- 白名单外动作返回明确的 action.rejected（能力不足不静默忽略）。
+"""
 from __future__ import annotations
 
 import asyncio
@@ -8,7 +15,7 @@ import uuid
 import httpx
 import pytest
 
-BASE_URL = os.environ.get("XAVATAR_E2E_BASE_URL")
+BASE_URL = os.environ.get("AVASTACK_E2E_BASE_URL")
 pytestmark = pytest.mark.skipif(not BASE_URL, reason="running mock profile is required")
 
 
@@ -18,6 +25,12 @@ async def collect_action_events(
     action_id: str,
     terminal: str = "action.completed",
 ) -> list[str]:
+    """订阅 Session SSE 事件流，收集指定 action_id 的全部事件名。
+
+    从 Last-Event-ID: 0 开始读取，忽略其他动作的事件，直到出现
+    terminal 事件（默认 action.completed）即返回事件名列表；
+    用于断言动作生命周期（ack -> completed / rejected）。
+    """
     names: list[str] = []
     async with client.stream(
         "GET",
@@ -40,6 +53,14 @@ async def collect_action_events(
 
 @pytest.mark.asyncio
 async def test_action_client_event_is_idempotent_and_invalid_action_is_rejected() -> None:
+    """动作事件幂等与非法动作拒绝（TEST-E2E-018，FR-035）。
+
+    流程：创建文本 Session -> 提交两次完全相同（同 client_event_id）的
+    wave 动作，断言两次都返回 202，但 SSE 中 action.ack 与
+    action.completed 各只出现一次（重复 action_id 只执行一次）；
+    再提交白名单外的 dance 动作，断言只收到 action.rejected
+    （不支持时明确拒绝，不静默忽略）。
+    """
     headers = {"Authorization": "Bearer dev-token"}
     session_id: str | None = None
     async with httpx.AsyncClient(base_url=BASE_URL, timeout=30) as client:

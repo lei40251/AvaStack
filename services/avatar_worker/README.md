@@ -1,6 +1,4 @@
-# Avatar Media Worker
+# 数字人媒体 Worker
 
-Owns the selected AvatarEngine, one MediaAdapter, final audio feature extraction,
-action arbitration, rendering/encoding, and the Session media clock. The test
-engine is deterministic and never loads model weights.
-
+负责所选的 AvatarEngine、一个 MediaAdapter、最终音频特征提取、动作仲裁、
+渲染/编码以及 Session 的媒体时钟。测试引擎是确定性的，绝不加载模型权重。

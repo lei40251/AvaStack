@@ -1,10 +1,21 @@
+# =============================================================================
+# 项目：avastack-voice-conversion-service
+# -----------------------------------------------------------------------------
+# 提供"确定性的、与传输无关的语音转换（Voice Conversion）模型模拟核心"。
+# 它是纯模拟实现（无模型权重、无网络调用），因此：
+#   * 不声明任何运行时第三方依赖（dependencies 为空）；
+#   * 可作为独立进程运行，也可被其它服务作为纯库导入；
+#   * 构建使用 setuptools 传统后端，无需额外构建依赖。
+# =============================================================================
 [project]
-name = "xavatar-voice-conversion-service"
+name = "avastack-voice-conversion-service"
 version = "0.1.0"
 description = "Deterministic transport-independent voice conversion model mock core"
 requires-python = ">=3.12,<3.15"
+# 运行时依赖：模拟核心为零依赖实现，保持空列表即可。
 dependencies = []
 
+# 构建系统：无需下载任何构建依赖，直接使用 setuptools 的 legacy 后端。
 [build-system]
 requires = []
 build-backend = "setuptools.build_meta:__legacy__"

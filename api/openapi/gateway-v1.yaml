@@ -1,98 +1,158 @@
+# =============================================================================
+# gateway-v1.yaml —— AvaStack 网关（Gateway）公开 HTTP API 契约（OpenAPI 3.1）
+# -----------------------------------------------------------------------------
+# 本文件是 AvaStack 唯一的公开 HTTP 边缘契约。浏览器客户端（控制面）
+# 通过这里创建/查询/删除会话、协商 WebRTC、提交会话事件并订阅事件流。
+# 会话的管线规格（PipelineSpec）创建后不可变；媒体实现方式由部署配置
+# （profile）决定，客户端永远不能自行选择。
+# 注意：为满足契约规范检查，以下注释一律使用中文描述，不引用内部标识符。
+# =============================================================================
 openapi: 3.1.0
 info:
-  title: XAvatar Gateway API
+  # 文档元信息：API 标题与版本号。
+  title: AvaStack Gateway API
   version: 1.0.0
+  # 契约总体说明（折叠标量，内容为英文原文）：
+  # - 面向浏览器客户端的「控制面」契约，会话的管线规格创建后不可变；
+  # - 媒体实现方式由部署配置选择，而非由客户端指定。
   description: >-
     Browser control-plane contract for immutable PipelineSpec sessions. Media
     implementation is selected by the deployment profile, never by a client.
+# 服务器列表：使用相对根路径（"/"），实际主机与端口由部署环境决定。
 servers:
   - url: /
+# 安全方案：默认要求所有接口携带 Bearer Token（JWT）认证。
 security:
   - bearerAuth: []
+# 接口标签（tags）：用于给接口分组，便于生成文档与客户端代码。
 tags:
+  # 会话管理类接口：创建、查询、删除、WebRTC 协商、参与者令牌签发。
   - name: sessions
+  # 会话事件类接口：提交客户端事件、订阅服务端事件流。
   - name: session-events
 
 paths:
+  # ---------------------------------------------------------------------------
+  # 创建会话：POST /api/v1/sessions
+  # 用途：创建一个新的数字人会话。请求必须携带幂等键，并提交完整的
+  #       管线规格与客户端能力；创建成功后返回带媒体描述信息的会话对象。
+  # ---------------------------------------------------------------------------
   /api/v1/sessions:
     post:
+      # 归属标签与操作 ID（operationId 用于生成客户端方法名）。
       tags: [sessions]
       operationId: createSession
+      # 幂等键请求头：必须携带，保证客户端重试不会重复创建会话。
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
+      # 请求体：创建会话所需的完整参数。
       requestBody:
         required: true
         content:
           application/json:
             schema:
               $ref: '#/components/schemas/CreateSessionRequest'
+      # 响应定义：按 HTTP 状态码区分结果。
       responses:
+        # 201 创建成功：返回带不可变管线规格的会话对象。
         '201':
           description: Session allocated with an immutable PipelineSpec.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Session'
+        # 400 请求不合法：参数或管线规格校验失败。
         '400':
           $ref: '#/components/responses/InvalidRequest'
+        # 401 未认证。
         '401':
           $ref: '#/components/responses/Unauthenticated'
+        # 403 权限不足。
         '403':
           $ref: '#/components/responses/PermissionDenied'
+        # 409 会话状态冲突。
         '409':
           $ref: '#/components/responses/SessionStateConflict'
+        # 422 模型不支持：所选角色/模型无法承载该管线规格。
         '422':
           $ref: '#/components/responses/ModelNotSupported'
+        # 429 容量耗尽：需按错误中的 retry_after_ms 等待后重试。
         '429':
           $ref: '#/components/responses/CapacityExhausted'
 
+  # ---------------------------------------------------------------------------
+  # 查询/删除会话：GET / DELETE /api/v1/sessions/{session_id}
+  # 用途：按会话 ID 读取会话记录与媒体描述；删除接口幂等地发起终止流程，
+  #       已完成终止的会话（墓碑记录）返回 204。
+  # ---------------------------------------------------------------------------
   /api/v1/sessions/{session_id}:
+    # 路径参数：会话 ID，所有子操作共用。
     parameters:
       - $ref: '#/components/parameters/SessionId'
     get:
+      # 归属标签与操作 ID。
       tags: [sessions]
       operationId: getSession
       responses:
+        # 200 成功：返回当前会话记录与媒体描述。
         '200':
           description: Current session record and media descriptor.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Session'
+        # 401 未认证。
         '401':
           $ref: '#/components/responses/Unauthenticated'
+        # 403 权限不足。
         '403':
           $ref: '#/components/responses/PermissionDenied'
+        # 404 会话不存在。
         '404':
           $ref: '#/components/responses/SessionNotFound'
     delete:
+      # 归属标签与操作 ID。
       tags: [sessions]
       operationId: deleteSession
       description: Idempotently starts termination; completed tombstones return 204.
       responses:
+        # 202 已受理：终止已开始，清理在后台异步进行，返回当前会话快照。
         '202':
           description: Termination accepted and cleanup is asynchronous.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Session'
+        # 204 会话已经终止（幂等结果）。
         '204':
           description: Session is already terminated.
+        # 401 未认证。
         '401':
           $ref: '#/components/responses/Unauthenticated'
+        # 403 权限不足。
         '403':
           $ref: '#/components/responses/PermissionDenied'
+        # 404 会话不存在。
         '404':
           $ref: '#/components/responses/SessionNotFound'
+        # 409 会话状态冲突：会话状态不允许当前操作。
         '409':
           $ref: '#/components/responses/SessionStateConflict'
 
+  # ---------------------------------------------------------------------------
+  # WebRTC 协商：POST /api/v1/sessions/{session_id}/webrtc/offer
+  # 用途：提交浏览器的 SDP Offer，返回网关侧生成的 SDP Answer，
+  #       完成一次 WebRTC 媒体通道协商。
+  # ---------------------------------------------------------------------------
   /api/v1/sessions/{session_id}/webrtc/offer:
+    # 路径参数：会话 ID。
     parameters:
       - $ref: '#/components/parameters/SessionId'
     post:
+      # 归属标签与操作 ID。
       tags: [sessions]
       operationId: negotiateWebRtcOffer
+      # 请求体：浏览器生成的 SDP Offer。
       requestBody:
         required: true
         content:
@@ -100,29 +160,43 @@ paths:
             schema:
               $ref: '#/components/schemas/WebRtcOffer'
       responses:
+        # 200 成功：返回 SDP Answer。
         '200':
           description: WebRTC SDP answer.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/WebRtcAnswer'
+        # 400 请求不合法。
         '400':
           $ref: '#/components/responses/InvalidRequest'
+        # 401 未认证。
         '401':
           $ref: '#/components/responses/Unauthenticated'
+        # 403 权限不足。
         '403':
           $ref: '#/components/responses/PermissionDenied'
+        # 404 会话不存在。
         '404':
           $ref: '#/components/responses/SessionNotFound'
+        # 409 会话状态冲突：会话不在可协商的状态。
         '409':
           $ref: '#/components/responses/SessionStateConflict'
 
+  # ---------------------------------------------------------------------------
+  # 会话事件：POST / GET /api/v1/sessions/{session_id}/events
+  # 用途：POST 提交客户端事件（打断、文本输入、头像动作，异步受理）；
+  #       GET 订阅可重连的服务器发送事件（SSE）流。
+  # ---------------------------------------------------------------------------
   /api/v1/sessions/{session_id}/events:
+    # 路径参数：会话 ID。
     parameters:
       - $ref: '#/components/parameters/SessionId'
     post:
+      # 归属标签与操作 ID。
       tags: [session-events]
       operationId: submitSessionEvent
+      # 请求体：客户端提交的事件（oneOf 三种事件之一）。
       requestBody:
         required: true
         content:
@@ -130,55 +204,77 @@ paths:
             schema:
               $ref: '#/components/schemas/SessionEventRequest'
       responses:
+        # 202 已受理：事件进入异步处理，返回受理回执。
         '202':
           description: Event accepted for asynchronous processing.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/EventAccepted'
+        # 400 请求不合法。
         '400':
           $ref: '#/components/responses/InvalidRequest'
+        # 401 未认证。
         '401':
           $ref: '#/components/responses/Unauthenticated'
+        # 403 权限不足。
         '403':
           $ref: '#/components/responses/PermissionDenied'
+        # 404 会话不存在。
         '404':
           $ref: '#/components/responses/SessionNotFound'
 
+        # 409 会话状态冲突：事件与当前会话状态不兼容。
         '409':
           $ref: '#/components/responses/SessionStateConflict'
+        # 422 操作不被支持：动作超出能力白名单或数量限制。
         '422':
           $ref: '#/components/responses/UnsupportedAction'
     get:
+      # 归属标签与操作 ID。
       tags: [session-events]
       operationId: streamSessionEvents
+      # 可选请求头：Last-Event-ID，用于断线重连时从断点继续接收。
       parameters:
         - $ref: '#/components/parameters/LastEventId'
       responses:
+        # 200 成功：返回可重连的服务器发送事件（SSE）流。
         '200':
           description: Reconnectable server-sent event stream.
           content:
             text/event-stream:
               schema:
                 $ref: '#/components/schemas/SseEvent'
+              # 示例：会话状态事件（注意示例中使用 \n 表示 SSE 行分隔）。
               examples:
                 sessionState:
                   value: >-
                     event: session.state\ndata: {"event_id":42,"session_id":"0198...","generation":1}
+        # 401 未认证。
         '401':
           $ref: '#/components/responses/Unauthenticated'
+        # 403 权限不足。
         '403':
           $ref: '#/components/responses/PermissionDenied'
+        # 404 会话不存在。
         '404':
           $ref: '#/components/responses/SessionNotFound'
 
+  # ---------------------------------------------------------------------------
+  # 签发参与者令牌：POST /api/v1/sessions/{session_id}/participants/token
+  # 用途：为 LiveKit 会话签发短期控制器（controller）或观众（viewer）
+  #       令牌，用于加入媒体房间。
+  # ---------------------------------------------------------------------------
   /api/v1/sessions/{session_id}/participants/token:
+    # 路径参数：会话 ID。
     parameters:
       - $ref: '#/components/parameters/SessionId'
     post:
+      # 归属标签与操作 ID。
       tags: [sessions]
       operationId: issueParticipantToken
       description: Issues a short-lived controller or viewer token for a LiveKit Session.
+      # 请求体：角色与可选身份标识。
       requestBody:
         required: true
         content:
@@ -186,27 +282,35 @@ paths:
             schema:
               $ref: '#/components/schemas/ParticipantTokenRequest'
       responses:
+        # 200 成功：返回按角色限定权限的房间凭据。
         '200':
           description: Role-scoped LiveKit room credential.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ParticipantToken'
+        # 401 未认证。
         '401':
           $ref: '#/components/responses/Unauthenticated'
+        # 403 权限不足。
         '403':
           $ref: '#/components/responses/PermissionDenied'
+        # 404 会话不存在。
         '404':
           $ref: '#/components/responses/SessionNotFound'
 
 components:
+  # 安全方案定义。
   securitySchemes:
+    # Bearer 认证：HTTP Bearer 方案，令牌格式为 JWT。
     bearerAuth:
       type: http
       scheme: bearer
       bearerFormat: JWT
 
+  # 公共参数定义。
   parameters:
+    # 幂等键：请求头 Idempotency-Key，必填，用于幂等重试去重。
     IdempotencyKey:
       name: Idempotency-Key
       in: header
@@ -214,6 +318,7 @@ components:
       schema:
         type: string
         minLength: 1
+    # 会话 ID：路径参数，必填。
     SessionId:
       name: session_id
       in: path
@@ -221,6 +326,7 @@ components:
       schema:
         type: string
         minLength: 1
+    # 事件续传游标：请求头 Last-Event-ID，可选，指定已收到的最大事件 ID。
     LastEventId:
       name: Last-Event-ID
       in: header
@@ -230,49 +336,58 @@ components:
         format: int64
         minimum: 0
 
+  # 公共响应定义（各接口通过 $ref 复用）。
   responses:
+    # 400 请求不合法：输入参数或不可变管线规格校验失败。
     InvalidRequest:
       description: Input or immutable PipelineSpec validation failed.
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorEnvelope'
+    # 401 未认证：认证缺失或无效。
     Unauthenticated:
       description: Authentication is missing or invalid.
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorEnvelope'
+    # 403 权限不足：调用方无权访问该租户或会话。
     PermissionDenied:
       description: Caller is not authorized for the tenant or session.
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorEnvelope'
+    # 404 会话不存在：该租户下没有对应的会话。
     SessionNotFound:
       description: No session is visible to this tenant.
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorEnvelope'
+    # 409 会话状态冲突：会话版本或生命周期状态与请求冲突。
     SessionStateConflict:
       description: Session version or lifecycle state conflicts with the request.
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorEnvelope'
+    # 422 模型不支持：所选角色/模型无法承载该管线规格。
     ModelNotSupported:
       description: The selected role/profile cannot support this PipelineSpec.
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorEnvelope'
+    # 422 操作不被支持：动作超出能力、白名单或数量限制。
     UnsupportedAction:
       description: Avatar capability, allowlist, or action limits rejected the action.
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorEnvelope'
+    # 429 容量耗尽：无可用容量，应遵循 retry_after_ms 重试。
     CapacityExhausted:
       description: No eligible capacity is available; honor retry_after_ms.
       content:
@@ -280,247 +395,337 @@ components:
           schema:
             $ref: '#/components/schemas/ErrorEnvelope'
 
+  # 数据模型（schema）定义。
   schemas:
+    # 参与者令牌请求：请求签发令牌时提交的参数。
     ParticipantTokenRequest:
       type: object
+      # 不允许未声明的额外字段。
       additionalProperties: false
+      # 必填字段：角色。
       required: [role]
       properties:
+        # 角色：controller（控制器，可控制会话）或 viewer（仅观看）。
         role:
           type: string
           enum: [controller, viewer]
+        # 身份标识：可选的参与者身份，1~128 字符。
         identity:
           type: string
           minLength: 1
           maxLength: 128
+    # 参与者令牌：签发的令牌及加入房间所需信息。
     ParticipantToken:
       type: object
       additionalProperties: false
       required: [ws_url, room_name, participant_identity, participant_token, role, expires_in_seconds]
       properties:
+        # WebSocket 地址：LiveKit 服务器连接地址。
         ws_url: {type: string}
+        # 房间名：要加入的房间。
         room_name: {type: string}
+        # 参与者身份：本次令牌对应的身份。
         participant_identity: {type: string}
+        # 参与者令牌：短期 JWT。
         participant_token: {type: string}
+        # 角色：controller 或 viewer。
         role: {type: string, enum: [controller, viewer]}
+        # 有效期（秒）：令牌剩余有效时间。
         expires_in_seconds: {type: integer, minimum: 1}
+    # 管线规格：会话的不可变处理链路配置。
+    # 扩展字段 x-avastack-allowed-combinations 声明允许的五种基础组合：
+    # 实时语音/直通/直出、实时语音/直通/变声、文本/直通/合成语音、
+    # 实时语音/大模型对话/合成语音、文本/大模型对话/合成语音。
     PipelineSpec:
       type: object
       additionalProperties: false
-      x-xavatar-allowed-combinations:
+      x-avastack-allowed-combinations:
         - [live_audio, bypass, passthrough]
         - [live_audio, bypass, voice_conversion]
         - [text, bypass, tts]
         - [live_audio, llm_chat, tts]
         - [text, llm_chat, tts]
+      # 四个模式字段必填。
       required:
         - input_mode
         - conversation_mode
         - speech_output_mode
         - motion_mode
       properties:
+        # 输入模式：实时语音 / 文本 / 外部音频。
         input_mode:
           type: string
           enum: [live_audio, text, external_audio]
+        # 对话模式：直通（不经大模型）或大模型对话。
         conversation_mode:
           type: string
           enum: [bypass, llm_chat]
+        # 语音输出模式：直出 / 变声 / 合成语音。
         speech_output_mode:
           type: string
           enum: [passthrough, voice_conversion, tts]
+        # 动作模式：手动 / 音频驱动 / 文本语义驱动 / 混合。
         motion_mode:
           type: string
           enum: [manual, audio_reactive, text_semantic, hybrid]
+        # 音色 ID：合成语音使用的音色。
         voice_id:
           type: string
+        # 变声配置 ID：变声使用的音色转换配置。
         voice_conversion_profile_id:
           type: string
 
+    # 客户端能力：客户端声明的媒体能力，用于协商参数。
     ClientCapabilities:
       type: object
       additionalProperties: false
       properties:
+        # 是否支持 WebRTC。
         webrtc:
           type: boolean
+        # 支持的视频编码列表。
         video_codecs:
           type: array
           items: {type: string}
+        # 支持的音频编码列表。
         audio_codecs:
           type: array
           items: {type: string}
 
+    # 创建会话请求：创建会话提交的完整参数。
     CreateSessionRequest:
       type: object
       additionalProperties: false
       required: [character_id, source_type, pipeline, client_capabilities]
       properties:
+        # 角色 ID：要加载的数字人角色标识。
         character_id:
           type: string
           minLength: 1
+        # 语言：会话使用的语言（如 zh-CN）。
         language:
           type: string
+        # 来源类型：browser（浏览器客户端）或 service（服务调用）。
         source_type:
           type: string
           enum: [browser, service]
+        # 管线规格：会话的处理链路配置。
         pipeline:
           $ref: '#/components/schemas/PipelineSpec'
+        # 客户端能力声明。
         client_capabilities:
           $ref: '#/components/schemas/ClientCapabilities'
 
+    # 媒体描述：告知客户端如何建立媒体连接。
     MediaDescriptor:
       type: object
       additionalProperties: false
       required: [transport]
       properties:
+        # 传输方式：aiortc-direct（直连 WebRTC）或 livekit-room（经房间中转）。
         transport:
           type: string
           enum: [aiortc-direct, livekit-room]
+        # Offer 地址：直连模式下的 SDP 协商端点。
         offer_url:
           type: string
+        # ICE 服务器列表。
         ice_servers:
           type: array
           items:
             $ref: '#/components/schemas/IceServer'
+        # WebSocket 地址：房间模式的连接地址。
         ws_url:
           type: string
+        # 房间名：房间模式的房间标识。
         room_name:
           type: string
+        # 参与者令牌：房间模式的加入凭据。
         participant_token:
           type: string
+          # 仅写字段：不在响应之外泄露。
           writeOnly: true
+        # 录制配置。
         recording:
           type: object
           additionalProperties: false
           properties:
+            # 是否启用录制。
             enabled: {type: boolean}
 
+    # ICE 服务器：STUN/TURN 服务器配置。
     IceServer:
       type: object
       additionalProperties: false
       required: [urls]
       properties:
+        # 服务器地址列表。
         urls:
           type: array
           items: {type: string}
+        # 用户名（TURN 认证用）。
         username: {type: string}
+        # 凭据（TURN 认证用，敏感信息）。
         credential:
           type: string
           writeOnly: true
 
+    # 头像信息：会话使用的数字人及其能力。
     Avatar:
       type: object
       additionalProperties: false
       required: [engine, capabilities]
       properties:
+        # 引擎标识：承载该数字人的实现标识。
         engine: {type: string}
+        # 能力列表：该数字人支持的能力。
         capabilities:
           type: array
           items: {type: string}
 
+    # 会话：创建/查询返回的会话对象。
     Session:
       type: object
       additionalProperties: false
       required: [session_id, pipeline, status, generation, media, avatar]
       properties:
+        # 会话 ID。
         session_id: {type: string}
+        # 管线规格（不可变）。
         pipeline:
           $ref: '#/components/schemas/PipelineSpec'
+        # 会话状态：生命周期状态枚举。
         status:
           type: string
           enum: [ALLOCATING, ALLOCATED, CONNECTING, ACTIVE, RECONNECTING, TERMINATING, TERMINATED, FAILED]
+        # 代次：会话代次号（打断/重启后递增）。
         generation:
           type: integer
           format: int64
           minimum: 1
+        # 过期时间：会话租约到期时间。
         expires_at:
           type: string
           format: date-time
+        # 媒体描述：建立媒体连接所需信息。
         media:
           $ref: '#/components/schemas/MediaDescriptor'
+        # 头像信息。
         avatar:
           $ref: '#/components/schemas/Avatar'
 
+    # WebRTC Offer：浏览器提交的 SDP 协商请求。
     WebRtcOffer:
       type: object
       additionalProperties: false
       required: [type, sdp]
       properties:
+        # 类型：固定为 offer。
         type:
           type: string
           enum: [offer]
+        # SDP 内容。
         sdp: {type: string}
+        # 是否仅重启 ICE。
         ice_restart: {type: boolean}
 
+    # WebRTC Answer：网关返回的 SDP 应答。
     WebRtcAnswer:
       type: object
       additionalProperties: false
       required: [type, sdp]
       properties:
+        # 类型：固定为 answer。
         type:
           type: string
           enum: [answer]
+        # SDP 内容。
         sdp: {type: string}
 
+    # 头像动作：一条数字人动作指令。
     AvatarAction:
       type: object
       additionalProperties: false
       required: [action_id, channel, name, intensity, duration_ms, interrupt_policy]
       properties:
+        # 动作 ID：客户端生成的动作标识。
         action_id: {type: string, minLength: 1}
+        # 动作通道：手势 / 表情 / 视线 / 姿态。
         channel:
           type: string
           enum: [gesture, expression, gaze, posture]
+        # 动作名称：具体动作名。
         name: {type: string, minLength: 1}
+        # 强度：0.0 ~ 1.0。
         intensity: {type: number, format: float, minimum: 0, maximum: 1}
+        # 起始媒体时间戳（采样点）。
         start_at_media_timestamp_samples:
           type: integer
           format: int64
           minimum: 0
+        # 媒体时基（赫兹）。
         media_timebase_hz:
           type: integer
           minimum: 1
+        # 时长（毫秒），1~60000。
         duration_ms:
           type: integer
           minimum: 1
           maximum: 60000
+        # 淡入时长（毫秒）。
         blend_in_ms: {type: integer, minimum: 0, maximum: 60000}
+        # 淡出时长（毫秒）。
         blend_out_ms: {type: integer, minimum: 0, maximum: 60000}
+        # 抢占策略：replace / queue / blend / ignore_if_busy。
         interrupt_policy:
           type: string
           enum: [replace, queue, blend, ignore_if_busy]
 
+    # 打断事件：客户端请求打断当前回合。
     InterruptEvent:
       type: object
       additionalProperties: false
       required: [event, client_event_id]
       properties:
+        # 事件类型：固定为 INTERRUPT。
         event: {const: INTERRUPT}
+        # 客户端事件 ID：用于去重与回执关联。
         client_event_id: {type: string, minLength: 1}
 
+    # 文本输入事件：客户端提交一条文本输入。
     TextInputEvent:
       type: object
       additionalProperties: false
       required: [event, client_event_id, text]
       properties:
+        # 事件类型：固定为 TEXT_INPUT。
         event: {const: TEXT_INPUT}
+        # 客户端事件 ID。
         client_event_id: {type: string, minLength: 1}
+        # 文本内容。
         text: {type: string, minLength: 1}
 
+    # 头像动作事件：客户端提交一条头像动作。
     AvatarActionEvent:
       type: object
       additionalProperties: false
       required: [event, client_event_id, action]
       properties:
+        # 事件类型：固定为 AVATAR_ACTION。
         event: {const: AVATAR_ACTION}
+        # 客户端事件 ID。
         client_event_id: {type: string, minLength: 1}
+        # 动作内容。
         action:
           $ref: '#/components/schemas/AvatarAction'
 
+    # 会话事件请求：按事件类型区分（oneOf + discriminator）。
     SessionEventRequest:
       oneOf:
         - $ref: '#/components/schemas/InterruptEvent'
         - $ref: '#/components/schemas/TextInputEvent'
         - $ref: '#/components/schemas/AvatarActionEvent'
+      # 判别字段：event，根据取值路由到具体事件类型。
       discriminator:
         propertyName: event
         mapping:
@@ -528,60 +733,80 @@ components:
           TEXT_INPUT: '#/components/schemas/TextInputEvent'
           AVATAR_ACTION: '#/components/schemas/AvatarActionEvent'
 
+    # 事件受理回执：异步受理后立即返回。
     EventAccepted:
       type: object
       additionalProperties: false
       required: [client_event_id, accepted]
       properties:
+        # 客户端事件 ID：回显客户端提交的标识。
         client_event_id: {type: string}
+        # 是否受理：固定为 true。
         accepted: {const: true}
 
+    # SSE 事件：事件流中每条事件的数据结构。
     SseEvent:
       type: object
       additionalProperties: false
       required: [event_id, session_id, generation, server_time, type, payload]
       properties:
+        # 事件 ID：会话事件日志中的单调递增序号。
         event_id:
           type: integer
           format: int64
           minimum: 1
+        # 会话 ID。
         session_id: {type: string}
+        # 代次：事件所属会话代次。
         generation:
           type: integer
           format: int64
           minimum: 1
+        # 服务器时间：事件产生时刻。
         server_time:
           type: string
           format: date-time
+        # 事件类型：会话状态、动作回执、回合状态、识别结果、
+        # 变声状态、打断确认、错误、会话结束、快照等。
         type:
           type: string
           enum: [session.state, action.ack, action.rejected, action.completed, error, session.ended, turn.state, interrupt.ack, asr.partial, asr.final, voice_conversion.state, session.snapshot]
+        # 事件负载：按类型不同的附加数据。
         payload:
           type: object
           additionalProperties: true
 
+    # 错误详情：错误信封内的具体错误内容。
     Error:
       type: object
       additionalProperties: false
       required: [code, message, request_id, retryable, retry_after_ms, details]
       properties:
+        # 错误码：枚举定义的全部业务错误类别。
         code:
           type: string
           enum: [INVALID_REQUEST, UNAUTHENTICATED, PERMISSION_DENIED, SESSION_NOT_FOUND, SESSION_STATE_CONFLICT, MODEL_NOT_SUPPORTED, UNSUPPORTED_ACTION, SESSION_CAPACITY_EXHAUSTED, DEADLINE_EXCEEDED, UPSTREAM_UNAVAILABLE, LEASE_EXPIRED, INTERNAL_ERROR, FEATURE_DISABLED]
+        # 错误消息：人类可读描述。
         message: {type: string}
+        # 请求 ID：产生错误的请求标识。
         request_id: {type: string}
+        # 是否可重试。
         retryable: {type: boolean}
+        # 建议重试等待时长（毫秒）。
         retry_after_ms:
           type: integer
           minimum: 0
+        # 附加详情：机器可读的补充信息。
         details:
           type: object
           additionalProperties: true
 
+    # 错误信封：所有错误响应的统一外层结构。
     ErrorEnvelope:
       type: object
       additionalProperties: false
       required: [error]
       properties:
+        # 错误内容。
         error:
           $ref: '#/components/schemas/Error'

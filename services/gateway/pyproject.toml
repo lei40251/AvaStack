@@ -1,15 +1,26 @@
+# ============================================================
+# AvaStack 网关服务（Gateway）打包配置
+# ============================================================
+# 网关是平台唯一的对外 HTTP 边缘（架构规则：FastAPI Gateway 为唯一公开 HTTP 入口），
+# 对外契约见 api/openapi/gateway-v1.yaml（需求 FR-001/FR-020/FR-022）。本服务为纯
+# 控制面进程：不加载任何模型权重，仅负责路由、鉴权与内部 gRPC 调用编排。
 [project]
-name = "xavatar-gateway"
+name = "avastack-gateway"
 version = "0.1.0"
+# 运行环境：Python 3.12（与仓库统一目标版本一致，见根 pyproject.toml 的 target-version）
 requires-python = ">=3.12,<3.15"
+# 运行时依赖：fastapi（HTTP 框架）、grpcio（内部 gRPC 客户端）、pydantic（请求校验）、
+# uvicorn（ASGI 服务器），以及同仓库的 avastack-common（配置/错误/事件/ID/管线等公共库）
 dependencies = [
   "fastapi>=0.116,<1",
   "grpcio>=1.74,<2",
   "pydantic>=2.11,<3",
   "uvicorn>=0.35,<1",
-  "xavatar-common",
+  "avastack-common",
 ]
 
+# uv 依赖来源：avastack-common 通过本地路径（libs/python）以可编辑模式引入，
+# 使公共库的修改即时生效，无需重新安装。
 [tool.uv.sources]
-xavatar-common = { path = "../../libs/python", editable = true }
+avastack-common = { path = "../../libs/python", editable = true }
 

@@ -1,0 +1,91 @@
+// =============================================================================
+// session_directory.proto —— 会话目录（Session Directory）契约
+// -----------------------------------------------------------------------------
+// 本文件定义会话目录进程对外暴露的跨进程契约。会话目录是会话记录的
+// 权威存储：负责会话记录的创建、查询、乐观并发更新与清除，并维护
+// 会话生命周期所需的租约与过期信息。
+// =============================================================================
+syntax = "proto3";
+
+// 包名：avastack.v1。
+package avastack.v1;
+
+// 引入 google.protobuf.Empty（空消息类型）与公共契约。
+import "google/protobuf/empty.proto";
+import "avastack/v1/common.proto";
+
+// SessionDirectoryService：会话目录对外暴露的全部 RPC。
+service SessionDirectoryService {
+  // CreateSession：创建一条会话记录。
+  rpc CreateSession(SessionRecord) returns (SessionRecord);
+  // GetSession：按会话 ID 查询会话记录。
+  rpc GetSession(GetSessionRequest) returns (SessionRecord);
+  // CompareAndSetSession：乐观并发更新会话记录（版本号比对）。
+  rpc CompareAndSetSession(CompareAndSetSessionRequest) returns (SessionRecord);
+  // PurgeSession：清除（删除）一条会话记录。
+  rpc PurgeSession(PurgeSessionRequest) returns (google.protobuf.Empty);
+}
+
+// SessionRecord：一条完整的会话记录。
+message SessionRecord {
+  // 会话 ID：会话的唯一标识。
+  string session_id = 1;
+  // 租户 ID：会话所属租户。
+  string tenant_id = 2;
+  // 管线规格：会话的不可变处理链路配置。
+  PipelineSpec pipeline_spec = 3;
+  // 会话状态：当前生命周期状态。
+  SessionStatus status = 4;
+  // 版本号：乐观并发控制版本，每次更新递增。
+  uint64 version = 5;
+  // 代次：会话当前代次。
+  uint64 generation = 6;
+  // 会话租约 ID：会话级资源租约标识。
+  string session_lease_id = 7;
+  // 编排器端点：本会话绑定的编排器实例。
+  InstanceEndpoint orchestrator_endpoint = 8;
+  // 头像端点：本会话绑定的头像实例。
+  InstanceEndpoint avatar_endpoint = 9;
+  // 头像会话 ID：对应的头像会话标识。
+  string avatar_session_id = 10;
+  // 创建时间（Unix 毫秒）。
+  int64 created_at_unix_ms = 11;
+  // 更新时间（Unix 毫秒）。
+  int64 updated_at_unix_ms = 12;
+  // 过期时间（Unix 毫秒）：会话租约到期时刻。
+  int64 expires_at_unix_ms = 13;
+  // 清除时间（Unix 毫秒）：可安全清除该记录的时刻。
+  int64 purge_after_unix_ms = 14;
+  // 角色 ID：会话使用的数字人角色标识。
+  string character_id = 15;
+}
+
+// GetSessionRequest：查询会话记录的请求。
+message GetSessionRequest {
+  // 请求上下文。
+  RequestContext context = 1;
+  // 会话 ID：要查询的会话。
+  string session_id = 2;
+}
+
+// CompareAndSetSessionRequest：乐观并发更新请求。
+message CompareAndSetSessionRequest {
+  // 请求上下文。
+  RequestContext context = 1;
+  // 会话 ID：要更新的会话。
+  string session_id = 2;
+  // 期望版本号：仅当当前版本等于该值时更新成功，否则冲突失败。
+  uint64 expected_version = 3;
+  // 期望记录：更新后的完整会话记录。
+  SessionRecord desired = 4;
+}
+
+// PurgeSessionRequest：清除会话记录的请求。
+message PurgeSessionRequest {
+  // 请求上下文。
+  RequestContext context = 1;
+  // 会话 ID：要清除的会话。
+  string session_id = 2;
+  // 期望版本号：乐观并发保护，防止误删已更新的记录。
+  uint64 expected_version = 3;
+}

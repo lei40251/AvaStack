@@ -1,5 +1,5 @@
 {
-  "name": "xavatar-next-web",
+  "name": "avastack-web",
   "private": true,
   "dependencies": {
     "livekit-client": "2.21.0"

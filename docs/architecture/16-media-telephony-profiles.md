@@ -156,9 +156,9 @@ Compose、Helm 或进程启动器根据同一份 Profile 选择组件：
 “配置就能选择”的前提是部署启动器也读取这份Profile，而不是只让Python应用读取YAML。建议提供唯一入口：
 
 ```text
-xavatar up --profile dev-wsl-mock
-xavatar up --profile dev-wsl-livekit-mock
-xavatar up --profile prod-livekit
+avastack up --profile dev-wsl-mock
+avastack up --profile dev-wsl-livekit-mock
+avastack up --profile prod-livekit
 ```
 
 启动器先校验Profile，再映射到Compose profile或生成Helm values；Gateway和Worker读取解析后的同一份配置。不得同时维护一套`COMPOSE_PROFILES`和另一套应用YAML布尔值，否则两者很容易互相矛盾。
@@ -206,7 +206,7 @@ aiortc Provider负责创建和持有浏览器PeerConnection；LiveKit Provider�
 
 ## 可选电话路径
 
-如果SIP客户端或业务前端直接以普通WebRTC Participant进入XAvatar，不需要本节的Bridge。只有电话原媒体本身要进入AI时，才允许在`media_backend=livekit`下启用External Audio Bridge；首版不使用LiveKit SIP：
+如果SIP客户端或业务前端直接以普通WebRTC Participant进入AvaStack，不需要本节的Bridge。只有电话原媒体本身要进入AI时，才允许在`media_backend=livekit`下启用External Audio Bridge；首版不使用LiveKit SIP：
 
 ```mermaid
 flowchart LR

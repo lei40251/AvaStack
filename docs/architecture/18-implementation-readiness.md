@@ -217,7 +217,7 @@ LiveKit负责弱网媒体路由和多人房间，Avatar Worker仍是AI媒体所�
 
 ## 现有SIP系统与外部音频桥是可选扩展
 
-如果SIP客户端或业务前端直接通过普通WebRTC加入XAvatar，而SIP电话音频本身不进入AI流水线，则不需要任何Telephony Bridge。
+如果SIP客户端或业务前端直接通过普通WebRTC加入AvaStack，而SIP电话音频本身不进入AI流水线，则不需要任何Telephony Bridge。
 
 只有满足下面条件时才部署`external_audio_bridge`扩展：
 
@@ -264,7 +264,7 @@ Session Directory是实时协调目录，不承担零数据丢失的业务数据
 
 ### M0开始前必须确认
 
-- 新仓库名称、代码托管和CI平台。仓库名已确认为`xavatar-next`，落地方式为新建独立仓库（TEST-ARC-001）；代码托管与CI平台仍待确认。
+- 新仓库名称、代码托管和CI平台。仓库名已确认为`avastack`，落地方式为新建独立仓库（TEST-ARC-001）；代码托管与CI平台仍待确认。
 - 控制面语言基线；默认FastAPI + Python 3.12 + gRPC AsyncIO。
 - 首个默认开发Profile：冻结为Windows + WSL2 + Docker Desktop上的`dev-wsl-mock`，即`aiortc + test`，不需要GPU或真实模型；同环境必须另提供互斥的`dev-wsl-livekit-mock`验证房间集成。
 - 是否把“电话原媒体进入AI”列入首版；默认否。

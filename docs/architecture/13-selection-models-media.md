@@ -2,7 +2,7 @@
 
 ## 本页结论
 
-截至 2026-08-13，本页给出的不是“永远最好的产品榜单”，而是适合 XAvatar 私有化、中文实时对话、流式输出和多 GPU Worker 的首轮候选。正式冻结前必须在目标硬件和业务语料上跑同一套测试。
+截至 2026-08-13，本页给出的不是“永远最好的产品榜单”，而是适合 AvaStack 私有化、中文实时对话、流式输出和多 GPU Worker 的首轮候选。正式冻结前必须在目标硬件和业务语料上跑同一套测试。
 
 第一轮建议如下：
 
@@ -241,7 +241,7 @@ sequenceDiagram
 
 ## 可选电话入口：只有原电话媒体进入AI时才桥接
 
-你已有参考JsSIP的标准SIP客户端和SIP Server。若SIP客户端或业务前端另外通过普通WebRTC进入XAvatar，而电话音频本身不进入ASR/TTS，项目完全不需要电话媒体桥。
+你已有参考JsSIP的标准SIP客户端和SIP Server。若SIP客户端或业务前端另外通过普通WebRTC进入AvaStack，而电话音频本身不进入ASR/TTS，项目完全不需要电话媒体桥。
 
 只有电话上行必须进入ASR、TTS必须返回原电话时，才启用可选External Audio Bridge。首版仍不引入LiveKit SIP：现有系统负责全部SIP信令与电话媒体，再通过双向PCM Streaming或RTP把音频交给Bridge；Bridge使用LiveKit SDK成为普通Room Participant。
 

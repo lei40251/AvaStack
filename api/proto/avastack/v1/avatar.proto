@@ -1,0 +1,150 @@
+// =============================================================================
+// avatar.proto —— 头像（Avatar）工作进程契约
+// -----------------------------------------------------------------------------
+// 本文件定义头像工作进程对外暴露的跨进程契约。头像进程独立运行，
+// 独占媒体传输通道，并保证同一时刻只有一个音频源在播放；
+// 网关/编排器通过该契约创建头像会话、协商 WebRTC、驱动音频与动作，
+// 并接收动作回执与状态事件。
+// =============================================================================
+syntax = "proto3";
+
+// 包名：avastack.v1。
+package avastack.v1;
+
+// 引入 google.protobuf.Empty（空消息类型）与公共契约。
+import "google/protobuf/empty.proto";
+import "avastack/v1/common.proto";
+
+// AvatarWorkerService：头像工作进程对外暴露的全部 RPC。
+service AvatarWorkerService {
+  // CreateAvatarSession：创建一次头像会话，分配头像侧资源并返回媒体描述。
+  rpc CreateAvatarSession(CreateAvatarSessionRequest) returns (CreateAvatarSessionResponse);
+  // NegotiateWebRtc：完成一次 WebRTC SDP 协商（offer/answer 交换）。
+  rpc NegotiateWebRtc(NegotiateWebRtcRequest) returns (NegotiateWebRtcResponse);
+  // Drive：全双工驱动流，上行发送音频/动作/控制，下行接收回执与状态事件。
+  rpc Drive(stream AvatarDriveRequest) returns (stream AvatarDriveEvent);
+  // CloseAvatarSession：关闭头像会话并释放媒体资源。
+  rpc CloseAvatarSession(CloseAvatarSessionRequest) returns (google.protobuf.Empty);
+}
+
+// NegotiateWebRtcRequest：WebRTC 协商请求（携带对端的 SDP Offer）。
+message NegotiateWebRtcRequest {
+  // 请求上下文。
+  RequestContext context = 1;
+  // 会话 ID：所属的 AvaStack 会话标识。
+  string session_id = 2;
+  // 头像会话 ID：目标头像会话标识。
+  string avatar_session_id = 3;
+  // SDP 类型：通常为 "offer"。
+  string type = 4;
+  // SDP 内容：对端（浏览器）生成的 SDP 描述。
+  string sdp = 5;
+  // 是否 ICE 重启：true 表示仅重启 ICE 而非完整重新协商。
+  bool ice_restart = 6;
+}
+
+// NegotiateWebRtcResponse：WebRTC 协商响应（返回本端生成的 SDP Answer）。
+message NegotiateWebRtcResponse {
+  // 请求上下文。
+  RequestContext context = 1;
+  // SDP 类型：通常为 "answer"。
+  string type = 2;
+  // SDP 内容：本端生成的 SDP 描述。
+  string sdp = 3;
+}
+
+// CreateAvatarSessionRequest：创建头像会话的请求。
+message CreateAvatarSessionRequest {
+  // 请求上下文。
+  RequestContext context = 1;
+  // 会话 ID：所属的 AvaStack 会话标识。
+  string session_id = 2;
+  // 角色 ID：要加载的数字人角色/形象标识。
+  string character_id = 3;
+  // 管线规格：会话的不可变处理链路配置。
+  PipelineSpec pipeline_spec = 4;
+  // 客户端能力：用于协商媒体参数。
+  ClientCapabilities client_capabilities = 5;
+  // LiveKit 加入信息：LiveKit 后端模式下的房间接入信息。
+  LiveKitJoin livekit_join = 6;
+  // 编排器端点：头像进程需要回调编排器的端点。
+  InstanceEndpoint orchestrator_endpoint = 7;
+  // 语言：会话使用的语言（如 "zh-CN"）。
+  string language = 8;
+}
+
+// AvatarCapabilities：头像进程的能力集合。
+message AvatarCapabilities {
+  // 能力列表：头像支持的能力名（如 "gesture"、"expression"、"audio_reactive"）。
+  repeated string capabilities = 1;
+}
+
+// CreateAvatarSessionResponse：创建头像会话的响应。
+message CreateAvatarSessionResponse {
+  // 请求上下文。
+  RequestContext context = 1;
+  // 头像会话 ID：新创建的头像会话标识。
+  string avatar_session_id = 2;
+  // 会话状态：创建后的当前状态。
+  SessionStatus status = 3;
+  // 头像能力：该角色实际支持的能力集合。
+  AvatarCapabilities capabilities = 4;
+  // 媒体描述：客户端建立媒体连接所需的信息。
+  MediaDescriptor media = 5;
+}
+
+// AvatarDriveRequest：上行驱动流中的统一请求载体（oneof 三选一）。
+message AvatarDriveRequest {
+  oneof payload {
+    // 音频分块：驱动头像播放的音频数据。
+    AudioChunk audio = 1;
+    // 头像动作：驱动头像执行的一次动作指令。
+    AvatarAction action = 2;
+    // 头像控制：打断或关闭等控制指令。
+    AvatarControl control = 3;
+  }
+}
+
+// AvatarWorkerState：头像工作进程的运行时状态快照。
+message AvatarWorkerState {
+  // 状态名：当前状态（如 "idle"、"speaking"、"busy"）。
+  string state = 1;
+  // 能力集合。
+  AvatarCapabilities capabilities = 2;
+  // 当前代次：当前播放内容所属的会话代次。
+  uint64 current_generation = 3;
+  // 详情：状态的可读补充说明。
+  string detail = 4;
+}
+
+// AvatarDriveEvent：下行驱动流中的统一事件载体。
+message AvatarDriveEvent {
+  // 请求上下文。
+  RequestContext context = 1;
+  // 动作 ID：事件所关联的动作标识（若无则留空）。
+  string action_id = 2;
+  oneof event {
+    // 动作已接受回执。
+    AvatarActionAccepted action_accepted = 3;
+    // 动作已拒绝回执。
+    AvatarActionRejected action_rejected = 4;
+    // 动作已完成回执。
+    AvatarActionCompleted action_completed = 5;
+    // 头像进程状态快照。
+    AvatarWorkerState state = 6;
+    // 业务错误：驱动过程中发生的错误。
+    BusinessError error = 7;
+  }
+}
+
+// CloseAvatarSessionRequest：关闭头像会话的请求。
+message CloseAvatarSessionRequest {
+  // 请求上下文。
+  RequestContext context = 1;
+  // 会话 ID：所属的 AvaStack 会话标识。
+  string session_id = 2;
+  // 头像会话 ID：要关闭的头像会话标识。
+  string avatar_session_id = 3;
+  // 原因：关闭原因说明。
+  string reason = 4;
+}

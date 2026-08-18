@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://xavatar.internal/config.schema.json",
-  "title": "XAvatar deployment profile",
+  "$id": "https://avastack.internal/config.schema.json",
+  "title": "AvaStack deployment profile",
   "type": "object",
   "additionalProperties": false,
   "required": ["profile", "runtime", "accelerator", "security", "scheduler", "services", "storage", "features", "auth", "network"],

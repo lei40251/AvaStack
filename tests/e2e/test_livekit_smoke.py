@@ -1,3 +1,12 @@
+"""LiveKit Profile 的端到端冒烟测试（TEST-E2E-010/014，FR-014/020）。
+
+需要运行中的 dev-wsl-livekit-mock Profile（AVASTACK_E2E_BASE_URL 且
+AVASTACK_E2E_MEDIA_BACKEND=livekit）。验证：
+- controller/viewer 角色与权限（viewer 不能发布）、授权 controller
+  替换与 Room 清理（TEST-E2E-010，FR-020，TEST-SEC-011）；
+- controller 麦克风经 LiveKit 驱动 ASR -> LLM -> TTS（FR-003 语音
+  路径在 LiveKit 传输下的复现）。
+"""
 from __future__ import annotations
 
 import asyncio
@@ -13,8 +22,8 @@ import jwt
 import pytest
 from livekit import api, rtc
 
-BASE_URL = os.environ.get("XAVATAR_E2E_BASE_URL")
-MEDIA_BACKEND = os.environ.get("XAVATAR_E2E_MEDIA_BACKEND")
+BASE_URL = os.environ.get("AVASTACK_E2E_BASE_URL")
+MEDIA_BACKEND = os.environ.get("AVASTACK_E2E_MEDIA_BACKEND")
 pytestmark = pytest.mark.skipif(
     not BASE_URL or MEDIA_BACKEND != "livekit",
     reason="running dev-wsl-livekit-mock profile is required",
@@ -23,6 +32,11 @@ ROOT = Path(__file__).parents[2]
 
 
 def track_collector(room: rtc.Room):
+    """为 LiveKit 房间挂接 track_subscribed 收集器。
+
+    返回 (tracks, ready)：tracks 按 kind 保存订阅到的音视频轨；
+    当音频与视频轨都到齐后 ready 事件置位。
+    """
     tracks: dict[int, rtc.Track] = {}
     ready = asyncio.Event()
 
@@ -37,6 +51,11 @@ def track_collector(room: rtc.Room):
 
 
 async def wait_for_asr_final(client: httpx.AsyncClient, session_id: str) -> dict[str, object]:
+    """读取 Session SSE 流，返回第一个 asr.final 事件负载。
+
+    从 Last-Event-ID: 0 开始逐行解析；若流在出现 asr.final 前结束，
+    抛出 AssertionError（ASR 未产生 final 即失败）。
+    """
     async with client.stream(
         "GET",
         f"/api/v1/sessions/{session_id}/events",
@@ -53,6 +72,16 @@ async def wait_for_asr_final(client: httpx.AsyncClient, session_id: str) -> dict
 
 @pytest.mark.asyncio
 async def test_livekit_controller_viewer_avatar_media_and_room_cleanup() -> None:
+    """LiveKit 多人角色、媒体传输与房间清理（TEST-E2E-010/014，FR-020/031）。
+
+    流程：创建文本 Session 并以 controller 身份加入房间 -> 验证
+    media 传输为 livekit-room、角色为 controller -> 创建 viewer token，
+    断言 JWT 中 canPublish=False、canSubscribe=True，viewer 加入房间 ->
+    断言 controller 收到 Avatar 的 640x360 视频与下行音频 -> TEXT_INPUT
+    后断言 TTS 音频非静音 -> 用同一 participant_identity 申请 controller
+    替换 token（canPublish=True），新身份加入后旧 controller 被断开 ->
+    关闭 Session 后通过 LiveKit Admin API 断言房间已被清理（无残留 Room）。
+    """
     controller = rtc.Room()
     replacement = rtc.Room()
     viewer = rtc.Room()
@@ -186,6 +215,13 @@ async def test_livekit_controller_viewer_avatar_media_and_room_cleanup() -> None
 
 @pytest.mark.asyncio
 async def test_livekit_controller_microphone_drives_asr_only() -> None:
+    """LiveKit 下 controller 麦克风驱动 ASR（FR-003/FR-020 语音路径）。
+
+    以 live_audio + llm_chat + tts Pipeline 创建 Session，controller
+    以 SOURCE_MICROPHONE 源发布本地音轨（15 帧 440 Hz 语音后静音），
+    断言 SSE 收到 asr.final 且文本为“你好”——证明只有 controller 的
+    麦克风音频进入 ASR 路径并完成识别闭环。
+    """
     controller = rtc.Room()
     session_id: str | None = None
     headers = {"Authorization": "Bearer dev-token"}

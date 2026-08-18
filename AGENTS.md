@@ -1,4 +1,4 @@
-# XAvatar Next agent instructions
+# AvaStack agent instructions
 
 These instructions apply to the whole repository. More specific `AGENTS.md`
 files may refine them for a subtree but may not weaken the clean-room,
@@ -12,14 +12,14 @@ Before changing code, read these files in order:
 2. `docs/HANDOFF.md`
 3. `docs/requirements-traceability.md`
 4. Relevant records under `docs/adr/`
-5. Relevant source documents under `docs/specification/architecture/`
+5. Relevant source documents under `docs/architecture/`
 
 Inspect `git status` before editing. Existing changes belong to the user; do
 not discard or rewrite unrelated work.
 
 ## Non-negotiable project boundary
 
-`xavatar-next` is a clean-room implementation. The former `xavatar` project is
+`avastack` is a clean-room implementation. The former `xavatar` project is
 only a factual reference. Do not copy or import its application code,
 configuration, assets, generated output, package layout, or runtime behavior.
 Any fact learned from it must be re-expressed through the contracts and design
@@ -28,7 +28,7 @@ documents in this repository. `TEST-ARC-001` enforces this boundary.
 ## Architecture rules
 
 - FastAPI Gateway is the only public HTTP edge.
-- Cross-process calls use contracts in `api/proto/xavatar/v1/`.
+- Cross-process calls use contracts in `api/proto/avastack/v1/`.
 - Public HTTP is defined in `api/openapi/gateway-v1.yaml`.
 - Edit contract sources, then run `make api-generate`; never hand-edit generated
   Python or TypeScript files.
@@ -51,7 +51,7 @@ documents in this repository. `TEST-ARC-001` enforces this boundary.
 - Both profiles are local, no-GPU, deterministic M1 environments.
 - Public model APIs, real weights, recording, TURN, SIP, and external audio are
   disabled unless a later milestone and ADR explicitly enable them.
-- Never commit `.local/`, generated secrets, `.xavatar-dev/`, `.venv/`, caches,
+- Never commit `.local/`, generated secrets, `.avastack-dev/`, `.venv/`, caches,
   `node_modules/`, logs, or runtime PID files.
 
 ## Standard workflow

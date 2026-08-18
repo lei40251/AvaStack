@@ -1,0 +1,118 @@
+// =============================================================================
+// asr.proto —— 自动语音识别（ASR）服务契约
+// -----------------------------------------------------------------------------
+// 本文件定义 AvaStack 中 ASR（Automatic Speech Recognition，自动语音
+// 识别）服务进程对外暴露的跨进程通信契约。ASR 服务负责把用户实时语音
+// 转写为文本，供会话编排器（Orchestrator）驱动 LLM 对话等下游环节。
+// 所有字段与消息均复用 avastack.v1 公共包中的通用类型（如 RequestContext）。
+// =============================================================================
+syntax = "proto3";
+
+// 包名：avastack.v1，所有 AvaStack 契约共用同一个包命名空间。
+package avastack.v1;
+
+// 引入公共契约：请求上下文、音频格式、音频分块等通用类型。
+import "avastack/v1/common.proto";
+
+// AsrService：ASR 服务对外暴露的唯一 RPC 服务。
+// 采用「客户端上行流 + 服务端下行流」的全双工流式设计：
+// 客户端持续上行发送音频分块，服务端持续下行推送识别结果事件。
+service AsrService {
+  // Recognize：建立一条 ASR 识别流。
+  // 客户端必须先发送 AsrStart 声明识别参数，随后持续发送 AudioChunk 音频；
+  // 服务端以 AsrStreamEvent 流式返回转写文本与语音边界事件。
+  rpc Recognize(stream AsrStreamRequest) returns (stream AsrStreamEvent);
+}
+
+// AsrStart：识别会话的启动消息，由客户端在流建立后首先发送，
+// 用于声明本条识别流的上下文、标识与音频格式等初始化参数。
+message AsrStart {
+  // 请求上下文：请求 ID、跟踪 ID、租户、会话 ID、代次与截止时间等公共元信息。
+  RequestContext context = 1;
+  // 流 ID：本条识别流的唯一标识，用于区分同一会话内的多条音频流。
+  string stream_id = 2;
+  // 语言：识别目标语言，例如 "zh-CN"（简体中文）或 "en-US"（美式英语）。
+  string language = 3;
+  // 音频格式：声明上行 PCM 音频的编码、采样率、声道数与帧时长。
+  AudioFormat audio_format = 4;
+}
+
+// AsrControl：客户端在流生命周期内下发的控制指令（独立于音频数据）。
+message AsrControl {
+  // 控制指令类型枚举。
+  enum Type {
+    // 未指定（proto3 零值，业务上不允许使用）。
+    TYPE_UNSPECIFIED = 0;
+    // 取消：中止当前识别，服务端应停止下发事件并结束流。
+    CANCEL = 1;
+    // 流结束：声明音频已发送完毕，请求服务端输出最终结果后收尾。
+    END_OF_STREAM = 2;
+  }
+
+  // 控制指令的具体类型。
+  Type type = 1;
+  // 原因：可选的人类可读说明（如取消原因、结束原因）。
+  string reason = 2;
+}
+
+// AsrStreamRequest：客户端上行流中的统一消息载体（oneof 三选一）。
+message AsrStreamRequest {
+  oneof message {
+    // 启动消息：流的第一个消息必须是 start。
+    AsrStart start = 1;
+    // 音频分块：携带 PCM 音频数据，按帧持续发送。
+    AudioChunk audio = 2;
+    // 控制指令：取消或声明流结束。
+    AsrControl control = 3;
+  }
+}
+
+// Transcript：一条识别转写结果（最终结果或临时部分结果）。
+message Transcript {
+  // 识别出的文本内容。
+  string text = 1;
+  // 是否为最终结果：false 表示临时结果（会随语音继续被修正），
+  // true 表示该句识别已定稿。
+  bool is_final = 2;
+  // 置信度：0.0 ~ 1.0，越高表示模型对该结果越确信。
+  float confidence = 3;
+  // 该段语音在音频流中的起始时间（毫秒）。
+  int64 begin_ms = 4;
+  // 该段语音在音频流中的结束时间（毫秒）。
+  int64 end_ms = 5;
+}
+
+// SpeechBoundary：语音边界事件，标记用户开始/停止说话的时点，
+// 供对端（如打断检测、语音活动可视化）感知语音活动区间。
+message SpeechBoundary {
+  // 边界类型枚举。
+  enum Type {
+    // 未指定（零值，不允许使用）。
+    TYPE_UNSPECIFIED = 0;
+    // 语音开始：检测到用户开始说话。
+    SPEECH_START = 1;
+    // 语音结束：检测到用户停止说话。
+    SPEECH_END = 2;
+  }
+
+  // 边界类型。
+  Type type = 1;
+  // 边界发生时点：相对音频流的时间戳（毫秒）。
+  int64 at_ms = 2;
+}
+
+// AsrStreamEvent：服务端下行流中的统一事件载体，按时间顺序推送。
+message AsrStreamEvent {
+  // 请求上下文：回显请求方传入的公共元信息，便于关联与追踪。
+  RequestContext context = 1;
+  // 话语 ID：一次连续语音（utterance）的唯一标识，用于聚合同一句话的多条结果。
+  string utterance_id = 2;
+  // 修订号：同一话语内结果会不断被修正，revision 单调递增以标识最新版本。
+  uint64 revision = 3;
+  oneof event {
+    // 转写结果事件。
+    Transcript transcript = 4;
+    // 语音边界事件。
+    SpeechBoundary speech_boundary = 5;
+  }
+}

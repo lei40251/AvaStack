@@ -31,7 +31,7 @@ Docker Desktop必须启用`Use WSL 2 based engine`和当前Linux发行版的WSL 
 项目必须克隆到WSL Linux文件系统，例如：
 
 ```text
-/home/<user>/workspace/xavatar-next
+/home/<user>/workspace/avastack
 ```
 
 禁止把日常仓库放在`/mnt/c/...`后再从WSL运行Git、uv、npm或Docker bind mount。Docker和Microsoft都建议Linux工具使用WSL文件系统，否则文件I/O和热更新事件会明显变差。[Docker WSL文件建议](https://docs.docker.com/desktop/features/wsl/best-practices/)、[Microsoft WSL文件系统建议](https://learn.microsoft.com/en-us/windows/wsl/filesystems)

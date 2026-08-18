@@ -1,9 +1,18 @@
+# ============================================================
+# AvaStack 会话目录服务（Session Directory）打包配置
+# ============================================================
+# 目录服务保存平台公开的会话状态并提供乐观 CAS 更新（需求 FR-010：SessionRecord CAS），
+# 存储层提供内存（MemoryDirectory）与 Redis/Valkey（RedisDirectory）两种实现。
 [project]
-name = "xavatar-session-directory"
+name = "avastack-session-directory"
 version = "0.1.0"
+# 运行环境：Python 3.12（与仓库统一目标版本一致，见根 pyproject.toml）
 requires-python = ">=3.12,<3.15"
-dependencies = ["grpcio>=1.74,<2", "redis>=6.4,<7", "xavatar-common"]
+# 运行时依赖：grpcio（gRPC 框架）、redis（Valkey/Redis 客户端，目录持久化），
+# 以及同仓库 avastack-common 公共库
+dependencies = ["grpcio>=1.74,<2", "redis>=6.4,<7", "avastack-common"]
 
+# uv 依赖来源：avastack-common 通过本地路径（libs/python）以可编辑模式引入
 [tool.uv.sources]
-xavatar-common = { path = "../../libs/python", editable = true }
+avastack-common = { path = "../../libs/python", editable = true }
 

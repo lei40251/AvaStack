@@ -59,7 +59,7 @@ storage:
   realtime_url: redis://valkey:6379/0
   metadata_dsn_file: /run/secrets/postgres-dsn
   object_store_endpoint: https://object-storage.internal
-  recording_bucket: xavatar-recordings
+  recording_bucket: avastack-recordings
 
 session:
   allocation_timeout_ms: 10000
@@ -137,7 +137,7 @@ observability:
   metrics_listen: 0.0.0.0:9090
 ```
 
-环境变量使用双下划线表示层级，例如 `XAVATAR__SESSION__IDLE_TIMEOUT_MS`。Secret只能通过文件挂载或Secret引用注入，不允许把值打印到启动日志。
+环境变量使用双下划线表示层级，例如 `AVASTACK__SESSION__IDLE_TIMEOUT_MS`。Secret只能通过文件挂载或Secret引用注入，不允许把值打印到启动日志。
 
 仓库中的`config/schema.json`必须覆盖上述全部顶层键以及Profile使用的所有子键；本页示例不是允许“另加未知字段”的豁免。`runtime.execution`只允许`containers | wsl-processes`，`auth.implementation`只允许批准的OIDC实现或`dev-oidc`，后者与`accelerator.required=false`、`avatar_engine=test`一样只能出现在Mock/CI Profile。`network.allow_public_egress=false`是所有运行Profile默认值。
 

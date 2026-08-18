@@ -1,9 +1,19 @@
+# ============================================================
+# AvaStack 编排器服务（Orchestrator）打包配置
+# ============================================================
+# Orchestrator 拥有会话的 Turn/generation 状态、模型租约、取消逻辑与会话事件日志
+# （架构规则与 ADR-008），负责把输入（文本/ASR 转写）编排为 LLM -> TTS -> Avatar
+# 驱动的完整对话回合（需求 FR-003），并处理打断与代次递增（FR-008）。
+# 本服务为纯控制面/编排进程：不加载任何模型权重。
 [project]
-name = "xavatar-orchestrator"
+name = "avastack-orchestrator"
 version = "0.1.0"
+# 运行环境：Python 3.12（与仓库统一目标版本一致，见根 pyproject.toml）
 requires-python = ">=3.12,<3.15"
-dependencies = ["grpcio>=1.74,<2", "xavatar-common"]
+# 运行时依赖：grpcio（gRPC 框架）与同仓库 avastack-common 公共库
+dependencies = ["grpcio>=1.74,<2", "avastack-common"]
 
+# uv 依赖来源：avastack-common 通过本地路径（libs/python）以可编辑模式引入
 [tool.uv.sources]
-xavatar-common = { path = "../../libs/python", editable = true }
+avastack-common = { path = "../../libs/python", editable = true }
 
