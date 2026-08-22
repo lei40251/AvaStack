@@ -13,9 +13,11 @@ SHELL := /bin/bash
 UV_CACHE_DIR ?= $(CURDIR)/.uv-cache
 UV := UV_CACHE_DIR=$(UV_CACHE_DIR) uv
 PYTHON := $(UV) run python
+DOCS_HOST ?= 127.0.0.1
+DOCS_PORT ?= 8001
 
 # 声明全部目标为 phony（无同名文件），防止与真实文件冲突。
-.PHONY: api-lint api-generate bootstrap-dev doctor doctor-media docs-html test-unit test-contract test-integration check \
+.PHONY: api-lint api-generate bootstrap-dev doctor doctor-media docs-html docs-serve test-unit test-contract test-integration check \
 	dev-mock dev-livekit-mock dev-status test-smoke test-direct-audio test-live-audio test-live-conversation test-pipelines test-actions \
 	test-livekit-smoke dev-stop test-e2e dev-logs dev-reset
 
@@ -43,6 +45,10 @@ doctor-media:
 # 将 docs/ 下的 Markdown 生成到 site/docs/，供本地浏览或静态托管。
 docs-html:
 	$(PYTHON) tools/docs_generate.py
+
+# 重新生成并启动本地 HTML 文档静态服务，可通过 DOCS_HOST/DOCS_PORT 覆盖地址。
+docs-serve: docs-html
+	$(PYTHON) -m http.server $(DOCS_PORT) --bind $(DOCS_HOST) --directory site/docs
 
 # 单元测试：公共库与通用单元测试。
 test-unit:

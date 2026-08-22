@@ -25,6 +25,7 @@ make test-contract
 make test-integration
 make doctor-media
 make docs-html
+make docs-serve
 make check
 ```
 
@@ -34,6 +35,13 @@ make check
 API 参考文档式的三栏布局，包含分组导航、全文筛选、页内目录、深浅主题、代码复制、
 Mermaid 图表与移动端导航。生成后可直接打开 `site/docs/index.html`；通过静态 HTTP
 服务器访问时，搜索与图表体验更稳定。
+
+运行 `make docs-serve` 会先重新生成文档，再在 `http://127.0.0.1:8001` 启动静态
+文档服务。可通过 `DOCS_HOST` 和 `DOCS_PORT` 覆盖监听地址，例如：
+
+```bash
+make docs-serve DOCS_HOST=0.0.0.0 DOCS_PORT=9000
+```
 
 进程管理程序（supervisor）实现了 `dev-mock`、`dev-livekit-mock`、`dev-status`、
 `dev-logs`、`dev-stop` 以及需要确认变量的 `dev-reset`。它通过 Docker Compose
