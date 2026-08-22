@@ -1,0 +1,278 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="AvaStack 项目文档：架构 04：多实例负载均衡">
+  <title>架构 04：多实例负载均衡 · AvaStack Docs</title>
+  <link rel="stylesheet" href="../assets/styles.css">
+</head>
+<body data-page="architecture/04-load-balancing.md">
+  <header class="topbar">
+    <a class="brand" href="../index.html" aria-label="AvaStack 文档首页">
+      <span class="brand-mark" aria-hidden="true">A</span>
+      <span>AvaStack <b>Docs</b></span>
+    </a>
+    <nav class="top-tabs" aria-label="文档分区">
+      <a href="../index.html">文档首页</a>
+      <a class="is-active" href="00-current-system.html">架构</a>
+      <a href="../adr/ADR-001-technology-stack.html">ADR</a>
+    </nav>
+    <div class="top-tools">
+      <button class="icon-button mobile-menu" id="menuButton" type="button" aria-label="打开文档导航" aria-expanded="false">☰</button>
+      <button class="search-button" id="searchButton" type="button"><span>搜索文档</span><kbd>/</kbd></button>
+      <button class="icon-button" id="themeButton" type="button" aria-label="切换主题">◐</button>
+    </div>
+  </header>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-heading">架构与规格 <span>20</span></div>
+      <nav aria-label="架构与规格文档"><section class="nav-section"><h2>架构与规格</h2><ul><li><a class="doc-link" href="00-current-system.html" data-doc-path="architecture/00-current-system.md">架构 00：当前实现与模型调用链</a></li><li><a class="doc-link" href="01-private-target.html" data-doc-path="architecture/01-private-target.md">架构 01：全模型私有化目标架构</a></li><li><a class="doc-link" href="02-gateway-orchestrator.html" data-doc-path="architecture/02-gateway-orchestrator.md">架构 02：Gateway与对话编排</a></li><li><a class="doc-link" href="03-scheduling-bindings.html" data-doc-path="architecture/03-scheduling-bindings.md">架构 03：资源调度与会话绑定</a></li><li><a class="doc-link is-active" href="04-load-balancing.html" data-doc-path="architecture/04-load-balancing.md">架构 04：多实例负载均衡</a></li><li><a class="doc-link" href="05-protocols-reliability.html" data-doc-path="architecture/05-protocols-reliability.md">架构 05：协议、性能与可靠性</a></li><li><a class="doc-link" href="06-dev-to-production.html" data-doc-path="architecture/06-dev-to-production.md">架构 06：从开发单实例到生产多实例</a></li><li><a class="doc-link" href="07-requirements-slo.html" data-doc-path="architecture/07-requirements-slo.md">规格 07：需求、范围与SLO</a></li><li><a class="doc-link" href="08-service-contracts.html" data-doc-path="architecture/08-service-contracts.md">规格 08：服务接口契约</a></li><li><a class="doc-link" href="09-state-errors.html" data-doc-path="architecture/09-state-errors.md">规格 09：状态机、打断与错误处理</a></li><li><a class="doc-link" href="10-deployment-config.html" data-doc-path="architecture/10-deployment-config.md">规格 10：部署、配置与运维契约</a></li><li><a class="doc-link" href="11-verification-plan.html" data-doc-path="architecture/11-verification-plan.md">规格 11：验证与验收计划</a></li><li><a class="doc-link" href="12-generation-blueprint.html" data-doc-path="architecture/12-generation-blueprint.md">规格 12：新项目生成蓝图</a></li><li><a class="doc-link" href="13-selection-models-media.html" data-doc-path="architecture/13-selection-models-media.md">选型 13：模型、Gateway 与实时媒体</a></li><li><a class="doc-link" href="14-selection-platform.html" data-doc-path="architecture/14-selection-platform.md">选型 14：微服务部署与平台组件</a></li><li><a class="doc-link" href="15-decision-register.html" data-doc-path="architecture/15-decision-register.md">决策表 15：首轮推荐与待确认项</a></li><li><a class="doc-link" href="16-media-telephony-profiles.html" data-doc-path="architecture/16-media-telephony-profiles.md">规格 16：单一启动 Profile</a></li><li><a class="doc-link" href="17-telephony-media-bridge.html" data-doc-path="architecture/17-telephony-media-bridge.md">规格 17：可选的现有SIP系统与非SIP媒体桥</a></li><li><a class="doc-link" href="18-implementation-readiness.html" data-doc-path="architecture/18-implementation-readiness.md">基线 18：全局架构审查与实施就绪清单</a></li><li><a class="doc-link" href="19-windows-wsl-dev.html" data-doc-path="architecture/19-windows-wsl-dev.md">规格 19：Windows + WSL2 + Docker无GPU开发环境</a></li></ul></section></nav>
+    </aside>
+    <main class="content">
+      <article class="markdown-body"><h1 id="架构-04-多实例负载均衡">架构 04：多实例负载均衡<a class="headerlink" href="#架构-04-多实例负载均衡" title="Permanent link">&para;</a></h1>
+<h2 id="核心原则">核心原则<a class="headerlink" href="#核心原则" title="Permanent link">&para;</a></h2>
+<p>多实例不等于每一个数据包都可以随机选择实例。这个系统同时存在无状态请求、持续流和有状态媒体会话，负载均衡必须按它们的状态边界设计：</p>
+<table>
+<thead>
+<tr>
+<th>服务</th>
+<th>可以负载均衡的边界</th>
+<th>是否需要粘性</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Gateway</td>
+<td>每个 HTTP 请求；WebRTC 会话建立后按会话路由</td>
+<td>建链阶段需要会话可查询，不要求固定 Gateway</td>
+</tr>
+<tr>
+<td>Orchestrator</td>
+<td>创建会话时选择一次</td>
+<td>整个会话固定一个实例</td>
+</tr>
+<tr>
+<td>ASR</td>
+<td>新语音流开始时选择</td>
+<td>一条流固定一个实例</td>
+</tr>
+<tr>
+<td>LLM</td>
+<td>每次生成请求开始时选择</td>
+<td>单次生成固定；会话历史由 Orc 管理</td>
+</tr>
+<tr>
+<td>TTS</td>
+<td>每个合成任务开始时选择</td>
+<td>一句话或一次任务固定</td>
+</tr>
+<tr>
+<td>Voice Conversion</td>
+<td>新变声流开始时选择</td>
+<td>一条双向变声流固定；状态不跨实例迁移</td>
+</tr>
+<tr>
+<td>Avatar Worker</td>
+<td>创建数字人会话时选择</td>
+<td>整个媒体会话强粘性</td>
+</tr>
+<tr>
+<td>离线任务 Worker（未来项）</td>
+<td>每个任务</td>
+<td>消息队列负责分发和重试</td>
+</tr>
+</tbody>
+</table>
+<p>因此生产部署不能只在所有服务前放一个四层负载均衡器，然后让它随机分配每一次调用。</p>
+<h2 id="推荐的调用结构">推荐的调用结构<a class="headerlink" href="#推荐的调用结构" title="Permanent link">&para;</a></h2>
+<pre><code class="language-mermaid">flowchart LR
+    B[&quot;浏览器&quot;] --&gt; LB[&quot;入口负载均衡&quot;]
+    LB --&gt; G1[&quot;Gateway 1&quot;]
+    LB --&gt; G2[&quot;Gateway 2&quot;]
+
+    G1 --&gt; SD[&quot;Session Directory&quot;]
+    G2 --&gt; SD
+    G1 --&gt; RS[&quot;Resource Scheduler&quot;]
+    G2 --&gt; RS
+
+    RS -. &quot;返回实例端点&quot; .-&gt; O[&quot;Orchestrator 池&quot;]
+    RS -. &quot;返回实例端点&quot; .-&gt; A[&quot;ASR 池&quot;]
+    RS -. &quot;返回实例端点&quot; .-&gt; L[&quot;LLM 池&quot;]
+    RS -. &quot;返回实例端点&quot; .-&gt; T[&quot;TTS 池&quot;]
+    RS -. &quot;返回实例端点&quot; .-&gt; C[&quot;Voice Conversion 池&quot;]
+    RS -. &quot;返回实例端点&quot; .-&gt; V[&quot;Avatar 池&quot;]
+
+    O --&gt; A
+    O --&gt; L
+    O --&gt; T
+    O --&gt; V
+    V &lt;--&gt;|&quot;变声PCM直流&quot;| C
+    V == &quot;aiortc Profile：WebRTC&quot; ==&gt; B
+    V == &quot;LiveKit Profile：SDK Participant&quot; ==&gt; LK[&quot;LiveKit Room&quot;]
+    LK == &quot;WebRTC&quot; ==&gt; B
+</code></pre>
+<p>Gateway 和 Scheduler 可以部署多个无状态副本。Orc、ASR、TTS、Voice Conversion和Avatar的流在创建时选定实例，后续由实际调用方直接连接该实例。</p>
+<h2 id="三种服务发现与负载方式">三种服务发现与负载方式<a class="headerlink" href="#三种服务发现与负载方式" title="Permanent link">&para;</a></h2>
+<h3 id="方式一-scheduler-返回实例端点">方式一：Scheduler 返回实例端点<a class="headerlink" href="#方式一-scheduler-返回实例端点" title="Permanent link">&para;</a></h3>
+<p>这是本项目最推荐的方式。实例向调度器注册容量和健康状态，调用方申请资源后直接连接指定端点。</p>
+<p>优点是 GPU 容量感知、会话粘性和排障都直观；缺点是需要维护租约、注册和端点生命周期。</p>
+<h3 id="方式二-headless-service-加客户端负载均衡">方式二：Headless Service 加客户端负载均衡<a class="headerlink" href="#方式二-headless-service-加客户端负载均衡" title="Permanent link">&para;</a></h3>
+<p>无头 Service 返回所有 Pod 地址，gRPC 客户端在本地按 <code>round_robin</code>、最少请求或一致性哈希选择实例。</p>
+<p>它适合较无状态的 LLM 单次请求或 TTS 任务，但客户端通常不知道 GPU 显存、模型是否预热等业务容量，因此仍建议结合调度信息。</p>
+<h3 id="方式三-envoy-xds-或服务网格">方式三：Envoy、xDS 或服务网格<a class="headerlink" href="#方式三-envoy-xds-或服务网格" title="Permanent link">&para;</a></h3>
+<p>代理可以统一完成服务发现、熔断、重试、连接池和指标采集。它适合规模较大、运维体系成熟的环境，但不能替代资源调度器对 GPU、模型和数字人会话状态的理解。</p>
+<p>第一阶段没有必要为了“微服务化”强制引入完整服务网格。</p>
+<h2 id="grpc-下普通-kubernetes-service-的注意点">gRPC 下普通 Kubernetes Service 的注意点<a class="headerlink" href="#grpc-下普通-kubernetes-service-的注意点" title="Permanent link">&para;</a></h2>
+<p>gRPC 基于长期存在的 HTTP/2 连接。Kubernetes ClusterIP 通常在建立连接时选择后端，而不是为每个 RPC 重新选择。一个 Orc 如果长期只维持一条连接，即使后面有 10 个 ASR Pod，也可能持续把所有新流量发给同一个 Pod。</p>
+<p>可选处理方式：</p>
+<ul>
+<li>由 Scheduler 返回目标 Pod 地址，按会话建立连接。</li>
+<li>客户端对发现出的多个地址建立多个子连接并执行负载均衡。</li>
+<li>用支持 gRPC 请求级路由的代理维护后端连接池。</li>
+</ul>
+<p>不要依靠频繁断开连接来“碰运气”均衡，这会增加握手、抖动和故障复杂度。</p>
+<h2 id="各服务的多副本策略">各服务的多副本策略<a class="headerlink" href="#各服务的多副本策略" title="Permanent link">&para;</a></h2>
+<h3 id="gateway">Gateway<a class="headerlink" href="#gateway" title="Permanent link">&para;</a></h3>
+<ul>
+<li>入口负载均衡按连接或请求分发。</li>
+<li>会话权威状态写入共享 Session Directory，不能只放进进程内存。</li>
+<li>浏览器重连到另一个 Gateway 时，新实例可查询原来的 Orc 和 Avatar 绑定。</li>
+<li>Gateway 不承载模型推理，不需要 GPU。</li>
+</ul>
+<h3 id="orchestrator">Orchestrator<a class="headerlink" href="#orchestrator" title="Permanent link">&para;</a></h3>
+<ul>
+<li>创建会话时选择一个 Orc，整个会话固定。</li>
+<li>Orc 保存短期执行状态，共享目录只保存重建和查询所需的最小状态。</li>
+<li>Orc 故障后可终止并重建会话；第一版不必追求无缝迁移正在生成的音频流。</li>
+</ul>
+<h3 id="asr">ASR<a class="headerlink" href="#asr" title="Permanent link">&para;</a></h3>
+<ul>
+<li>新的双向流按实例容量分配。</li>
+<li>一条流中的音频帧、增量文本和最终文本必须属于同一实例。</li>
+<li>实例故障时，最稳妥的做法是重建 ASR 流；如保存了最近几秒音频，可少量回放以恢复上下文。</li>
+</ul>
+<h3 id="llm">LLM<a class="headerlink" href="#llm" title="Permanent link">&para;</a></h3>
+<ul>
+<li>每次生成可选择不同实例，首版由绑定的 Orc 在 Session 内存中持有并传入完整对话消息；LLM 实例不保存权威历史，也不使用尚未定义持久化语义的“上下文句柄”。</li>
+<li>已开始的 token 流不在实例之间迁移。</li>
+<li>只对明确未开始处理的请求自动重试；生成到一半后重试可能造成重复答案。</li>
+</ul>
+<h3 id="tts">TTS<a class="headerlink" href="#tts" title="Permanent link">&para;</a></h3>
+<ul>
+<li>按一句话或一个 <code>synthesis_id</code> 分配实例。</li>
+<li>音频块携带单调递增的 <code>sequence</code>，Orc 可检测重复或缺口。</li>
+<li>故障时取消当前句并重新合成，不能把两个实例的波形直接拼接后假装连续。</li>
+</ul>
+<h3 id="voice-conversion">Voice Conversion<a class="headerlink" href="#voice-conversion" title="Permanent link">&para;</a></h3>
+<ul>
+<li>由绑定Avatar Worker按<code>voice_stream_id</code>申请实例并持有双向流，Orc不转发持续PCM。</li>
+<li>同一流的音色状态、sequence和媒体时间轴必须留在同一实例；实例故障时明确中止变声流并重建，不能把新实例输出无缝伪装为同一波形。</li>
+<li>Worker必须用变声服务返回的同一份PCM驱动口型并发布下行音频；不支持的profile直接失败，不能负载均衡后静默回退原声。</li>
+</ul>
+<h3 id="avatar-worker">Avatar Worker<a class="headerlink" href="#avatar-worker" title="Permanent link">&para;</a></h3>
+<ul>
+<li>按数字人会话分配，必须固定 Worker。</li>
+<li>Worker 同时持有音频驱动、渲染缓冲、编码器和所选媒体状态：aiortc Profile 持有 WebRTC PeerConnection；LiveKit Profile 持有加入指定 Room 的 LiveKit Participant 客户端、订阅和发布轨道。</li>
+<li>Worker按不可变<code>PipelineSpec</code>只使用一条音频源：原声在本地闭环，变声由Worker直连Voice Conversion，TTS音频由Orc送入。文本输入没有上行音轨，但仍绑定同一Worker。接口、文本语义、音频反应和空闲动作全部在这个Worker按channel仲裁，因此所有Pipeline都保持同一Session到Worker的粘性。</li>
+<li>故障一般意味着重建媒体会话；如果业务要求更强恢复能力，需要在浏览器侧支持 ICE 重启和重新协商。</li>
+</ul>
+<h2 id="故障-重试与幂等">故障、重试与幂等<a class="headerlink" href="#故障-重试与幂等" title="Permanent link">&para;</a></h2>
+<p>所有跨服务请求至少携带：</p>
+<pre><code class="language-text">request_id / session_id / trace_id / deadline / attempt
+</code></pre>
+<p>推荐的重试边界如下：</p>
+<table>
+<thead>
+<tr>
+<th>操作</th>
+<th>是否自动重试</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>查询会话、健康检查</td>
+<td>可以</td>
+<td>无副作用</td>
+</tr>
+<tr>
+<td>获取资源租约</td>
+<td>可以，但需幂等键</td>
+<td>防止重复占用 GPU</td>
+</tr>
+<tr>
+<td>创建数字人会话</td>
+<td>仅带幂等键时</td>
+<td>返回同一创建结果或明确冲突</td>
+</tr>
+<tr>
+<td>LLM 已开始生成</td>
+<td>通常不自动重试</td>
+<td>可能产生两份答案</td>
+</tr>
+<tr>
+<td>TTS 已输出部分音频</td>
+<td>取消后按整句重做</td>
+<td>需要新的合成代次</td>
+</tr>
+<tr>
+<td>Voice Conversion 已输出部分音频</td>
+<td>不跨实例透明重试</td>
+<td>结束旧流并显式重建，保持时间轴可诊断</td>
+</tr>
+<tr>
+<td>重复 AvatarAction</td>
+<td>可以，但需<code>action_id</code>幂等</td>
+<td>返回已有accepted/rejected/completed状态</td>
+</tr>
+<tr>
+<td>释放资源</td>
+<td>可以</td>
+<td>应设计成重复释放无副作用</td>
+</tr>
+</tbody>
+</table>
+<p>重试必须受 deadline 和最大次数约束，并加入抖动退避。实时链路不适合排队几十秒等待恢复。</p>
+<h2 id="健康检查与优雅摘流">健康检查与优雅摘流<a class="headerlink" href="#健康检查与优雅摘流" title="Permanent link">&para;</a></h2>
+<p>健康状态至少分成：</p>
+<ul>
+<li><code>liveness</code>：进程是否存活，失败后可以重启。</li>
+<li><code>readiness</code>：模型是否已加载、GPU 是否可接新请求。</li>
+<li><code>draining</code>：停止接新会话，但允许旧会话结束。</li>
+</ul>
+<p>升级或缩容时按以下顺序操作：</p>
+<ol>
+<li>将实例标记为 <code>draining</code>。</li>
+<li>调度器不再分配新会话。</li>
+<li>等待现有会话完成，或到达最大宽限时间。</li>
+<li>释放租约并关闭服务。</li>
+</ol>
+<p>数字人和流式ASR/Voice Conversion/TTS如果跳过摘流阶段，滚动发布时会大量断开用户会话。</p>
+<h2 id="下一步">下一步<a class="headerlink" href="#下一步" title="Permanent link">&para;</a></h2>
+<ul>
+<li>资源如何选择和绑定，见<a href="03-scheduling-bindings.html">架构 03：调度与绑定</a>。</li>
+<li>各链路应使用什么协议、如何处理弱网，见<a href="05-protocols-reliability.html">架构 05：协议与可靠性</a>。</li>
+<li>开发环境只运行一个副本的配置方式，见<a href="06-dev-to-production.html">架构 06：开发到生产</a>。</li>
+</ul></article>
+      <nav class="pager" aria-label="相邻文档"><a class="pager-card" rel="prev" href="03-scheduling-bindings.html"><span>上一篇</span><strong>← 架构 03：资源调度与会话绑定</strong></a><a class="pager-card pager-next" rel="next" href="05-protocols-reliability.html"><span>下一篇</span><strong>架构 05：协议、性能与可靠性 →</strong></a></nav>
+      <footer>由仓库内 Markdown 自动生成 · 源文件：<code>docs/architecture/04-load-balancing.md</code></footer>
+    </main>
+    <aside class="outline">
+      <div class="outline-title">本页内容</div>
+      <nav id="pageOutline" aria-label="本页内容"><ul><li><a href="#核心原则">核心原则</a></li><li><a href="#推荐的调用结构">推荐的调用结构</a></li><li><a href="#三种服务发现与负载方式">三种服务发现与负载方式</a><ul><li><a href="#方式一-scheduler-返回实例端点">方式一：Scheduler 返回实例端点</a></li><li><a href="#方式二-headless-service-加客户端负载均衡">方式二：Headless Service 加客户端负载均衡</a></li><li><a href="#方式三-envoy-xds-或服务网格">方式三：Envoy、xDS 或服务网格</a></li></ul></li><li><a href="#grpc-下普通-kubernetes-service-的注意点">gRPC 下普通 Kubernetes Service 的注意点</a></li><li><a href="#各服务的多副本策略">各服务的多副本策略</a><ul><li><a href="#gateway">Gateway</a></li><li><a href="#orchestrator">Orchestrator</a></li><li><a href="#asr">ASR</a></li><li><a href="#llm">LLM</a></li><li><a href="#tts">TTS</a></li><li><a href="#voice-conversion">Voice Conversion</a></li><li><a href="#avatar-worker">Avatar Worker</a></li></ul></li><li><a href="#故障-重试与幂等">故障、重试与幂等</a></li><li><a href="#健康检查与优雅摘流">健康检查与优雅摘流</a></li><li><a href="#下一步">下一步</a></li></ul></nav>
+    </aside>
+  </div>
+  <div class="drawer-backdrop" id="drawerBackdrop"></div>
+  <dialog class="search-dialog" id="searchDialog">
+    <form method="dialog" class="search-box">
+      <div class="search-input-row"><span>⌕</span><input id="searchInput" type="search" placeholder="搜索标题或正文…" autocomplete="off"><button value="cancel" aria-label="关闭">×</button></div>
+      <div class="search-results" id="searchResults"></div>
+      <div class="search-help"><span><kbd>↑</kbd><kbd>↓</kbd> 选择</span><span><kbd>Enter</kbd> 打开</span><span><kbd>Esc</kbd> 关闭</span></div>
+    </form>
+  </dialog>
+  <script src="../assets/docs-data.js"></script>
+  <script src="../assets/mermaid.min.js"></script>
+  <script src="../assets/app.js"></script>
+</body>
+</html>

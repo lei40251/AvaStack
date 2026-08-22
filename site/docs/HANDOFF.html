@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="AvaStack 项目文档：AvaStack 项目交接文档">
+  <title>AvaStack 项目交接文档 · AvaStack Docs</title>
+  <link rel="stylesheet" href="assets/styles.css">
+</head>
+<body data-page="HANDOFF.md">
+  <header class="topbar">
+    <a class="brand" href="index.html" aria-label="AvaStack 文档首页">
+      <span class="brand-mark" aria-hidden="true">A</span>
+      <span>AvaStack <b>Docs</b></span>
+    </a>
+    <nav class="top-tabs" aria-label="文档分区">
+      <a class="is-active" href="index.html">文档首页</a>
+      <a href="architecture/00-current-system.html">架构</a>
+      <a href="adr/ADR-001-technology-stack.html">ADR</a>
+    </nav>
+    <div class="top-tools">
+      <button class="icon-button mobile-menu" id="menuButton" type="button" aria-label="打开文档导航" aria-expanded="false">☰</button>
+      <button class="search-button" id="searchButton" type="button"><span>搜索文档</span><kbd>/</kbd></button>
+      <button class="icon-button" id="themeButton" type="button" aria-label="切换主题">◐</button>
+    </div>
+  </header>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-heading">概览 <span>2</span></div>
+      <nav aria-label="概览文档"><section class="nav-section"><h2>概览</h2><ul><li><a class="doc-link is-active" href="HANDOFF.html" data-doc-path="HANDOFF.md">AvaStack 项目交接文档</a></li><li><a class="doc-link" href="requirements-traceability.html" data-doc-path="requirements-traceability.md">需求可追溯性</a></li></ul></section></nav>
+    </aside>
+    <main class="content">
+      <article class="markdown-body"><h1 id="avastack-项目交接文档">AvaStack 项目交接文档<a class="headerlink" href="#avastack-项目交接文档" title="Permanent link">&para;</a></h1>
+<p>最后更新：2026-08-17</p>
+<p>这是用于迁移仓库或在新的 Codex 任务中打开仓库的连续性文档。它总结了已实现的
+现状；当细节发生冲突时，架构源文档与 ADR 仍然是最权威的。</p>
+<h2 id="使命与边界">使命与边界<a class="headerlink" href="#使命与边界" title="Permanent link">&para;</a></h2>
+<p><code>avastack</code> 是一个新的私有实时数字人平台，依据 <code>docs/architecture/</code> 中的
+设计语料实现。它刻意不是对前身 <code>xavatar</code> 项目的重构或代码迁移。旧项目只能
+用于查询事实，绝不能作为代码、配置、资产或运行时模板使用。</p>
+<h2 id="当前里程碑">当前里程碑<a class="headerlink" href="#当前里程碑" title="Permanent link">&para;</a></h2>
+<ul>
+<li>M0 契约冻结与生成式 API 基线：已完成。</li>
+<li>M1 Windows + WSL2 无 GPU mock 平台：已完成，自动化测试通过。</li>
+<li>M2-M4：尚未开始。真实模型选型、硬件、许可、生产身份、容量、保留策略、
+  TURN、录制与部署决策需要先有证据支撑的 ADR。</li>
+</ul>
+<h2 id="已实现的系统">已实现的系统<a class="headerlink" href="#已实现的系统" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>组件</th>
+<th>职责</th>
+<th>开发端点</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Web 控制台</td>
+<td>健康状态、Session/媒体控制、事件与诊断</td>
+<td><code>127.0.0.1:5173</code></td>
+</tr>
+<tr>
+<td>FastAPI 网关</td>
+<td>公共 HTTP、鉴权边界、SSE 与媒体信令</td>
+<td><code>127.0.0.1:8080</code></td>
+</tr>
+<tr>
+<td>编排器</td>
+<td>Turn、生成、事件、ASR/模型流程与取消</td>
+<td><code>127.0.0.1:50051</code></td>
+</tr>
+<tr>
+<td>静态调度器</td>
+<td>Session/Stream/Task 资源租约</td>
+<td><code>127.0.0.1:50052</code></td>
+</tr>
+<tr>
+<td>会话目录</td>
+<td>基于 Redis 的公开 Session 状态与 CAS</td>
+<td><code>127.0.0.1:50053</code></td>
+</tr>
+<tr>
+<td>ASR mock</td>
+<td>流式 16 kHz PCM、VAD 与确定性转写</td>
+<td><code>127.0.0.1:50101</code></td>
+</tr>
+<tr>
+<td>LLM mock</td>
+<td>确定性流式生成</td>
+<td><code>127.0.0.1:50102</code></td>
+</tr>
+<tr>
+<td>TTS mock</td>
+<td>确定性 24 kHz PCM 合成</td>
+<td><code>127.0.0.1:50103</code></td>
+</tr>
+<tr>
+<td>测试数字人</td>
+<td>aiortc/LiveKit 媒体、音频路由与动作</td>
+<td><code>127.0.0.1:50104</code></td>
+</tr>
+<tr>
+<td>语音转换 mock</td>
+<td>连续确定性 PCM 转换</td>
+<td><code>127.0.0.1:50105</code></td>
+</tr>
+<tr>
+<td>Valkey</td>
+<td>开发用实时状态</td>
+<td><code>127.0.0.1:16379</code></td>
+</tr>
+<tr>
+<td>LiveKit（可选）</td>
+<td>LiveKit 配置的房间信令与 RTC</td>
+<td><code>127.0.0.1:7880</code></td>
+</tr>
+</tbody>
+</table>
+<p>每个 Python 服务都是独立进程。八个内部应用服务都暴露标准 gRPC Health 服务；
+网关暴露 <code>/livez</code>、依赖感知的 <code>/readyz</code>、<code>/metrics</code>，以及带鉴权的聚合健康检查
+<code>GET /api/v1/dev/health</code>。</p>
+<h2 id="配置与媒体流">配置与媒体流<a class="headerlink" href="#配置与媒体流" title="Permanent link">&para;</a></h2>
+<h3 id="dev-wsl-mock"><code>dev-wsl-mock</code><a class="headerlink" href="#dev-wsl-mock" title="Permanent link">&para;</a></h3>
+<p>数字人直接使用 aiortc。浏览器/控制器的音频经由数字人路由。根据不可变的
+Pipeline，数字人会返回直通音频、经由语音转换路由，或将归一化的 16 kHz 单声道
+20ms PCM 发送给编排器进行 ASR → LLM → TTS。</p>
+<h3 id="dev-wsl-livekit-mock"><code>dev-wsl-livekit-mock</code><a class="headerlink" href="#dev-wsl-livekit-mock" title="Permanent link">&para;</a></h3>
+<p>管理程序从其 Docker 镜像中抽取固定版本的 LiveKit Server <code>v1.13.1</code> 并在 WSL 中
+原生运行，以避免 Docker Desktop 的 UDP NAT 问题。网关创建房间（Room）以及短期、
+作用域受限的 controller/viewer/数字人 token。数字人是房间参与者，且只订阅当前
+的 controller 身份。</p>
+<p>两个配置互斥。在启动其中一个之前先停止另一个。</p>
+<h2 id="重要运行时语义">重要运行时语义<a class="headerlink" href="#重要运行时语义" title="Permanent link">&para;</a></h2>
+<ul>
+<li><code>PipelineSpec</code> 只校验一次，且对某个 Session 不可变。</li>
+<li>网关通过调度器绑定一个编排器与一个数字人。</li>
+<li>编排器独立于短命的命令请求，维护一个有界的、按 Session 的事件日志。</li>
+<li>网关将正式的编排器事件桥接为可回放的 SSE。</li>
+<li>客户端事件 ID 原子地认领副作用，以实现命令幂等。</li>
+<li>打断取消活动的 Turn、释放租约、刷新数字人音频、递增 generation、发布确认，
+  并通过目录 CAS 持久化 generation。</li>
+<li>数字人在正式 ASR 摄入前归一化 controller 音频，并拒绝竞争的音频源。</li>
+<li>LiveKit viewer 不能发布（publish）。新的 controller token 使用稳定的 controller
+  身份，因此加入它会替换前一个 controller。</li>
+</ul>
+<h2 id="开发控制台">开发控制台<a class="headerlink" href="#开发控制台" title="Permanent link">&para;</a></h2>
+<p>启动配置后在浏览器打开 <code>http://localhost:5173</code>。控制台目前提供：</p>
+<ul>
+<li>聚合服务健康状态、延迟、详情、手动与五秒自动刷新；</li>
+<li>深色/浅色主题，本地偏好持久化与 AA 对比度检查；</li>
+<li>Pipeline 预设与 Session 生命周期；</li>
+<li>aiortc 或 LiveKit 连接与媒体显示；</li>
+<li>用于实时音频 Pipeline 的浏览器麦克风约束；</li>
+<li>文本输入、显式挥手动作与打断；</li>
+<li>Session 刷新、Session ID 复制与 LiveKit viewer-token 创建；</li>
+<li>SSE 事件显示、过滤、清空与 JSON 导出；</li>
+<li>配置、传输、Session 状态、参与者与 generation 诊断。</li>
+</ul>
+<p>控制台刻意保持为本地工具，不是生产管理界面。</p>
+<h2 id="验证基线">验证基线<a class="headerlink" href="#验证基线" title="Permanent link">&para;</a></h2>
+<p>上一次完成的基线包括：</p>
+<ul>
+<li><code>make check</code>：API lint/生成与 Ruff 通过；50 个测试通过，7 个受配置门控的
+  E2E 测试按设计被跳过。</li>
+<li>aiortc 运行配置 E2E：smoke、两条实时音频 Pipeline、实时 ASR/LLM/TTS 打断，
+  以及动作幂等均通过。</li>
+<li>LiveKit 运行配置 E2E：controller/viewer/transfer/media/房间清理以及 controller
+  麦克风 → ASR 均通过。</li>
+<li>控制台 JavaScript 语法与控制台契约测试通过。</li>
+</ul>
+<p>迁移后请再次运行这些命令；本节是历史证据，不能替代目标环境中的验证。</p>
+<h2 id="已知-m1-限制">已知 M1 限制<a class="headerlink" href="#已知-m1-限制" title="Permanent link">&para;</a></h2>
+<ul>
+<li>ASR、LLM、TTS、语音转换与数字人渲染是确定性测试实现，不是生产模型。</li>
+<li>鉴权是开发用 bearer-token 边界；内部 mTLS 与生产身份尚未实现。</li>
+<li>TURN、录制、出口（egress）、SIP/电话、GPU 执行、真实权重与外部音频输入
+  仍然禁用。</li>
+<li>聚合健康检查是请求时的依赖探测，不是持久的监控、告警或自动恢复系统。</li>
+<li>部分网关幂等与 LiveKit 加入元数据是进程本地的，进入生产前需要持久化的恢复设计。</li>
+<li>自动化 SDK 媒体测试已存在；当需要浏览器 UX 证据时，请执行一次显式的
+  Windows 浏览器/手动麦克风检查。</li>
+</ul>
+<h2 id="迁移清单">迁移清单<a class="headerlink" href="#迁移清单" title="Permanent link">&para;</a></h2>
+<ol>
+<li>用 <code>make dev-stop</code> 停止运行中的配置。</li>
+<li>运行 <code>make check</code> 以及相关的配置专属 E2E 套件。</li>
+<li>提交所有预期的仓库文件以建立可移植基线。</li>
+<li>通过 Git clone 或远程 fetch 迁移，以保留 <code>.git</code> 历史。</li>
+<li>不要复制 <code>.venv/</code>、<code>.uv-cache/</code>、<code>node_modules/</code>、<code>.local/</code>、生成的密钥、
+   <code>.avastack-dev/</code>、日志、PID 文件或 Docker/Valkey 运行时数据。</li>
+<li>在目标环境中运行 <code>make doctor</code>、<code>make bootstrap-dev</code>，并在需要 LiveKit 浏览器
+   支持时运行 <code>pnpm --dir web install --frozen-lockfile</code>。</li>
+<li>启动 <code>make dev-mock</code>，打开控制台，重新运行 <code>make check</code> 以及合适的 E2E 套件。</li>
+</ol>
+<h2 id="新-codex-任务的提示词">新 Codex 任务的提示词<a class="headerlink" href="#新-codex-任务的提示词" title="Permanent link">&para;</a></h2>
+<p>在打开迁移后的仓库时，用它作为第一条消息：</p>
+<blockquote>
+<p>这是迁移后的 <code>avastack</code> 洁净室仓库。在修改代码之前，请阅读 <code>AGENTS.md</code>、
+<code>README.md</code>、<code>docs/HANDOFF.md</code>、<code>docs/requirements-traceability.md</code>、相关 ADR
+与相关架构文档。旧 <code>xavatar</code> 项目仅作事实参考，不得从中导入任何代码。先检查
+<code>git status</code>，运行 <code>make doctor</code> 与 <code>make check</code>，报告已验证状态与任何环境相关
+差异，然后从当前里程碑继续。</p>
+</blockquote>
+<h2 id="权威参考">权威参考<a class="headerlink" href="#权威参考" title="Permanent link">&para;</a></h2>
+<ul>
+<li>公共 HTTP：<code>api/openapi/gateway-v1.yaml</code></li>
+<li>内部 RPC：<code>api/proto/avastack/v1/</code></li>
+<li>架构源文档：<code>docs/architecture/</code></li>
+<li>已接受的决策：<code>docs/adr/</code></li>
+<li>需求证据：<code>docs/requirements-traceability.md</code></li>
+<li>命令与开发者入口：<code>README.md</code> 与 <code>Makefile</code></li>
+</ul></article>
+      <nav class="pager" aria-label="相邻文档"><a class="pager-card pager-next" rel="next" href="adr/ADR-001-technology-stack.html"><span>下一篇</span><strong>ADR-001: Control-plane technology stack →</strong></a></nav>
+      <footer>由仓库内 Markdown 自动生成 · 源文件：<code>docs/HANDOFF.md</code></footer>
+    </main>
+    <aside class="outline">
+      <div class="outline-title">本页内容</div>
+      <nav id="pageOutline" aria-label="本页内容"><ul><li><a href="#使命与边界">使命与边界</a></li><li><a href="#当前里程碑">当前里程碑</a></li><li><a href="#已实现的系统">已实现的系统</a></li><li><a href="#配置与媒体流">配置与媒体流</a><ul><li><a href="#dev-wsl-mock">dev-wsl-mock</a></li><li><a href="#dev-wsl-livekit-mock">dev-wsl-livekit-mock</a></li></ul></li><li><a href="#重要运行时语义">重要运行时语义</a></li><li><a href="#开发控制台">开发控制台</a></li><li><a href="#验证基线">验证基线</a></li><li><a href="#已知-m1-限制">已知 M1 限制</a></li><li><a href="#迁移清单">迁移清单</a></li><li><a href="#新-codex-任务的提示词">新 Codex 任务的提示词</a></li><li><a href="#权威参考">权威参考</a></li></ul></nav>
+    </aside>
+  </div>
+  <div class="drawer-backdrop" id="drawerBackdrop"></div>
+  <dialog class="search-dialog" id="searchDialog">
+    <form method="dialog" class="search-box">
+      <div class="search-input-row"><span>⌕</span><input id="searchInput" type="search" placeholder="搜索标题或正文…" autocomplete="off"><button value="cancel" aria-label="关闭">×</button></div>
+      <div class="search-results" id="searchResults"></div>
+      <div class="search-help"><span><kbd>↑</kbd><kbd>↓</kbd> 选择</span><span><kbd>Enter</kbd> 打开</span><span><kbd>Esc</kbd> 关闭</span></div>
+    </form>
+  </dialog>
+  <script src="assets/docs-data.js"></script>
+  <script src="assets/mermaid.min.js"></script>
+  <script src="assets/app.js"></script>
+</body>
+</html>

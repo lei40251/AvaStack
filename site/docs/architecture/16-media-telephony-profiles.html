@@ -1,0 +1,277 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="AvaStack 项目文档：规格 16：单一启动 Profile">
+  <title>规格 16：单一启动 Profile · AvaStack Docs</title>
+  <link rel="stylesheet" href="../assets/styles.css">
+</head>
+<body data-page="architecture/16-media-telephony-profiles.md">
+  <header class="topbar">
+    <a class="brand" href="../index.html" aria-label="AvaStack 文档首页">
+      <span class="brand-mark" aria-hidden="true">A</span>
+      <span>AvaStack <b>Docs</b></span>
+    </a>
+    <nav class="top-tabs" aria-label="文档分区">
+      <a href="../index.html">文档首页</a>
+      <a class="is-active" href="00-current-system.html">架构</a>
+      <a href="../adr/ADR-001-technology-stack.html">ADR</a>
+    </nav>
+    <div class="top-tools">
+      <button class="icon-button mobile-menu" id="menuButton" type="button" aria-label="打开文档导航" aria-expanded="false">☰</button>
+      <button class="search-button" id="searchButton" type="button"><span>搜索文档</span><kbd>/</kbd></button>
+      <button class="icon-button" id="themeButton" type="button" aria-label="切换主题">◐</button>
+    </div>
+  </header>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-heading">架构与规格 <span>20</span></div>
+      <nav aria-label="架构与规格文档"><section class="nav-section"><h2>架构与规格</h2><ul><li><a class="doc-link" href="00-current-system.html" data-doc-path="architecture/00-current-system.md">架构 00：当前实现与模型调用链</a></li><li><a class="doc-link" href="01-private-target.html" data-doc-path="architecture/01-private-target.md">架构 01：全模型私有化目标架构</a></li><li><a class="doc-link" href="02-gateway-orchestrator.html" data-doc-path="architecture/02-gateway-orchestrator.md">架构 02：Gateway与对话编排</a></li><li><a class="doc-link" href="03-scheduling-bindings.html" data-doc-path="architecture/03-scheduling-bindings.md">架构 03：资源调度与会话绑定</a></li><li><a class="doc-link" href="04-load-balancing.html" data-doc-path="architecture/04-load-balancing.md">架构 04：多实例负载均衡</a></li><li><a class="doc-link" href="05-protocols-reliability.html" data-doc-path="architecture/05-protocols-reliability.md">架构 05：协议、性能与可靠性</a></li><li><a class="doc-link" href="06-dev-to-production.html" data-doc-path="architecture/06-dev-to-production.md">架构 06：从开发单实例到生产多实例</a></li><li><a class="doc-link" href="07-requirements-slo.html" data-doc-path="architecture/07-requirements-slo.md">规格 07：需求、范围与SLO</a></li><li><a class="doc-link" href="08-service-contracts.html" data-doc-path="architecture/08-service-contracts.md">规格 08：服务接口契约</a></li><li><a class="doc-link" href="09-state-errors.html" data-doc-path="architecture/09-state-errors.md">规格 09：状态机、打断与错误处理</a></li><li><a class="doc-link" href="10-deployment-config.html" data-doc-path="architecture/10-deployment-config.md">规格 10：部署、配置与运维契约</a></li><li><a class="doc-link" href="11-verification-plan.html" data-doc-path="architecture/11-verification-plan.md">规格 11：验证与验收计划</a></li><li><a class="doc-link" href="12-generation-blueprint.html" data-doc-path="architecture/12-generation-blueprint.md">规格 12：新项目生成蓝图</a></li><li><a class="doc-link" href="13-selection-models-media.html" data-doc-path="architecture/13-selection-models-media.md">选型 13：模型、Gateway 与实时媒体</a></li><li><a class="doc-link" href="14-selection-platform.html" data-doc-path="architecture/14-selection-platform.md">选型 14：微服务部署与平台组件</a></li><li><a class="doc-link" href="15-decision-register.html" data-doc-path="architecture/15-decision-register.md">决策表 15：首轮推荐与待确认项</a></li><li><a class="doc-link is-active" href="16-media-telephony-profiles.html" data-doc-path="architecture/16-media-telephony-profiles.md">规格 16：单一启动 Profile</a></li><li><a class="doc-link" href="17-telephony-media-bridge.html" data-doc-path="architecture/17-telephony-media-bridge.md">规格 17：可选的现有SIP系统与非SIP媒体桥</a></li><li><a class="doc-link" href="18-implementation-readiness.html" data-doc-path="architecture/18-implementation-readiness.md">基线 18：全局架构审查与实施就绪清单</a></li><li><a class="doc-link" href="19-windows-wsl-dev.html" data-doc-path="architecture/19-windows-wsl-dev.md">规格 19：Windows + WSL2 + Docker无GPU开发环境</a></li></ul></section></nav>
+    </aside>
+    <main class="content">
+      <article class="markdown-body"><h1 id="规格-16-单一启动-profile">规格 16：单一启动 Profile<a class="headerlink" href="#规格-16-单一启动-profile" title="Permanent link">&para;</a></h1>
+<h2 id="已确认原则">已确认原则<a class="headerlink" href="#已确认原则" title="Permanent link">&para;</a></h2>
+<p>下一代项目按全新项目实现，不继承现有代码、目录、配置或运行时行为。现有仓库只作为需求来源和反例证据，不能作为新项目兼容目标。</p>
+<p>每次部署启动时只选择一个媒体后端和一个数字人引擎：</p>
+<table>
+<thead>
+<tr>
+<th>维度</th>
+<th>允许值</th>
+<th>同一部署实例的约束</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>媒体后端</td>
+<td><code>aiortc</code>、<code>livekit</code></td>
+<td>必须且只能选择一个</td>
+</tr>
+<tr>
+<td>数字人引擎</td>
+<td>真实环境：<code>wav2lip</code>、<code>ditto</code>；Mock/CI：<code>test</code></td>
+<td>必须且只能选择一个；<code>test</code>禁止进入真实模型环境</td>
+</tr>
+<tr>
+<td>Session业务组合</td>
+<td><code>PipelineSpec</code>：input/conversation/speech output/motion</td>
+<td>部署声明支持的组合由同一套服务承载；每个Session显式提交且不可变</td>
+</tr>
+</tbody>
+</table>
+<p>这里的“只能选择一个”只约束部署实现：同一套正在运行的部署不同时启动两种媒体基础设施，也不同时加载两种数字人模型。代码仓库包含两种媒体适配器、两种真实Avatar适配器和一个测试替身，但启动Profile只实例化其中一个媒体实现和一个Avatar实现。Session API不接受客户端指定<code>media_policy</code>或<code>avatar_engine</code>；它必须提交业务<code>PipelineSpec</code>，该组合不会改变部署组件，只能使用Profile与角色已声明的能力。</p>
+<h2 id="三个推荐-profile">三个推荐 Profile<a class="headerlink" href="#三个推荐-profile" title="Permanent link">&para;</a></h2>
+<h3 id="开发简化-profile">开发简化 Profile<a class="headerlink" href="#开发简化-profile" title="Permanent link">&para;</a></h3>
+<pre><code class="language-yaml">runtime:
+  media_backend: aiortc
+  avatar_engine: test
+
+features:
+  external_audio_ingress: false
+  recording: false
+  multi_participant: false
+</code></pre>
+<p>拓扑：</p>
+<pre><code class="language-mermaid">flowchart LR
+    B[&quot;Windows浏览器&quot;] &lt;--&gt;|&quot;WebRTC localhost&quot;| Avatar[&quot;WSL Avatar Media Worker：aiortc + Test Engine&quot;]
+    Avatar --&gt;|&quot;AI语音：PCM经Orc&quot;| ASR[&quot;ASR Mock&quot;]
+    Avatar --&gt;|&quot;变声：直接双向PCM&quot;| VC[&quot;Voice Conversion Mock&quot;]
+    Avatar --&gt;|&quot;原声：留在Worker内&quot;| Direct[&quot;音频特征与Avatar渲染&quot;]
+    Orc[&quot;Orc&quot;] --&gt;|&quot;TTS PCM / AvatarAction&quot;| Avatar
+</code></pre>
+<p>这个Profile不需要GPU，适合接口、编排和一对一交互开发。Test Engine输出确定性测试帧，不加载Wav2Lip/Ditto。它不提供SIP、房间录制或多人能力；调用这些功能必须返回明确的<code>FEATURE_DISABLED</code>，不能静默模拟成功。Windows、WSL、Docker和Mock细节见<a href="19-windows-wsl-dev.html">规格19</a>。</p>
+<h3 id="开发房间集成-profile">开发房间集成 Profile<a class="headerlink" href="#开发房间集成-profile" title="Permanent link">&para;</a></h3>
+<pre><code class="language-yaml">runtime:
+  media_backend: livekit
+  avatar_engine: test
+
+features:
+  external_audio_ingress: false
+  recording: false
+  multi_participant: true
+</code></pre>
+<p>拓扑：</p>
+<pre><code class="language-mermaid">flowchart LR
+    B[&quot;Windows浏览器参与者&quot;] &lt;--&gt;|&quot;WebRTC&quot;| LK[&quot;WSL本机LiveKit Room&quot;]
+    Avatar[&quot;WSL Avatar Media Worker：LiveKit Client + Test Engine&quot;] &lt;--&gt;|&quot;订阅controller并发布测试音视频&quot;| LK
+    Avatar --&gt;|&quot;AI语音：PCM经Orc&quot;| ASR[&quot;ASR Mock&quot;]
+    Avatar --&gt;|&quot;变声：直接双向PCM&quot;| VC[&quot;Voice Conversion Mock&quot;]
+    Avatar --&gt;|&quot;原声：留在Worker内&quot;| Direct[&quot;音频特征与Test Avatar渲染&quot;]
+    Orc[&quot;Orc&quot;] --&gt;|&quot;TTS PCM / AvatarAction&quot;| Avatar
+</code></pre>
+<p><code>dev-wsl-livekit-mock</code>同样不需要GPU。它用本机LiveKit Server和Test Engine验证Gateway创建Room、签发Token、controller/viewer权限、Avatar Worker作为Participant加入Room以及发布/订阅轨道；不启动Egress、真实Avatar模型、SIP、External Audio Bridge或TURN。它是开发集成Profile，不是生产拓扑的安全或高可用替代品。LiveKit官方支持本地开发服务器；项目仍使用固定版本和项目生成的本机凭据，而不是把公开开发凭据提交到仓库。<a href="https://docs.livekit.io/transport/self-hosting/local/">LiveKit本地开发</a></p>
+<h3 id="完整实时通话-profile">完整实时通话 Profile<a class="headerlink" href="#完整实时通话-profile" title="Permanent link">&para;</a></h3>
+<pre><code class="language-yaml">runtime:
+  media_backend: livekit
+  avatar_engine: ditto
+
+features:
+  external_audio_ingress: false
+  recording: true
+  multi_participant: true
+</code></pre>
+<p>拓扑：</p>
+<pre><code class="language-mermaid">flowchart LR
+    B[&quot;浏览器参与者&quot;] &lt;--&gt;|&quot;WebRTC&quot;| LK[&quot;LiveKit Room&quot;]
+    Avatar[&quot;Avatar Media Worker：LiveKit + Ditto&quot;] &lt;--&gt;|&quot;订阅音频并发布音视频&quot;| LK
+    LK --&gt; E[&quot;LiveKit Egress&quot;]
+</code></pre>
+<p>多人和录制使用这一Profile。LiveKit Server和Egress是独立基础设施；Avatar Worker通过LiveKit SDK加入Room。电话原媒体是否进入AI尚未确认，因此External Audio Bridge默认关闭，不是LiveKit Profile的固有组成。</p>
+<p>首版“多人”定义为一名<code>controller</code>驱动AI、其他<code>viewer</code>观看和收听，不实现多人同时抢话。Gateway签发最小权限Token并维护controller版本；Avatar Worker只订阅当前controller麦克风轨，禁止把Room混音直接送入ASR。</p>
+<p>同一个controller音轨可按Pipeline在Worker内原声直驱、由Worker直送Voice Conversion或送ASR；文本输入则不订阅上行轨。viewer权限、Room录制和媒体Profile行为不因Pipeline改变。显式动作仍从Gateway进入，不能让Room Participant用未鉴权数据消息绕过权限。</p>
+<p>只有确认电话上行必须进入ASR且TTS必须返回原电话时，才使用单独Profile覆盖：</p>
+<pre><code class="language-yaml">features:
+  external_audio_ingress: true
+
+external_audio:
+  media_adapter: grpc-pcm     # grpc-pcm | rtp
+  bridge_endpoint: dns:///external-audio-bridge:50201
+</code></pre>
+<h2 id="启动配置">启动配置<a class="headerlink" href="#启动配置" title="Permanent link">&para;</a></h2>
+<p>基础配置必须使用强类型 Schema，未知字段和矛盾组合在进程启动前报错：</p>
+<pre><code class="language-yaml">profile: dev-wsl-mock
+
+runtime:
+  media_backend: aiortc       # aiortc | livekit
+  avatar_engine: test         # Mock/CI: test；真实模型: wav2lip | ditto
+
+features:
+  voice_conversion: true
+  text_input: true
+  avatar_action: true
+  audio_reactive_motion: true
+  text_semantic_motion: true
+  external_audio_ingress: false
+  recording: false
+  multi_participant: false
+</code></pre>
+<p>校验规则：</p>
+<ul>
+<li><code>media_backend=aiortc</code>时，<code>external_audio_ingress</code>、<code>recording</code>、<code>multi_participant</code>必须全部为<code>false</code>。</li>
+<li>上述任一功能为 <code>true</code> 时，<code>media_backend</code> 必须为 <code>livekit</code>。</li>
+<li><code>recording=true</code>时，LiveKit Egress、持久元数据库、对象存储bucket、加密和生命周期策略必须同时通过readiness；不能只把Room内布尔值设为true。</li>
+<li><code>external_audio_ingress=true</code>时，必须存在D-019 ADR、Bridge镜像、Gateway许可契约和对接测试；否则Profile校验失败。</li>
+<li><code>avatar_engine=wav2lip</code>时只上报真实支持的口型能力；动作、表情和头部请求必须返回<code>UNSUPPORTED_ACTION</code>，不得伪造成功。未取得商业授权的生产Profile必须拒绝启动。</li>
+<li><code>avatar_engine=ditto</code> 时，必须在 readiness 中验证动作清单、角色资产和真实首帧。</li>
+<li><code>voice_conversion=true</code>时必须启动可ready的Voice Conversion Service/Mock并注册STREAM容量；为false时不启动且变声Pipeline明确拒绝。</li>
+<li><code>text_semantic_motion=true</code>时Orc必须加载版本化动作规则/白名单；这不是允许它直接加载Avatar模型。</li>
+<li><code>avatar_engine=test</code>只允许<code>dev-wsl-mock</code>、<code>dev-wsl-livekit-mock</code>和CI Profile；其他环境必须拒绝启动。</li>
+<li>运行中不能修改这两个选择。变更 Profile 必须重启部署；已有 Session 先摘流并结束。</li>
+</ul>
+<p>Compose、Helm 或进程启动器根据同一份 Profile 选择组件：</p>
+<table>
+<thead>
+<tr>
+<th>配置</th>
+<th>启动</th>
+<th>不启动</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>aiortc + test</code></td>
+<td>WSL Gateway/Orc/模型Mock/Test Avatar Worker + Docker Valkey/Web</td>
+<td>真实模型、TURN、LiveKit/Egress、External Audio Bridge</td>
+</tr>
+<tr>
+<td><code>livekit + test</code></td>
+<td>上述Mock控制面和模型服务 + WSL本机LiveKit Server + LiveKit Test Avatar Worker</td>
+<td>aiortc、真实模型、Egress、TURN、SIP、External Audio Bridge</td>
+</tr>
+<tr>
+<td><code>aiortc + wav2lip</code></td>
+<td>有GPU研究环境的Gateway、Orc、模型Service、Wav2Lip Avatar Media Worker、按需TURN</td>
+<td>LiveKit Server/Egress、External Audio Bridge、Ditto Worker</td>
+</tr>
+<tr>
+<td><code>livekit + ditto</code></td>
+<td>Gateway、Orc、模型Service、LiveKit Server/Egress、Ditto Avatar Media Worker</td>
+<td>aiortc PeerConnection、Wav2Lip Worker、External Audio Bridge</td>
+</tr>
+<tr>
+<td><code>livekit + ditto + external_audio</code></td>
+<td>上一行全部组件 + External Audio Bridge</td>
+<td>aiortc PeerConnection、Wav2Lip Worker</td>
+</tr>
+</tbody>
+</table>
+<p>“配置就能选择”的前提是部署启动器也读取这份Profile，而不是只让Python应用读取YAML。建议提供唯一入口：</p>
+<pre><code class="language-text">avastack up --profile dev-wsl-mock
+avastack up --profile dev-wsl-livekit-mock
+avastack up --profile prod-livekit
+</code></pre>
+<p>启动器先校验Profile，再映射到Compose profile或生成Helm values；Gateway和Worker读取解析后的同一份配置。不得同时维护一套<code>COMPOSE_PROFILES</code>和另一套应用YAML布尔值，否则两者很容易互相矛盾。</p>
+<p>为了避免依赖、显存和许可证互相污染，建议为 <code>avatar-wav2lip</code> 和 <code>avatar-ditto</code> 构建不同镜像；它们实现相同 protobuf 契约。aiortc/LiveKit可使用不同构建目标或Provider依赖层，但仍位于同一个Avatar Worker部署边界内，不生成独立媒体微服务；业务层只依赖统一接口。</p>
+<h2 id="统一代码边界">统一代码边界<a class="headerlink" href="#统一代码边界" title="Permanent link">&para;</a></h2>
+<pre><code class="language-python">class MediaAdapter(Protocol):
+    async def create_session(self, spec: MediaSessionSpec) -&gt; MediaDescriptor: ...
+    async def subscribe_audio(self, session_id: str) -&gt; AsyncIterator[AudioFrame]: ...
+    async def publish_audio(self, session_id: str, frames: AsyncIterator[AudioFrame]) -&gt; None: ...
+    async def publish_video(self, session_id: str, frames: AsyncIterator[VideoFrame]) -&gt; None: ...
+    async def interrupt(self, session_id: str, generation: int) -&gt; None: ...
+    async def close_session(self, session_id: str, reason: str) -&gt; None: ...
+
+class AvatarEngine(Protocol):
+    @property
+    def capabilities(self) -&gt; set[str]: ...
+    async def create(self, session_id: str, character_id: str) -&gt; AvatarSession: ...
+    async def drive(self, session_id: str, event: AvatarDriveEvent) -&gt; AsyncIterator[VideoFrame]: ...
+    async def interrupt(self, session_id: str, generation: int) -&gt; None: ...
+    async def close(self, session_id: str) -&gt; None: ...
+</code></pre>
+<p><code>MediaAdapter.interrupt</code>负责发送队列和已编码旧generation帧的flush，<code>AvatarEngine.interrupt</code>负责停止/屏蔽旧推理输出；Worker必须调用二者并等待完成或达到强制截止。浏览器业务状态、字幕和打断确认统一走规格08的Gateway SSE，不因MediaAdapter不同而改变。</p>
+<p>Avatar Worker业务代码不判断当前使用哪个媒体实现。Profile先由部署启动器映射为已批准的Provider入口和基础设施清单；进程组合根再从Provider注册表加载唯一实现并注入Worker：</p>
+<pre><code class="language-python">media_provider = provider_registry.resolve(&quot;media&quot;, settings.runtime.media_backend)
+avatar_provider = provider_registry.resolve(&quot;avatar&quot;, settings.runtime.avatar_engine)
+
+media = media_provider.create(settings)
+avatar = avatar_provider.create(settings)
+worker = AvatarMediaWorker(media=media, avatar=avatar)
+</code></pre>
+<p>注册表不是任意动态导入：构建时只登记<code>aiortc</code>、<code>livekit</code>和该镜像允许的Avatar Provider，Schema拒绝未知名称；部署启动器同时验证所选Provider与待启动组件一致。推荐为Wav2Lip和Ditto分别构建镜像，并为aiortc/LiveKit提供各自依赖层或构建目标，避免未选依赖和许可证进入运行制品。无论使用单镜像Provider注册表还是组合专用镜像，<code>AvatarMediaWorker</code>都只接受已构造的<code>MediaAdapter</code>和<code>AvatarEngine</code>，没有<code>if media_backend == ...</code>业务分支。</p>
+<p>aiortc Provider负责创建和持有浏览器PeerConnection；LiveKit Provider必须内置LiveKit客户端SDK，以受限Participant身份加入Gateway指定的Room，订阅当前controller音轨并发布数字人音视频。Gateway持有本地或生产LiveKit Server API凭据并签发短期Token；Avatar Worker只接收本Session的受限Participant Token，不读取LiveKit管理员Secret。</p>
+<p>媒体后端和Avatar引擎协议不包含按Session选择实现的逻辑。<code>PipelineSpec</code>是明确允许的Session业务分支：Worker据此只选择MediaAdapter原声、Worker直连变声或Orc TTS这一条音频源；Orc据此决定是否创建Turn、ASR/LLM/TTS租约和文本语义动作。<code>MotionMode</code>只启停自动动作来源，显式API动作始终走能力校验。这样开发切换到生产时只替换Profile和部署组件，不修改组合语义；基础设施实现选择仍然发生在启动时。</p>
+<h2 id="可选电话路径">可选电话路径<a class="headerlink" href="#可选电话路径" title="Permanent link">&para;</a></h2>
+<p>如果SIP客户端或业务前端直接以普通WebRTC Participant进入AvaStack，不需要本节的Bridge。只有电话原媒体本身要进入AI时，才允许在<code>media_backend=livekit</code>下启用External Audio Bridge；首版不使用LiveKit SIP：</p>
+<pre><code class="language-mermaid">flowchart LR
+    Client[&quot;JsSIP 客户端&quot;] &lt;--&gt;|&quot;SIP和原有媒体&quot;| Existing[&quot;现有 SIP Server和媒体层&quot;]
+    Existing --&gt;|&quot;gRPC/mTLS准入&quot;| Gateway[&quot;Gateway&quot;]
+    Existing &lt;--&gt;|&quot;双向PCM或RTP&quot;| Bridge[&quot;External Audio Bridge&quot;]
+    Bridge --&gt;|&quot;LiveKit Participant&quot;| Room[&quot;LiveKit Room&quot;]
+    Room &lt;--&gt; Avatar[&quot;Ditto Avatar Media Worker&quot;]
+</code></pre>
+<p>现有SIP系统终止全部SIP信令和电话媒体。Gateway签发一次性媒体许可、预创建Session/Room、预热Avatar Worker并分配模型；Bridge验证许可后把电话音频作为普通Participant加入Room。详细接口和失败处理见<a href="17-telephony-media-bridge.html">规格 17：可选的现有SIP系统与非SIP媒体桥</a>。</p>
+<h2 id="验收重点">验收重点<a class="headerlink" href="#验收重点" title="Permanent link">&para;</a></h2>
+<ul>
+<li>每个 Profile 的进程清单与配置一致，未选择的模型和媒体服务没有进程、显存或端口占用。</li>
+<li><code>aiortc</code> Profile 调用电话/录制/多人功能时明确拒绝。</li>
+<li><code>dev-wsl-livekit-mock</code>完成无GPU的Room、权限和Avatar Participant闭环，但不把Egress或生产安全标记为已验证。</li>
+<li>生产<code>livekit</code> Profile完成浏览器、多人和录制闭环；只有外部音频扩展进入范围时才要求SIP媒体闭环。</li>
+<li>三个 Profile 运行相同 Gateway/OpenAPI、Orc 状态机和模型 protobuf 契约。</li>
+<li>每个媒体Profile都运行原声、变声、文本播报、AI语音/文本对话及动作契约测试；Trace证明各组合只申请最小资源，变声口型/音频同源，文本不申请ASR，原声没有模型调用或伪造Turn事件。</li>
+<li>切换 Profile 只修改配置和部署选择，不修改业务代码。</li>
+<li>Wav2Lip收到不支持动作明确拒绝；Ditto完成冻结动作集合；Test Engine确定性覆盖API/文本/音频动作仲裁。</li>
+</ul>
+<p>完整接口见<a href="08-service-contracts.html">规格 08</a>，部署字段见<a href="10-deployment-config.html">规格 10</a>，自动化测试编号见<a href="11-verification-plan.html">规格 11</a>。</p></article>
+      <nav class="pager" aria-label="相邻文档"><a class="pager-card" rel="prev" href="15-decision-register.html"><span>上一篇</span><strong>← 决策表 15：首轮推荐与待确认项</strong></a><a class="pager-card pager-next" rel="next" href="17-telephony-media-bridge.html"><span>下一篇</span><strong>规格 17：可选的现有SIP系统与非SIP媒体桥 →</strong></a></nav>
+      <footer>由仓库内 Markdown 自动生成 · 源文件：<code>docs/architecture/16-media-telephony-profiles.md</code></footer>
+    </main>
+    <aside class="outline">
+      <div class="outline-title">本页内容</div>
+      <nav id="pageOutline" aria-label="本页内容"><ul><li><a href="#已确认原则">已确认原则</a></li><li><a href="#三个推荐-profile">三个推荐 Profile</a><ul><li><a href="#开发简化-profile">开发简化 Profile</a></li><li><a href="#开发房间集成-profile">开发房间集成 Profile</a></li><li><a href="#完整实时通话-profile">完整实时通话 Profile</a></li></ul></li><li><a href="#启动配置">启动配置</a></li><li><a href="#统一代码边界">统一代码边界</a></li><li><a href="#可选电话路径">可选电话路径</a></li><li><a href="#验收重点">验收重点</a></li></ul></nav>
+    </aside>
+  </div>
+  <div class="drawer-backdrop" id="drawerBackdrop"></div>
+  <dialog class="search-dialog" id="searchDialog">
+    <form method="dialog" class="search-box">
+      <div class="search-input-row"><span>⌕</span><input id="searchInput" type="search" placeholder="搜索标题或正文…" autocomplete="off"><button value="cancel" aria-label="关闭">×</button></div>
+      <div class="search-results" id="searchResults"></div>
+      <div class="search-help"><span><kbd>↑</kbd><kbd>↓</kbd> 选择</span><span><kbd>Enter</kbd> 打开</span><span><kbd>Esc</kbd> 关闭</span></div>
+    </form>
+  </dialog>
+  <script src="../assets/docs-data.js"></script>
+  <script src="../assets/mermaid.min.js"></script>
+  <script src="../assets/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,440 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="AvaStack 项目文档：架构 00：当前实现与模型调用链">
+  <title>架构 00：当前实现与模型调用链 · AvaStack Docs</title>
+  <link rel="stylesheet" href="../assets/styles.css">
+</head>
+<body data-page="architecture/00-current-system.md">
+  <header class="topbar">
+    <a class="brand" href="../index.html" aria-label="AvaStack 文档首页">
+      <span class="brand-mark" aria-hidden="true">A</span>
+      <span>AvaStack <b>Docs</b></span>
+    </a>
+    <nav class="top-tabs" aria-label="文档分区">
+      <a href="../index.html">文档首页</a>
+      <a class="is-active" href="00-current-system.html">架构</a>
+      <a href="../adr/ADR-001-technology-stack.html">ADR</a>
+    </nav>
+    <div class="top-tools">
+      <button class="icon-button mobile-menu" id="menuButton" type="button" aria-label="打开文档导航" aria-expanded="false">☰</button>
+      <button class="search-button" id="searchButton" type="button"><span>搜索文档</span><kbd>/</kbd></button>
+      <button class="icon-button" id="themeButton" type="button" aria-label="切换主题">◐</button>
+    </div>
+  </header>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-heading">架构与规格 <span>20</span></div>
+      <nav aria-label="架构与规格文档"><section class="nav-section"><h2>架构与规格</h2><ul><li><a class="doc-link is-active" href="00-current-system.html" data-doc-path="architecture/00-current-system.md">架构 00：当前实现与模型调用链</a></li><li><a class="doc-link" href="01-private-target.html" data-doc-path="architecture/01-private-target.md">架构 01：全模型私有化目标架构</a></li><li><a class="doc-link" href="02-gateway-orchestrator.html" data-doc-path="architecture/02-gateway-orchestrator.md">架构 02：Gateway与对话编排</a></li><li><a class="doc-link" href="03-scheduling-bindings.html" data-doc-path="architecture/03-scheduling-bindings.md">架构 03：资源调度与会话绑定</a></li><li><a class="doc-link" href="04-load-balancing.html" data-doc-path="architecture/04-load-balancing.md">架构 04：多实例负载均衡</a></li><li><a class="doc-link" href="05-protocols-reliability.html" data-doc-path="architecture/05-protocols-reliability.md">架构 05：协议、性能与可靠性</a></li><li><a class="doc-link" href="06-dev-to-production.html" data-doc-path="architecture/06-dev-to-production.md">架构 06：从开发单实例到生产多实例</a></li><li><a class="doc-link" href="07-requirements-slo.html" data-doc-path="architecture/07-requirements-slo.md">规格 07：需求、范围与SLO</a></li><li><a class="doc-link" href="08-service-contracts.html" data-doc-path="architecture/08-service-contracts.md">规格 08：服务接口契约</a></li><li><a class="doc-link" href="09-state-errors.html" data-doc-path="architecture/09-state-errors.md">规格 09：状态机、打断与错误处理</a></li><li><a class="doc-link" href="10-deployment-config.html" data-doc-path="architecture/10-deployment-config.md">规格 10：部署、配置与运维契约</a></li><li><a class="doc-link" href="11-verification-plan.html" data-doc-path="architecture/11-verification-plan.md">规格 11：验证与验收计划</a></li><li><a class="doc-link" href="12-generation-blueprint.html" data-doc-path="architecture/12-generation-blueprint.md">规格 12：新项目生成蓝图</a></li><li><a class="doc-link" href="13-selection-models-media.html" data-doc-path="architecture/13-selection-models-media.md">选型 13：模型、Gateway 与实时媒体</a></li><li><a class="doc-link" href="14-selection-platform.html" data-doc-path="architecture/14-selection-platform.md">选型 14：微服务部署与平台组件</a></li><li><a class="doc-link" href="15-decision-register.html" data-doc-path="architecture/15-decision-register.md">决策表 15：首轮推荐与待确认项</a></li><li><a class="doc-link" href="16-media-telephony-profiles.html" data-doc-path="architecture/16-media-telephony-profiles.md">规格 16：单一启动 Profile</a></li><li><a class="doc-link" href="17-telephony-media-bridge.html" data-doc-path="architecture/17-telephony-media-bridge.md">规格 17：可选的现有SIP系统与非SIP媒体桥</a></li><li><a class="doc-link" href="18-implementation-readiness.html" data-doc-path="architecture/18-implementation-readiness.md">基线 18：全局架构审查与实施就绪清单</a></li><li><a class="doc-link" href="19-windows-wsl-dev.html" data-doc-path="architecture/19-windows-wsl-dev.md">规格 19：Windows + WSL2 + Docker无GPU开发环境</a></li></ul></section></nav>
+    </aside>
+    <main class="content">
+      <article class="markdown-body"><h1 id="架构-00-当前实现与模型调用链">架构 00：当前实现与模型调用链<a class="headerlink" href="#架构-00-当前实现与模型调用链" title="Permanent link">&para;</a></h1>
+<blockquote>
+<p><strong>当前行为（Current behavior）：</strong> AvaStack 当前仍是一个 Python 单体进程。ASR、LLM、TTS、数字人并不是四个相互直连的微服务；进程内部通过 Python 方法、回调和内存 Queue 协作，只有调用外部模型服务时才使用 HTTP、SSE 或 WebSocket。</p>
+</blockquote>
+<p>本页先记录当前源码事实，避免把后续微服务目标误认为已经实现。</p>
+<h2 id="1-当前系统边界">1. 当前系统边界<a class="headerlink" href="#1-当前系统边界" title="Permanent link">&para;</a></h2>
+<pre><code class="language-mermaid">flowchart LR
+    Browser[&quot;浏览器&quot;]
+
+    subgraph App[&quot;AvaStack Python进程&quot;]
+        Entry[&quot;app.py&quot;]
+        Routes[&quot;HTTP Routes&quot;]
+        RTC[&quot;RTCManager&quot;]
+        Sessions[&quot;SessionManager&quot;]
+        Avatar[&quot;AvatarSession&quot;]
+        TTS[&quot;TTS Client&quot;]
+        Feature[&quot;音频特征&quot;]
+        Model[&quot;数字人模型&quot;]
+        Output[&quot;Output&quot;]
+    end
+
+    ASRService[&quot;ASR服务&quot;]
+    LLMService[&quot;LLM服务&quot;]
+    TTSService[&quot;TTS服务&quot;]
+
+    Browser --&gt;|&quot;HTTP / SDP&quot;| Entry
+    Browser &lt;--&gt;|&quot;WebRTC RTP/RTCP&quot;| RTC
+    Entry --&gt; Routes
+    Entry --&gt; RTC
+    RTC --&gt; Sessions --&gt; Avatar
+    Routes --&gt; Avatar
+    Routes --&gt;|&quot;chat&quot;| LLMService
+    RTC --&gt;|&quot;麦克风PCM&quot;| ASRService
+    Avatar --&gt; TTS --&gt; TTSService
+    TTS --&gt;|&quot;16 kHz PCM&quot;| Avatar
+    Avatar --&gt; Feature --&gt; Model --&gt; Avatar
+    Avatar --&gt; Output --&gt; RTC
+</code></pre>
+<p>核心源码入口：</p>
+<table>
+<thead>
+<tr>
+<th>能力</th>
+<th>当前所有者</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>应用装配</td>
+<td>{{source:../../../app.py::main}}</td>
+</tr>
+<tr>
+<td>配置合并</td>
+<td>{{source:../../../config.py::parse_args}}</td>
+</tr>
+<tr>
+<td>插件创建</td>
+<td>{{source:../../../registry.py::create}}</td>
+</tr>
+<tr>
+<td>业务HTTP接口</td>
+<td>{{source:../../../server/routes.py::setup_routes}}</td>
+</tr>
+<tr>
+<td>WebRTC信令</td>
+<td>{{source:../../../server/rtc_manager.py::RTCManager}}</td>
+</tr>
+<tr>
+<td>Session管理</td>
+<td>{{source:../../../server/session_manager.py::SessionManager}}</td>
+</tr>
+<tr>
+<td>上行音频</td>
+<td>{{source:../../../server/rtcrecv.py::RtcRecv}}</td>
+</tr>
+<tr>
+<td>下行Track</td>
+<td>{{source:../../../server/webrtc.py::HumanPlayer}}</td>
+</tr>
+<tr>
+<td>Avatar流水线</td>
+<td>{{source:../../../avatars/base_avatar.py::BaseAvatar}}</td>
+</tr>
+<tr>
+<td>LLM调用</td>
+<td>{{source:../../../llm.py::llm_response}}</td>
+</tr>
+</tbody>
+</table>
+<h2 id="2-启动时做了什么">2. 启动时做了什么<a class="headerlink" href="#2-启动时做了什么" title="Permanent link">&para;</a></h2>
+<pre><code class="language-mermaid">flowchart LR
+    Script[&quot;启动脚本&quot;]
+    Env[&quot;CUDA / BLAS环境变量&quot;]
+    Config[&quot;conf.yaml + CLI&quot;]
+    Mode{&quot;dev-no-model?&quot;}
+    Model[&quot;加载共享模型&quot;]
+    Assets[&quot;加载默认Avatar&quot;]
+    Warmup[&quot;GPU/CPU预热&quot;]
+    Managers[&quot;SessionManager / RTCManager&quot;]
+    Web[&quot;aiohttp路由与CORS&quot;]
+    Listen[&quot;监听端口&quot;]
+
+    Script --&gt; Env --&gt; Config --&gt; Mode
+    Mode --&gt;|&quot;否&quot;| Model --&gt; Assets --&gt; Warmup --&gt; Managers
+    Mode --&gt;|&quot;是&quot;| Managers
+    Managers --&gt; Web --&gt; Listen
+</code></pre>
+<p>正式模式中，共享数字人模型、默认Avatar素材和一次推理预热发生在进程启动阶段。WebRTC业务Session则在收到 <code>/offer</code> 后按需创建。</p>
+<p>不同Transport的启动行为：</p>
+<table>
+<thead>
+<tr>
+<th>Transport</th>
+<th>当前行为</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>webrtc</code></td>
+<td>等待浏览器 <code>/offer</code>，不预建业务Session</td>
+</tr>
+<tr>
+<td><code>rtcpush</code></td>
+<td>监听成功后创建Session并主动推流</td>
+</tr>
+<tr>
+<td><code>rtmp</code></td>
+<td>创建固定Session <code>0</code> 并启动渲染</td>
+</tr>
+<tr>
+<td><code>virtualcam</code></td>
+<td>创建固定Session <code>0</code> 并启动渲染</td>
+</tr>
+</tbody>
+</table>
+<h2 id="3-四类模型的实际关系">3. 四类模型的实际关系<a class="headerlink" href="#3-四类模型的实际关系" title="Permanent link">&para;</a></h2>
+<p>当前协调中心是 <code>AvatarSession</code>：</p>
+<pre><code class="language-text">ASR  --识别文字--┐
+                  ├→ AvatarSession → TTS → PCM → 音频特征 → 数字人模型
+LLM  --回复文字--┘
+</code></pre>
+<p>它们不是双向互调，而是有顺序的流水线。</p>
+<h3 id="3-1-文字直接播报">3.1 文字直接播报<a class="headerlink" href="#3-1-文字直接播报" title="Permanent link">&para;</a></h3>
+<pre><code class="language-text">POST /human type=echo
+→ AvatarSession.put_msg_txt()
+→ TTS文本Queue
+→ TTS服务
+→ 16 kHz PCM
+→ AvatarSession.put_audio_frame()
+→ 数字人音频特征
+→ 数字人推理
+→ 音视频输出
+</code></pre>
+<h3 id="3-2-文字聊天">3.2 文字聊天<a class="headerlink" href="#3-2-文字聊天" title="Permanent link">&para;</a></h3>
+<pre><code class="language-text">POST /human type=chat
+→ llm_response()
+→ LLM流式回复
+→ 按标点切成文本片段
+→ AvatarSession.put_msg_txt()
+→ TTS
+→ 数字人
+</code></pre>
+<p>当前LLM固定通过OpenAI-compatible接口调用DashScope <code>qwen-plus</code>。每次请求没有持久化对话历史，也没有通过Registry选择Provider。</p>
+<h3 id="3-3-语音复述">3.3 语音复述<a class="headerlink" href="#3-3-语音复述" title="Permanent link">&para;</a></h3>
+<p>当前WebRTC <code>flag=1</code> 路径：</p>
+<pre><code class="language-text">浏览器麦克风
+→ RtcRecv
+→ ASR
+→ final识别文字
+→ AvatarSession.put_msg_txt()
+→ TTS
+→ 数字人
+</code></pre>
+<p>这条路径不会自动经过LLM，因此它是“识别后复述”，不是完整语音对话。</p>
+<h3 id="3-4-原声直接驱动">3.4 原声直接驱动<a class="headerlink" href="#3-4-原声直接驱动" title="Permanent link">&para;</a></h3>
+<p><code>flag=0</code> 或上传音频时：</p>
+<pre><code class="language-text">用户PCM或音频文件
+→ 16 kHz PCM
+→ 音频特征
+→ 数字人模型
+</code></pre>
+<p>这条路径绕过ASR、LLM和TTS。</p>
+<h2 id="4-当前协议和进程内接口">4. 当前协议和进程内接口<a class="headerlink" href="#4-当前协议和进程内接口" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>上游</th>
+<th>下游</th>
+<th>当前方式</th>
+<th>传递内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>浏览器</td>
+<td><code>/offer</code></td>
+<td>HTTP POST</td>
+<td>JSON包装的SDP Offer</td>
+</tr>
+<tr>
+<td><code>/offer</code></td>
+<td>浏览器</td>
+<td>HTTP响应</td>
+<td>SDP Answer + <code>sessionid</code></td>
+</tr>
+<tr>
+<td>浏览器</td>
+<td><code>RtcRecv</code></td>
+<td>WebRTC RTP/SRTP</td>
+<td>浏览器音频Track</td>
+</tr>
+<tr>
+<td><code>RtcRecv</code></td>
+<td>ASR Client</td>
+<td>Python方法</td>
+<td>NumPy <code>int16</code> PCM</td>
+</tr>
+<tr>
+<td>FunASR Client</td>
+<td>ASR服务</td>
+<td>WSS双向流</td>
+<td>二进制PCM / JSON文本</td>
+</tr>
+<tr>
+<td>Routes</td>
+<td>LLM Client</td>
+<td>Python函数 + 线程池</td>
+<td>用户文本、Avatar对象</td>
+</tr>
+<tr>
+<td>LLM Client</td>
+<td>LLM服务</td>
+<td>HTTPS + SSE</td>
+<td>JSON请求 / Token</td>
+</tr>
+<tr>
+<td>ASR</td>
+<td>Avatar</td>
+<td>Python回调</td>
+<td>识别文本 <code>str</code></td>
+</tr>
+<tr>
+<td>LLM</td>
+<td>Avatar</td>
+<td>Python回调</td>
+<td>回复片段 <code>str</code></td>
+</tr>
+<tr>
+<td>Avatar</td>
+<td>TTS</td>
+<td>Python方法 + Queue</td>
+<td><code>(text, datainfo)</code></td>
+</tr>
+<tr>
+<td>CosyVoice Client</td>
+<td>TTS服务</td>
+<td>HTTP POST Streaming</td>
+<td>表单 / 流式PCM</td>
+</tr>
+<tr>
+<td>TTS</td>
+<td>Avatar</td>
+<td>Python回调</td>
+<td>16 kHz mono <code>float32</code> PCM</td>
+</tr>
+<tr>
+<td>Avatar</td>
+<td>音频特征</td>
+<td>Queue</td>
+<td>320 samples / 20 ms PCM</td>
+</tr>
+<tr>
+<td>音频特征</td>
+<td>数字人模型</td>
+<td>Queue + Python调用</td>
+<td>Mel/Whisper/HuBERT特征</td>
+</tr>
+<tr>
+<td>数字人模型</td>
+<td>Avatar合成</td>
+<td>Python返回值</td>
+<td>Tensor/NumPy嘴部图像</td>
+</tr>
+<tr>
+<td>aiortc</td>
+<td>浏览器</td>
+<td>RTP/RTCP + DTLS-SRTP</td>
+<td>编码音视频</td>
+</tr>
+</tbody>
+</table>
+<h2 id="5-两种asr不要混淆">5. 两种ASR不要混淆<a class="headerlink" href="#5-两种asr不要混淆" title="Permanent link">&para;</a></h2>
+<p>顶层 <code>asr/</code> 是真正的语音识别：</p>
+<pre><code class="language-text">PCM → 文字
+</code></pre>
+<p><code>avatars/audio_features/</code> 下的 <code>MelASR</code>、<code>WhisperASR</code>、<code>HubertASR</code> 实际是数字人音频特征提取：</p>
+<pre><code class="language-text">PCM → Mel / Whisper / HuBERT特征
+</code></pre>
+<blockquote>
+<p><strong>建议修改（Recommended change）：</strong> 后者应逐步改名为 <code>AudioFeatureExtractor</code>，避免与语音转文字ASR混淆。</p>
+</blockquote>
+<p>数字人模型对应关系：</p>
+<table>
+<thead>
+<tr>
+<th>数字人模型</th>
+<th>特征</th>
+<th>结果处理</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Wav2Lip</td>
+<td>Mel Spectrogram</td>
+<td>嘴部区域贴回原帧</td>
+</tr>
+<tr>
+<td>MuseTalk</td>
+<td>Whisper Feature</td>
+<td>UNet Latent、VAE解码、Mask融合</td>
+</tr>
+<tr>
+<td>UltraLight</td>
+<td>HuBERT Feature</td>
+<td>面部区域缩放后贴回原帧</td>
+</tr>
+</tbody>
+</table>
+<h2 id="6-当前webrtc信令流">6. 当前WebRTC信令流<a class="headerlink" href="#6-当前webrtc信令流" title="Permanent link">&para;</a></h2>
+<p>当前信令使用一次HTTP Offer/Answer，没有WebSocket信令，也没有Trickle ICE：</p>
+<pre><code class="language-mermaid">sequenceDiagram
+    participant B as 浏览器
+    participant R as RTCManager
+    participant S as SessionManager
+    participant A as AvatarSession
+    participant P as aiortc
+
+    B-&gt;&gt;B: createOffer并等待ICE收集完成
+    B-&gt;&gt;R: POST /offer
+    R-&gt;&gt;S: create_session(params)
+    S-&gt;&gt;A: 在线程池创建AvatarSession
+    A--&gt;&gt;S: AvatarSession创建完成
+    S--&gt;&gt;R: sessionid
+    R-&gt;&gt;P: 创建PeerConnection和Track
+    R-&gt;&gt;P: setRemoteDescription
+    R-&gt;&gt;P: createAnswer
+    P--&gt;&gt;R: SDP Answer
+    R--&gt;&gt;B: SDP Answer + sessionid
+    B-&gt;&gt;B: setRemoteDescription
+    B&lt;&lt;--&gt;&gt;P: ICE / DTLS / SRTP
+</code></pre>
+<h2 id="7-当前媒体流">7. 当前媒体流<a class="headerlink" href="#7-当前媒体流" title="Permanent link">&para;</a></h2>
+<p>下行视频：</p>
+<pre><code class="language-text">BGR ndarray
+→ PyAV VideoFrame(bgr24)
+→ aiortc VideoTrack
+→ H264/VP8
+→ RTP/RTCP
+→ DTLS-SRTP
+→ 浏览器video
+</code></pre>
+<p>下行音频：</p>
+<pre><code class="language-text">16 kHz int16 PCM
+→ PyAV AudioFrame(s16 mono)
+→ aiortc AudioTrack
+→ SDP协商的音频编码
+→ RTP/RTCP
+→ 浏览器audio
+</code></pre>
+<p>视频为25 FPS、40 ms一帧；音频为20 ms一块，所以一帧视频对应两个音频块。</p>
+<p>进程内使用这些Queue解耦流水线：</p>
+<pre><code class="language-text">TTS msgqueue          待合成文本
+AudioFeature.queue    20 ms PCM
+feat_queue            模型音频特征Batch
+res_frame_queue       推理图像、音频和帧索引
+</code></pre>
+<h2 id="8-当前实现的关键限制">8. 当前实现的关键限制<a class="headerlink" href="#8-当前实现的关键限制" title="Permanent link">&para;</a></h2>
+<ul>
+<li>ASR识别结果没有自动进入LLM。</li>
+<li>LLM没有Session级对话历史。</li>
+<li>打断不能可靠取消仍在生成的LLM。</li>
+<li>WebRTC主页默认只有下行Track，麦克风上行链路没有完整接通。</li>
+<li><code>SessionManager.remove_session()</code> 只删除引用，没有统一释放Avatar、TTS、ASR和线程。</li>
+<li>H264最低码率被硬限制为2 Mbps，可能阻止弱网下继续降码率。</li>
+<li>下行队列最大100帧，25 FPS下可能积压约4秒旧视频。</li>
+<li>TURN地址和测试凭证硬编码，不适合生产。</li>
+</ul></article>
+      <nav class="pager" aria-label="相邻文档"><a class="pager-card" rel="prev" href="../adr/ADR-009-livekit-wsl-development.html"><span>上一篇</span><strong>← ADR-009: Run the development LiveKit server natively in WSL</strong></a><a class="pager-card pager-next" rel="next" href="01-private-target.html"><span>下一篇</span><strong>架构 01：全模型私有化目标架构 →</strong></a></nav>
+      <footer>由仓库内 Markdown 自动生成 · 源文件：<code>docs/architecture/00-current-system.md</code></footer>
+    </main>
+    <aside class="outline">
+      <div class="outline-title">本页内容</div>
+      <nav id="pageOutline" aria-label="本页内容"><ul><li><a href="#1-当前系统边界">1. 当前系统边界</a></li><li><a href="#2-启动时做了什么">2. 启动时做了什么</a></li><li><a href="#3-四类模型的实际关系">3. 四类模型的实际关系</a><ul><li><a href="#3-1-文字直接播报">3.1 文字直接播报</a></li><li><a href="#3-2-文字聊天">3.2 文字聊天</a></li><li><a href="#3-3-语音复述">3.3 语音复述</a></li><li><a href="#3-4-原声直接驱动">3.4 原声直接驱动</a></li></ul></li><li><a href="#4-当前协议和进程内接口">4. 当前协议和进程内接口</a></li><li><a href="#5-两种asr不要混淆">5. 两种ASR不要混淆</a></li><li><a href="#6-当前webrtc信令流">6. 当前WebRTC信令流</a></li><li><a href="#7-当前媒体流">7. 当前媒体流</a></li><li><a href="#8-当前实现的关键限制">8. 当前实现的关键限制</a></li></ul></nav>
+    </aside>
+  </div>
+  <div class="drawer-backdrop" id="drawerBackdrop"></div>
+  <dialog class="search-dialog" id="searchDialog">
+    <form method="dialog" class="search-box">
+      <div class="search-input-row"><span>⌕</span><input id="searchInput" type="search" placeholder="搜索标题或正文…" autocomplete="off"><button value="cancel" aria-label="关闭">×</button></div>
+      <div class="search-results" id="searchResults"></div>
+      <div class="search-help"><span><kbd>↑</kbd><kbd>↓</kbd> 选择</span><span><kbd>Enter</kbd> 打开</span><span><kbd>Esc</kbd> 关闭</span></div>
+    </form>
+  </dialog>
+  <script src="../assets/docs-data.js"></script>
+  <script src="../assets/mermaid.min.js"></script>
+  <script src="../assets/app.js"></script>
+</body>
+</html>

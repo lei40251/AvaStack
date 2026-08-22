@@ -1,0 +1,327 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="AvaStack 项目文档：架构 01：全模型私有化目标架构">
+  <title>架构 01：全模型私有化目标架构 · AvaStack Docs</title>
+  <link rel="stylesheet" href="../assets/styles.css">
+</head>
+<body data-page="architecture/01-private-target.md">
+  <header class="topbar">
+    <a class="brand" href="../index.html" aria-label="AvaStack 文档首页">
+      <span class="brand-mark" aria-hidden="true">A</span>
+      <span>AvaStack <b>Docs</b></span>
+    </a>
+    <nav class="top-tabs" aria-label="文档分区">
+      <a href="../index.html">文档首页</a>
+      <a class="is-active" href="00-current-system.html">架构</a>
+      <a href="../adr/ADR-001-technology-stack.html">ADR</a>
+    </nav>
+    <div class="top-tools">
+      <button class="icon-button mobile-menu" id="menuButton" type="button" aria-label="打开文档导航" aria-expanded="false">☰</button>
+      <button class="search-button" id="searchButton" type="button"><span>搜索文档</span><kbd>/</kbd></button>
+      <button class="icon-button" id="themeButton" type="button" aria-label="切换主题">◐</button>
+    </div>
+  </header>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-heading">架构与规格 <span>20</span></div>
+      <nav aria-label="架构与规格文档"><section class="nav-section"><h2>架构与规格</h2><ul><li><a class="doc-link" href="00-current-system.html" data-doc-path="architecture/00-current-system.md">架构 00：当前实现与模型调用链</a></li><li><a class="doc-link is-active" href="01-private-target.html" data-doc-path="architecture/01-private-target.md">架构 01：全模型私有化目标架构</a></li><li><a class="doc-link" href="02-gateway-orchestrator.html" data-doc-path="architecture/02-gateway-orchestrator.md">架构 02：Gateway与对话编排</a></li><li><a class="doc-link" href="03-scheduling-bindings.html" data-doc-path="architecture/03-scheduling-bindings.md">架构 03：资源调度与会话绑定</a></li><li><a class="doc-link" href="04-load-balancing.html" data-doc-path="architecture/04-load-balancing.md">架构 04：多实例负载均衡</a></li><li><a class="doc-link" href="05-protocols-reliability.html" data-doc-path="architecture/05-protocols-reliability.md">架构 05：协议、性能与可靠性</a></li><li><a class="doc-link" href="06-dev-to-production.html" data-doc-path="architecture/06-dev-to-production.md">架构 06：从开发单实例到生产多实例</a></li><li><a class="doc-link" href="07-requirements-slo.html" data-doc-path="architecture/07-requirements-slo.md">规格 07：需求、范围与SLO</a></li><li><a class="doc-link" href="08-service-contracts.html" data-doc-path="architecture/08-service-contracts.md">规格 08：服务接口契约</a></li><li><a class="doc-link" href="09-state-errors.html" data-doc-path="architecture/09-state-errors.md">规格 09：状态机、打断与错误处理</a></li><li><a class="doc-link" href="10-deployment-config.html" data-doc-path="architecture/10-deployment-config.md">规格 10：部署、配置与运维契约</a></li><li><a class="doc-link" href="11-verification-plan.html" data-doc-path="architecture/11-verification-plan.md">规格 11：验证与验收计划</a></li><li><a class="doc-link" href="12-generation-blueprint.html" data-doc-path="architecture/12-generation-blueprint.md">规格 12：新项目生成蓝图</a></li><li><a class="doc-link" href="13-selection-models-media.html" data-doc-path="architecture/13-selection-models-media.md">选型 13：模型、Gateway 与实时媒体</a></li><li><a class="doc-link" href="14-selection-platform.html" data-doc-path="architecture/14-selection-platform.md">选型 14：微服务部署与平台组件</a></li><li><a class="doc-link" href="15-decision-register.html" data-doc-path="architecture/15-decision-register.md">决策表 15：首轮推荐与待确认项</a></li><li><a class="doc-link" href="16-media-telephony-profiles.html" data-doc-path="architecture/16-media-telephony-profiles.md">规格 16：单一启动 Profile</a></li><li><a class="doc-link" href="17-telephony-media-bridge.html" data-doc-path="architecture/17-telephony-media-bridge.md">规格 17：可选的现有SIP系统与非SIP媒体桥</a></li><li><a class="doc-link" href="18-implementation-readiness.html" data-doc-path="architecture/18-implementation-readiness.md">基线 18：全局架构审查与实施就绪清单</a></li><li><a class="doc-link" href="19-windows-wsl-dev.html" data-doc-path="architecture/19-windows-wsl-dev.md">规格 19：Windows + WSL2 + Docker无GPU开发环境</a></li></ul></section></nav>
+    </aside>
+    <main class="content">
+      <article class="markdown-body"><h1 id="架构-01-全模型私有化目标架构">架构 01：全模型私有化目标架构<a class="headerlink" href="#架构-01-全模型私有化目标架构" title="Permanent link">&para;</a></h1>
+<blockquote>
+<p><strong>建议修改（Recommended change）：</strong> ASR、LLM、TTS和数字人全部自托管后，应按不同模型资源池拆分服务；但不要把音频特征、数字人推理和画面合成继续拆成高频跨网络调用。</p>
+</blockquote>
+<h2 id="1-目标拓扑">1. 目标拓扑<a class="headerlink" href="#1-目标拓扑" title="Permanent link">&para;</a></h2>
+<pre><code class="language-mermaid">flowchart LR
+    Browser[&quot;内网浏览器&quot;]
+    LB[&quot;内网LB / Ingress&quot;]
+    Gateway[&quot;Gateway × N&quot;]
+    Directory[&quot;Session Directory&quot;]
+    Scheduler[&quot;Resource Scheduler&quot;]
+    Orchestrator[&quot;Orchestrator × N&quot;]
+    ASR[&quot;ASR GPU × N&quot;]
+    LLM[&quot;LLM GPU × N&quot;]
+    TTS[&quot;TTS GPU × N&quot;]
+    VC[&quot;Voice Conversion GPU × N，可选&quot;]
+    Avatar[&quot;Avatar Media Worker × N&quot;]
+    LiveKit[&quot;LiveKit Server，可选&quot;]
+    Offline[&quot;离线Avatar Worker（未来，首版无）&quot;]
+
+    Browser --&gt;|&quot;HTTPS控制 / SDP&quot;| LB --&gt; Gateway
+    Gateway --&gt; Directory
+    Gateway --&gt; Scheduler
+    Scheduler --&gt;|&quot;选择Session实例&quot;| Orchestrator
+    Scheduler --&gt;|&quot;选择GPU Worker&quot;| Avatar
+    Gateway --&gt;|&quot;控制&quot;| Orchestrator
+    Gateway --&gt;|&quot;媒体Session控制 / aiortc SDP&quot;| Avatar
+
+    Browser &lt;--&gt;|&quot;aiortc Profile：WebRTC&quot;| Avatar
+    Browser &lt;--&gt;|&quot;LiveKit Profile：WebRTC&quot;| LiveKit
+    Avatar &lt;--&gt;|&quot;LiveKit SDK Participant&quot;| LiveKit
+    Orchestrator &lt;--&gt;|&quot;ASR流&quot;| ASR
+    Orchestrator &lt;--&gt;|&quot;LLM Token&quot;| LLM
+    Orchestrator &lt;--&gt;|&quot;TTS PCM&quot;| TTS
+    Avatar &lt;--&gt;|&quot;变声PCM流&quot;| VC
+    Orchestrator &lt;--&gt;|&quot;TTS PCM / AvatarAction / 事件&quot;| Avatar
+    Gateway --&gt;|&quot;异步任务&quot;| Offline
+</code></pre>
+<p>媒体路径和控制路径必须分开：</p>
+<pre><code class="language-text">控制：浏览器 → Gateway → Orchestrator / Avatar Worker
+媒体：浏览器 ↔ Avatar Worker（aiortc）或浏览器 ↔ LiveKit ↔ Avatar Worker
+模型流：Orchestrator ↔ ASR / LLM / TTS；Avatar Worker ↔ Voice Conversion
+</code></pre>
+<p>Gateway和Scheduler都不搬运持续视频。</p>
+<h2 id="2-gateway职责">2. Gateway职责<a class="headerlink" href="#2-gateway职责" title="Permanent link">&para;</a></h2>
+<p>Gateway是无状态控制入口：</p>
+<ul>
+<li>用户、应用和设备鉴权。</li>
+<li>限流、配额和审计。</li>
+<li>创建、查询和关闭Session。</li>
+<li>校验并冻结组合式<code>PipelineSpec</code>（输入、对话、语音输出、动作策略）；该选择不改变启动时固定的媒体Profile。</li>
+<li>aiortc Profile接收SDP Offer并路由到具体Avatar Worker；LiveKit Profile签发短期Room凭据。</li>
+<li>调用Scheduler选择Orchestrator和Avatar Worker。</li>
+<li>将Binding写入Session Directory。</li>
+<li>协调打断、重连和Session恢复。</li>
+</ul>
+<p>Gateway不应该：</p>
+<ul>
+<li>中转每个RTP包。</li>
+<li>处理NACK、RTX或Jitter Buffer。</li>
+<li>转发原始视频帧。</li>
+<li>加载任何GPU模型。</li>
+</ul>
+<h2 id="3-orchestrator职责">3. Orchestrator职责<a class="headerlink" href="#3-orchestrator职责" title="Permanent link">&para;</a></h2>
+<p>Orchestrator负责业务编排，而不是模型推理：</p>
+<pre><code class="language-text">ASR → LLM → TTS → Avatar
+</code></pre>
+<p>这条完整链只属于<code>LIVE_AUDIO + LLM_CHAT + TTS</code>。原声直驱和变声驱动仍由Orchestrator持有Session生命周期、公开状态和动作控制，但持续PCM不进入Orchestrator；文本播报直接从文本进入TTS，AI文本对话从文本进入LLM，不申请ASR。</p>
+<p>具体职责：</p>
+<ul>
+<li>保存对话历史和当前轮次。</li>
+<li>处理ASR partial/final事件。</li>
+<li>向LLM发送上下文并消费流式Token。</li>
+<li>按标点、长度和最大等待时间切句。</li>
+<li>调度TTS并消费流式PCM。</li>
+<li>把输入文本或LLM回复转换为文本语义<code>AvatarAction</code>，并编排显式动作API。</li>
+<li>管理 <code>utterance_id</code> 和 <code>generation_id</code>。</li>
+<li>传播取消、超时和降级策略。</li>
+<li>记录端到端Trace和阶段耗时。</li>
+</ul>
+<p>Orchestrator是逻辑协调者，不表示所有大数据都必须经过它。视频始终直连媒体端；规模增大后，TTS PCM也可以由TTS直发Avatar Worker，Orchestrator只分发Binding和接收状态。</p>
+<h2 id="4-asr-gpu服务">4. ASR GPU服务<a class="headerlink" href="#4-asr-gpu服务" title="Permanent link">&para;</a></h2>
+<p>ASR服务只负责：</p>
+<pre><code class="language-text">连续PCM → partial/final识别文本
+</code></pre>
+<p>推荐能力：</p>
+<ul>
+<li>在已建立的ASR流内负责流式VAD和端点检测，并向Orc输出<code>SPEECH_START</code>、<code>SPEECH_END</code>以及partial/final事件。</li>
+<li>维护单条音频流上下文。</li>
+<li>多路Stream动态批处理。</li>
+<li>Session创建时预热或预连接。</li>
+<li>请求取消和快速释放状态。</li>
+<li>Readiness反映模型已加载和预热完成。</li>
+</ul>
+<h2 id="5-llm-gpu服务">5. LLM GPU服务<a class="headerlink" href="#5-llm-gpu服务" title="Permanent link">&para;</a></h2>
+<p>LLM服务只负责：</p>
+<pre><code class="language-text">对话上下文 → 流式回复Token
+</code></pre>
+<p>推荐保留OpenAI-compatible API，便于沿用现有Client并替换推理引擎。生产重点：</p>
+<ul>
+<li>Continuous Batching。</li>
+<li>KV Cache管理。</li>
+<li>首Token延迟。</li>
+<li>上下文长度和并发配额。</li>
+<li>流式取消。</li>
+<li>模型版本和Prompt版本标识。</li>
+</ul>
+<p>对话历史应由Orchestrator拥有，而不是依赖某个LLM实例的内存状态。这样每轮请求可以重新选择实例。</p>
+<h2 id="6-tts-gpu服务">6. TTS GPU服务<a class="headerlink" href="#6-tts-gpu服务" title="Permanent link">&para;</a></h2>
+<p>TTS服务只负责：</p>
+<pre><code class="language-text">文本 + voice_id + 参数 → 流式PCM
+</code></pre>
+<p>推荐能力：</p>
+<ul>
+<li>模型常驻显存。</li>
+<li>音色Embedding预计算和缓存。</li>
+<li>首音频包优先。</li>
+<li>以固定格式连续输出AudioChunk。</li>
+<li>使用有状态流式重采样器。</li>
+<li>支持取消旧合成任务。</li>
+</ul>
+<p>跨服务仍只传输一条冻结的24 kHz PCM流。Avatar Media Worker在进程内从这条主时间轴派生模型特征和播放数据：</p>
+<pre><code class="language-text">TTS标准24 kHz PCM
+  └→ Avatar Media Worker
+       ├→ 按所选AvatarEngine要求有状态重采样，生成嘴型/动作特征
+       └→ 保留24 kHz主时间轴，编码为播放音频
+</code></pre>
+<p>两个内部处理分支必须继承同一时间轴和generation；这不是两条TTS gRPC输出流。</p>
+<h2 id="7-avatar-media-worker职责">7. Avatar Media Worker职责<a class="headerlink" href="#7-avatar-media-worker职责" title="Permanent link">&para;</a></h2>
+<p>Avatar Worker负责整个实时数字人媒体闭环，并在启动时只加载一个<code>AvatarEngine</code>和一个<code>MediaAdapter</code>：</p>
+<pre><code class="language-text">PCM输入
+→ Mel / Whisper / HuBERT特征
+→ GPU数字人推理
+→ 嘴部或面部合成
+→ 视频编码
+→ WebRTC输出
+</code></pre>
+<p>它必须按不可变<code>PipelineSpec</code>只接收一条音频驱动源：<code>PASSTHROUGH</code>使用MediaAdapter收到的浏览器原声；<code>VOICE_CONVERSION</code>由Worker直连变声服务，并用返回的同一份PCM驱动口型和发布音频；<code>TTS</code>使用Orchestrator送来的合成PCM。<code>TEXT</code>输入不需要订阅上行麦克风轨。驱动源在Session存续期间不可切换或混合。</p>
+<p>动作控制与音频来源正交：接口动作和文本语义动作由Orchestrator发送统一<code>AvatarAction</code>，音频反应和空闲动作由Worker本地生成，最后按“系统/安全 &gt; 显式API &gt; 文本语义 &gt; 音频反应 &gt; 空闲”分通道确定性仲裁。口型始终从最终实际播放的PCM派生，因此变声路径不会出现原声口型与变声音频错配。</p>
+<p>aiortc Profile中它持有<code>RTCPeerConnection</code>；LiveKit Profile中它使用LiveKit SDK加入Room。两种Profile都由同一个Worker持有：</p>
+<ul>
+<li>当前媒体会话或Room Participant。</li>
+<li>Avatar素材和当前帧索引。</li>
+<li>音频特征上下文。</li>
+<li>推理和合成队列。</li>
+<li>音视频PTS时间轴。</li>
+<li>录制和播放状态。</li>
+<li>当前Session的 <code>generation_id</code>。</li>
+</ul>
+<p>音频特征、推理和画面合成应保留在同一个Worker甚至同一个进程。512×512、25 FPS、BGR原始帧约为19.7 MB/s/Session；跨网络传输会额外消耗带宽、序列化和内存复制。</p>
+<p>首版不再拆出独立<code>avatar-service</code>、<code>aiortc-media</code>和<code>livekit-agent</code>互相搬运原始帧；它们统一为Avatar Media Worker内部职责。LiveKit Server和Egress仍是独立基础设施。</p>
+<h2 id="8-离线avatar生成worker-首版不包含">8. 离线Avatar生成Worker（首版不包含）<a class="headerlink" href="#8-离线avatar生成worker-首版不包含" title="Permanent link">&para;</a></h2>
+<p>首版不包含离线Avatar生成链路：实时Worker只消费预生成角色资产。未来引入离线生成时再按以下原则立项：</p>
+<ul>
+<li>任务耗时长。</li>
+<li>可以异步排队和重试。</li>
+<li>不要求实时返回。</li>
+<li>不应和在线数字人抢GPU。</li>
+</ul>
+<p>首选NATS JetStream，企业已有RabbitMQ时可通过ADR整体替换；首版不再把Redis Streams列为候选。无论选择哪一种，都不得使用消息队列搬运每20 ms PCM或每个视频帧。</p>
+<h2 id="9-gpu资源池">9. GPU资源池<a class="headerlink" href="#9-gpu资源池" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>资源池</th>
+<th>负载特征</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>ASR</td>
+<td>长时间流式、稳定输入、实时率敏感</td>
+</tr>
+<tr>
+<td>LLM</td>
+<td>KV Cache大、生成时长不确定</td>
+</tr>
+<tr>
+<td>TTS</td>
+<td>短时突发、首包敏感</td>
+</tr>
+<tr>
+<td>Voice Conversion</td>
+<td>长时间双向流、低延迟、有状态音色转换</td>
+</tr>
+<tr>
+<td>Avatar</td>
+<td>持续25 FPS、Deadline敏感</td>
+</tr>
+<tr>
+<td>离线生成（未来项，首版无）</td>
+<td>长任务、可排队</td>
+</tr>
+</tbody>
+</table>
+<p>推荐优先级：</p>
+<pre><code class="language-text">Avatar / ASR / TTS / Voice Conversion &gt; LLM &gt; 离线Avatar生成
+</code></pre>
+<p>不要让离线生成或大上下文LLM请求无约束地抢占实时Avatar所需的GPU资源。</p>
+<h2 id="10-目标完整调用链">10. 目标完整调用链<a class="headerlink" href="#10-目标完整调用链" title="Permanent link">&para;</a></h2>
+<pre><code class="language-mermaid">sequenceDiagram
+    participant B as 浏览器
+    participant G as Gateway
+    participant A as Avatar Worker
+    participant O as Orchestrator
+    participant S as ASR
+    participant L as LLM
+    participant T as TTS
+    participant V as Voice Conversion
+
+    B-&gt;&gt;G: 创建Session（PipelineSpec）
+    G-&gt;&gt;A: 创建媒体Session（PipelineSpec）
+    A--&gt;&gt;G: avatar_session_id + capabilities + READY
+    G-&gt;&gt;O: StartSession（PipelineSpec + AvatarBinding）
+    O--&gt;&gt;G: StartSessionResponse
+    G--&gt;&gt;B: session_id + PipelineSpec + media descriptor
+    alt aiortc Profile
+        B-&gt;&gt;G: SDP Offer
+        G-&gt;&gt;A: 转发Offer
+        A--&gt;&gt;G: SDP Answer
+        G--&gt;&gt;B: SDP Answer
+        B&lt;&lt;--&gt;&gt;A: 建立WebRTC媒体直连
+    else LiveKit Profile
+        Note over B,G: media descriptor包含Room URL和短期Token
+        B&lt;&lt;--&gt;&gt;A: 通过LiveKit Room建立媒体关系
+    end
+    alt LIVE_AUDIO + BYPASS + PASSTHROUGH（原声直驱）
+        B-&gt;&gt;A: WebRTC上行音频（Opus）
+        A-&gt;&gt;A: 解码、重采样、提取音频特征并驱动渲染
+        A--&gt;&gt;B: 原声音频 + 数字人WebRTC视频
+    else LIVE_AUDIO + BYPASS + VOICE_CONVERSION（变声驱动）
+        B-&gt;&gt;A: WebRTC上行音频（Opus）
+        A-&gt;&gt;V: Convert双向PCM流
+        V--&gt;&gt;A: 变声PCM + 连续媒体时间戳
+        A-&gt;&gt;A: 用同一变声PCM生成口型/音频动作
+        A--&gt;&gt;B: 变声音频 + 数字人WebRTC视频
+    else LIVE_AUDIO + LLM_CHAT + TTS（AI语音对话）
+        B-&gt;&gt;A: WebRTC上行音频（Opus）
+        A-&gt;&gt;O: 16 kHz PCM
+        O-&gt;&gt;S: 双向ASR音频流
+        S--&gt;&gt;O: final识别文本
+        O-&gt;&gt;L: Chat请求
+        L--&gt;&gt;O: 流式Token
+        O-&gt;&gt;T: 短句合成
+        T--&gt;&gt;O: 流式PCM
+        O-&gt;&gt;A: TTS PCM + 时间戳
+        A--&gt;&gt;B: TTS音频 + 数字人WebRTC视频
+    else TEXT + BYPASS/LLM_CHAT + TTS（文本驱动）
+        B-&gt;&gt;G: TEXT_INPUT
+        G--&gt;&gt;B: 202 Accepted（事件已接收）
+        G-&gt;&gt;O: 文本 + generation
+        opt LLM_CHAT
+            O-&gt;&gt;L: Chat请求
+            L--&gt;&gt;O: 流式Token
+        end
+        O-&gt;&gt;T: 文本或LLM短句合成
+        T--&gt;&gt;O: 流式PCM
+        O-&gt;&gt;A: TTS PCM + 文本语义AvatarAction
+        A--&gt;&gt;O: action accepted/completed
+        O--&gt;&gt;G: Turn/动作事件
+        G--&gt;&gt;B: SSE Turn/动作状态
+        A--&gt;&gt;B: TTS音频 + 数字人WebRTC视频
+    end
+    opt 任意Pipeline上的显式动作控制
+        B-&gt;&gt;G: AVATAR_ACTION（动作、强度、时长）
+        G--&gt;&gt;B: 202 Accepted（事件已接收）
+        G-&gt;&gt;O: 鉴权、幂等后的动作命令
+        O-&gt;&gt;A: 规范化AvatarAction
+        A--&gt;&gt;O: accepted/rejected/completed
+        O--&gt;&gt;G: 动作状态事件
+        G--&gt;&gt;B: SSE动作状态
+    end
+</code></pre>
+<p>图中的<code>PipelineSpec</code>在创建Session时已经确定，媒体Profile仍由部署固定。原声直驱不申请任何语音模型；变声驱动只申请Voice Conversion STREAM；文本路径不申请ASR；只有AI语音对话执行完整ASR、LLM和TTS链路。<code>MotionMode</code>决定允许手工、音频反应、文本语义或混合动作，但所有动作都经过能力校验和统一仲裁。不能根据音频内容临时猜测Pipeline，也不能在同一媒体流中静默切换驱动源。</p></article>
+      <nav class="pager" aria-label="相邻文档"><a class="pager-card" rel="prev" href="00-current-system.html"><span>上一篇</span><strong>← 架构 00：当前实现与模型调用链</strong></a><a class="pager-card pager-next" rel="next" href="02-gateway-orchestrator.html"><span>下一篇</span><strong>架构 02：Gateway与对话编排 →</strong></a></nav>
+      <footer>由仓库内 Markdown 自动生成 · 源文件：<code>docs/architecture/01-private-target.md</code></footer>
+    </main>
+    <aside class="outline">
+      <div class="outline-title">本页内容</div>
+      <nav id="pageOutline" aria-label="本页内容"><ul><li><a href="#1-目标拓扑">1. 目标拓扑</a></li><li><a href="#2-gateway职责">2. Gateway职责</a></li><li><a href="#3-orchestrator职责">3. Orchestrator职责</a></li><li><a href="#4-asr-gpu服务">4. ASR GPU服务</a></li><li><a href="#5-llm-gpu服务">5. LLM GPU服务</a></li><li><a href="#6-tts-gpu服务">6. TTS GPU服务</a></li><li><a href="#7-avatar-media-worker职责">7. Avatar Media Worker职责</a></li><li><a href="#8-离线avatar生成worker-首版不包含">8. 离线Avatar生成Worker（首版不包含）</a></li><li><a href="#9-gpu资源池">9. GPU资源池</a></li><li><a href="#10-目标完整调用链">10. 目标完整调用链</a></li></ul></nav>
+    </aside>
+  </div>
+  <div class="drawer-backdrop" id="drawerBackdrop"></div>
+  <dialog class="search-dialog" id="searchDialog">
+    <form method="dialog" class="search-box">
+      <div class="search-input-row"><span>⌕</span><input id="searchInput" type="search" placeholder="搜索标题或正文…" autocomplete="off"><button value="cancel" aria-label="关闭">×</button></div>
+      <div class="search-results" id="searchResults"></div>
+      <div class="search-help"><span><kbd>↑</kbd><kbd>↓</kbd> 选择</span><span><kbd>Enter</kbd> 打开</span><span><kbd>Esc</kbd> 关闭</span></div>
+    </form>
+  </dialog>
+  <script src="../assets/docs-data.js"></script>
+  <script src="../assets/mermaid.min.js"></script>
+  <script src="../assets/app.js"></script>
+</body>
+</html>

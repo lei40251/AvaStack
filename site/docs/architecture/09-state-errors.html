@@ -1,0 +1,482 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="AvaStack 项目文档：规格 09：状态机、打断与错误处理">
+  <title>规格 09：状态机、打断与错误处理 · AvaStack Docs</title>
+  <link rel="stylesheet" href="../assets/styles.css">
+</head>
+<body data-page="architecture/09-state-errors.md">
+  <header class="topbar">
+    <a class="brand" href="../index.html" aria-label="AvaStack 文档首页">
+      <span class="brand-mark" aria-hidden="true">A</span>
+      <span>AvaStack <b>Docs</b></span>
+    </a>
+    <nav class="top-tabs" aria-label="文档分区">
+      <a href="../index.html">文档首页</a>
+      <a class="is-active" href="00-current-system.html">架构</a>
+      <a href="../adr/ADR-001-technology-stack.html">ADR</a>
+    </nav>
+    <div class="top-tools">
+      <button class="icon-button mobile-menu" id="menuButton" type="button" aria-label="打开文档导航" aria-expanded="false">☰</button>
+      <button class="search-button" id="searchButton" type="button"><span>搜索文档</span><kbd>/</kbd></button>
+      <button class="icon-button" id="themeButton" type="button" aria-label="切换主题">◐</button>
+    </div>
+  </header>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-heading">架构与规格 <span>20</span></div>
+      <nav aria-label="架构与规格文档"><section class="nav-section"><h2>架构与规格</h2><ul><li><a class="doc-link" href="00-current-system.html" data-doc-path="architecture/00-current-system.md">架构 00：当前实现与模型调用链</a></li><li><a class="doc-link" href="01-private-target.html" data-doc-path="architecture/01-private-target.md">架构 01：全模型私有化目标架构</a></li><li><a class="doc-link" href="02-gateway-orchestrator.html" data-doc-path="architecture/02-gateway-orchestrator.md">架构 02：Gateway与对话编排</a></li><li><a class="doc-link" href="03-scheduling-bindings.html" data-doc-path="architecture/03-scheduling-bindings.md">架构 03：资源调度与会话绑定</a></li><li><a class="doc-link" href="04-load-balancing.html" data-doc-path="architecture/04-load-balancing.md">架构 04：多实例负载均衡</a></li><li><a class="doc-link" href="05-protocols-reliability.html" data-doc-path="architecture/05-protocols-reliability.md">架构 05：协议、性能与可靠性</a></li><li><a class="doc-link" href="06-dev-to-production.html" data-doc-path="architecture/06-dev-to-production.md">架构 06：从开发单实例到生产多实例</a></li><li><a class="doc-link" href="07-requirements-slo.html" data-doc-path="architecture/07-requirements-slo.md">规格 07：需求、范围与SLO</a></li><li><a class="doc-link" href="08-service-contracts.html" data-doc-path="architecture/08-service-contracts.md">规格 08：服务接口契约</a></li><li><a class="doc-link is-active" href="09-state-errors.html" data-doc-path="architecture/09-state-errors.md">规格 09：状态机、打断与错误处理</a></li><li><a class="doc-link" href="10-deployment-config.html" data-doc-path="architecture/10-deployment-config.md">规格 10：部署、配置与运维契约</a></li><li><a class="doc-link" href="11-verification-plan.html" data-doc-path="architecture/11-verification-plan.md">规格 11：验证与验收计划</a></li><li><a class="doc-link" href="12-generation-blueprint.html" data-doc-path="architecture/12-generation-blueprint.md">规格 12：新项目生成蓝图</a></li><li><a class="doc-link" href="13-selection-models-media.html" data-doc-path="architecture/13-selection-models-media.md">选型 13：模型、Gateway 与实时媒体</a></li><li><a class="doc-link" href="14-selection-platform.html" data-doc-path="architecture/14-selection-platform.md">选型 14：微服务部署与平台组件</a></li><li><a class="doc-link" href="15-decision-register.html" data-doc-path="architecture/15-decision-register.md">决策表 15：首轮推荐与待确认项</a></li><li><a class="doc-link" href="16-media-telephony-profiles.html" data-doc-path="architecture/16-media-telephony-profiles.md">规格 16：单一启动 Profile</a></li><li><a class="doc-link" href="17-telephony-media-bridge.html" data-doc-path="architecture/17-telephony-media-bridge.md">规格 17：可选的现有SIP系统与非SIP媒体桥</a></li><li><a class="doc-link" href="18-implementation-readiness.html" data-doc-path="architecture/18-implementation-readiness.md">基线 18：全局架构审查与实施就绪清单</a></li><li><a class="doc-link" href="19-windows-wsl-dev.html" data-doc-path="architecture/19-windows-wsl-dev.md">规格 19：Windows + WSL2 + Docker无GPU开发环境</a></li></ul></section></nav>
+    </aside>
+    <main class="content">
+      <article class="markdown-body"><h1 id="规格-09-状态机-打断与错误处理">规格 09：状态机、打断与错误处理<a class="headerlink" href="#规格-09-状态机-打断与错误处理" title="Permanent link">&para;</a></h1>
+<h2 id="状态所有权">状态所有权<a class="headerlink" href="#状态所有权" title="Permanent link">&para;</a></h2>
+<p>状态必须有唯一权威所有者：</p>
+<table>
+<thead>
+<tr>
+<th>状态</th>
+<th>权威所有者</th>
+<th>持久化位置</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>会话路由、稳定Binding和公开状态</td>
+<td>Session Directory</td>
+<td>Valkey/Redis</td>
+</tr>
+<tr>
+<td>Session的不可变<code>PipelineSpec</code></td>
+<td>Session Directory</td>
+<td>与SessionRecord一起保存；所有服务只读使用</td>
+</tr>
+<tr>
+<td>当前Turn、generation、模型调用和取消树</td>
+<td>Orchestrator</td>
+<td>Orc内存；最小检查点写Directory</td>
+</tr>
+<tr>
+<td>WebRTC、变声流、渲染、编码、播放游标和动作仲裁</td>
+<td>Avatar Worker</td>
+<td>Worker内存；动作结果回传Orc/Gateway</td>
+</tr>
+<tr>
+<td>实例容量与SESSION/STREAM/TASK租约</td>
+<td>Resource Scheduler</td>
+<td>Scheduler存储/Valkey/Redis</td>
+</tr>
+<tr>
+<td>对话历史</td>
+<td>Orchestrator</td>
+<td>首版只存Session内存；不生成Conversation Store，不持久化完整对话</td>
+</tr>
+<tr>
+<td>租户/角色配置、审计和录制索引</td>
+<td>Gateway控制面</td>
+<td>PostgreSQL或现有企业关系库；dev-wsl-mock使用内存种子实现同一仓储接口</td>
+</tr>
+<tr>
+<td>录制与角色大对象</td>
+<td>Egress/资产服务</td>
+<td>内网S3兼容对象存储</td>
+</tr>
+</tbody>
+</table>
+<p>不得让 Gateway 进程内字典成为生产会话的唯一来源。</p>
+<h2 id="session状态机">Session状态机<a class="headerlink" href="#session状态机" title="Permanent link">&para;</a></h2>
+<pre><code class="language-mermaid">stateDiagram-v2
+    [*] --&gt; ALLOCATING
+    ALLOCATING --&gt; ALLOCATED: 资源绑定成功
+    ALLOCATING --&gt; FAILED: 分配失败/超时
+    ALLOCATED --&gt; CONNECTING: 开始WebRTC协商
+    CONNECTING --&gt; ACTIVE: 媒体和Orc就绪
+    CONNECTING --&gt; RECONNECTING: 临时断线
+    ACTIVE --&gt; RECONNECTING: PeerConnection失效
+    RECONNECTING --&gt; ACTIVE: 宽限期内恢复
+    RECONNECTING --&gt; TERMINATING: 超过重连宽限
+    ALLOCATED --&gt; TERMINATING: 用户关闭/创建超时
+    ACTIVE --&gt; TERMINATING: 用户关闭/致命错误/空闲超时
+    FAILED --&gt; TERMINATING: 清理已分配资源
+    TERMINATING --&gt; TERMINATED: 资源释放完成或到达清理期限
+    TERMINATED --&gt; [*]
+</code></pre>
+<p>约束：</p>
+<ul>
+<li>ST-SES-001：状态转换必须使用 Session Directory CAS版本更新。</li>
+<li>ST-SES-002：<code>TERMINATED</code> 是终态；任何旧事件不得恢复会话。</li>
+<li>ST-SES-003：<code>ALLOCATING</code> 默认10秒超时，<code>CONNECTING</code> 默认30秒超时。</li>
+<li>ST-SES-004：<code>RECONNECTING</code> 默认30秒宽限；期间保留原 Avatar binding。</li>
+<li>ST-SES-005：进入 <code>TERMINATING</code> 后，按 Orc、Avatar、Scheduler 的顺序发起取消/关闭/释放；每步均幂等。</li>
+<li>ST-SES-006：清理失败不得让会话永久停在 <code>TERMINATING</code>；后台Reaper重试，租约TTL做最终兜底。</li>
+<li>ST-SES-007：外部DELETE只触发CAS进入<code>TERMINATING</code>；清理完成后的<code>TERMINATED</code>记录作为墓碑保留到留存期，之后才由Reaper调用内部<code>PurgeSession</code>物理删除。</li>
+<li>ST-SES-008：首版Orc故障重建不承诺恢复对话历史；必须通过SSE发送状态/错误并结束或创建新Session，不能让LLM Worker缓存成为隐式权威历史。</li>
+<li>ST-SES-009：<code>PipelineSpec</code>四个模式字段在创建时必须通过组合校验并写入Directory、Orc和Avatar Session；任何更新请求都不得修改。需要切换输入、对话、语音输出或动作策略时必须关闭旧Session并创建新Session。</li>
+</ul>
+<h2 id="turn状态机">Turn状态机<a class="headerlink" href="#turn状态机" title="Permanent link">&para;</a></h2>
+<p>以下Turn状态机适用于包含文本输入、LLM或TTS生成输出的Pipeline；原声/变声实时直驱不创建Turn。一条Session内同一时刻最多有一个获得播放权的Turn：</p>
+<pre><code class="language-mermaid">stateDiagram-v2
+    [*] --&gt; READY
+    READY --&gt; RECOGNIZING: LIVE_AUDIO语音开始
+    READY --&gt; THINKING: TEXT_INPUT + LLM_CHAT
+    READY --&gt; SYNTHESIZING: TEXT_INPUT + BYPASS
+    RECOGNIZING --&gt; THINKING: ASR final
+    THINKING --&gt; SYNTHESIZING: 首个可合成分句
+    SYNTHESIZING --&gt; SPEAKING: 首段TTS音频
+    THINKING --&gt; READY: LLM失败或超时
+    SYNTHESIZING --&gt; READY: TTS失败或超时
+    SPEAKING --&gt; READY: LLM/TTS/播放完成或错误终止
+    THINKING --&gt; INTERRUPTING: 新语音/显式打断
+    SYNTHESIZING --&gt; INTERRUPTING: 新语音/显式打断
+    SPEAKING --&gt; INTERRUPTING: 新语音/显式打断
+    INTERRUPTING --&gt; READY: 旧generation取消确认或超时
+    RECOGNIZING --&gt; READY: 空语句/ASR取消
+</code></pre>
+<ul>
+<li>ST-TURN-001：ASR partial只用于字幕，不创建LLM请求；VAD使用独立的<code>SPEECH_START/SPEECH_END</code>边界事件。</li>
+<li>ST-TURN-002：每个 ASR final 创建唯一 <code>turn_id</code>。</li>
+<li>ST-TURN-003：LLM token按标点、最大字符数和最大等待时间切成TTS分句；默认最大80个汉字或300 ms等待。</li>
+<li>ST-TURN-004：分句必须按 <code>segment_index</code> 播放；允许推理预取，不允许乱序送入Avatar。</li>
+<li>ST-TURN-005：一个Turn完成后保存最终文本、使用量和耗时；取消的Turn标记 <code>CANCELLED</code>，不得假装成功。</li>
+<li>ST-TURN-006：ASR负责识别流内VAD和端点检测并输出语音边界；Orc负责Turn转换。普通静音不释放并重新申请ASR STREAM，只有媒体轨断开、Session结束或识别流重建才释放。</li>
+<li>ST-TURN-007：<code>TEXT_INPUT</code>是<code>input_mode=TEXT</code>的生产入口，不产生ASR partial或VAD边界；<code>BYPASS</code>直接进入SYNTHESIZING，<code>LLM_CHAT</code>进入THINKING。该Turn与语音Turn共用generation、打断和取消语义。</li>
+<li>ST-TURN-008：<code>LIVE_AUDIO/EXTERNAL_AUDIO + BYPASS + PASSTHROUGH/VOICE_CONVERSION</code>不创建Turn、不产生ASR/字幕/LLM/TTS事件，也不进入对话打断状态机；音频按媒体时间戳在Avatar Worker闭环。该Pipeline收到<code>INTERRUPT</code>或<code>TEXT_INPUT</code>必须明确拒绝。</li>
+<li>ST-TURN-009：文本语义动作与当前Turn共享generation和媒体时间轴；旧generation的未开始动作必须丢弃，但已经完成的动作事件不能改写。显式API动作使用独立<code>action_id</code>，不因创建动作而自动递增generation。</li>
+</ul>
+<h2 id="generation与打断">generation与打断<a class="headerlink" href="#generation与打断" title="Permanent link">&para;</a></h2>
+<p>在包含LLM/TTS生成Turn的Pipeline中，<code>generation</code> 是消除迟到数据的核心机制：</p>
+<ol>
+<li>会话创建时 <code>generation=1</code>。</li>
+<li>用户在 <code>THINKING</code> 或 <code>SPEAKING</code> 阶段开始新的有效讲话，Orc原子递增 generation。</li>
+<li>Orc取消旧 LLM/TTS RPC，清空未播放分句，并向 Avatar 发送新 generation 的 <code>INTERRUPT</code>。</li>
+<li>每个服务丢弃小于本地当前 generation 的事件。</li>
+<li>网络或线程中迟到的旧音频块即使到达，也不能再次播放。</li>
+</ol>
+<p>打断完成条件是 Avatar 已停止输出旧 generation 音频，或达到默认300 ms强制截止。超时后 Worker 必须清空旧播放队列，并记录 <code>INTERRUPT_FORCE_FLUSH</code> 指标。</p>
+<p>原声/变声直驱的SessionRecord仍保留初始<code>generation=1</code>以维持统一结构，但不因连续实时音频递增，也不使用generation切换驱动源；顺序和同步由每Session媒体时间戳、sequence及MediaAdapter/Convert流状态负责。</p>
+<h2 id="avataraction状态与仲裁">AvatarAction状态与仲裁<a class="headerlink" href="#avataraction状态与仲裁" title="Permanent link">&para;</a></h2>
+<pre><code class="language-mermaid">stateDiagram-v2
+    [*] --&gt; RECEIVED
+    RECEIVED --&gt; REJECTED: 权限/能力/参数/状态不满足
+    RECEIVED --&gt; ACCEPTED: 校验和幂等通过
+    ACCEPTED --&gt; QUEUED: channel忙且策略为QUEUE
+    ACCEPTED --&gt; RUNNING: 到达媒体时间戳且获得channel
+    QUEUED --&gt; RUNNING: 前序动作完成
+    RUNNING --&gt; COMPLETED: 正常结束
+    QUEUED --&gt; CANCELLED: 被更高优先级替换/Session结束
+    RUNNING --&gt; CANCELLED: REPLACE/安全动作/Session结束
+    REJECTED --&gt; [*]
+    COMPLETED --&gt; [*]
+    CANCELLED --&gt; [*]
+</code></pre>
+<ul>
+<li>ST-ACT-001：<code>action_id</code>在Session内唯一；重复提交返回同一个终态或当前状态，不得重复执行。</li>
+<li>ST-ACT-002：Worker按gesture、expression、gaze、posture等channel独立仲裁；口型不占这些channel。</li>
+<li>ST-ACT-003：固定优先级为系统/安全 &gt; 显式API &gt; 文本语义 &gt; 音频反应 &gt; 空闲，同级按规范化priority、目标媒体时间戳和action_id排序。</li>
+<li>ST-ACT-004：<code>MANUAL</code>禁止自动文本/音频动作，<code>AUDIO_REACTIVE</code>和<code>TEXT_SEMANTIC</code>只启用各自来源，<code>HYBRID</code>两者都启用；显式API动作在所有MotionMode都可提交，但仍受角色能力约束。</li>
+<li>ST-ACT-005：动作队列有界；过期或被替换必须产生明确rejected/cancelled事件，不能静默丢弃或阻塞音频/视频主循环。</li>
+</ul>
+<h2 id="租约状态机">租约状态机<a class="headerlink" href="#租约状态机" title="Permanent link">&para;</a></h2>
+<pre><code class="language-mermaid">stateDiagram-v2
+    [*] --&gt; ACQUIRED
+    ACQUIRED --&gt; ACTIVE: 绑定确认
+    ACQUIRED --&gt; EXPIRED: 未激活且TTL到期
+    ACTIVE --&gt; DRAINING: 实例摘流
+    ACTIVE --&gt; RELEASED: 正常释放
+    ACTIVE --&gt; EXPIRED: 续租失败且TTL到期
+    DRAINING --&gt; RELEASED: 任务完成
+    DRAINING --&gt; EXPIRED: 宽限到期
+    RELEASED --&gt; [*]
+    EXPIRED --&gt; [*]
+</code></pre>
+<ul>
+<li>ST-LEASE-001：Acquire使用<code>(tenant_id, scope, scope_id, requirement_hash)</code>幂等；SESSION使用session_id，STREAM使用stream_id，TASK使用generation_id或synthesis_id。</li>
+<li>ST-LEASE-002：默认TTL 60秒，唯一Owner每20秒续租。Scheduler创建SESSION租约时将选中的Orc记录为Owner，Gateway只能申请和在启动失败时释放；ASR/LLM/TTS STREAM/TASK Owner为实际调用Orc，Voice Conversion STREAM Owner为实际持流Avatar Worker。Renew必须校验mTLS身份、<code>owner_instance_id</code>和<code>owner_epoch</code>，不设计Gateway到Orc的二阶段移交。</li>
+<li>ST-LEASE-003：实例进入 <code>DRAINING</code> 后不接收新租约，但已有租约可续期到宽限上限。</li>
+<li>ST-LEASE-004：释放操作重复执行必须返回成功。</li>
+<li>ST-LEASE-005：实例注册记录和会话租约分离；实例健康不等于租约仍有效。</li>
+<li>ST-LEASE-006：容量检查、租约创建和slot占用必须原子提交；并发Scheduler副本不能超卖同一实例。释放和TTL回收必须按lease_id只归还一次容量。</li>
+</ul>
+<h2 id="幂等规则">幂等规则<a class="headerlink" href="#幂等规则" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>操作</th>
+<th>幂等键</th>
+<th>重复调用语义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>创建Session</td>
+<td>tenant_id + Idempotency-Key</td>
+<td>请求字段（含完整PipelineSpec）相同则返回同一Session；同键不同字段返回冲突</td>
+</tr>
+<tr>
+<td>AcquireResources</td>
+<td>tenant_id + scope + scope_id + requirement_hash</td>
+<td>返回同一有效租约</td>
+</tr>
+<tr>
+<td>StartSession</td>
+<td>session_id</td>
+<td>已启动返回现有状态</td>
+</tr>
+<tr>
+<td>创建AvatarSession</td>
+<td>session_id</td>
+<td>PipelineSpec和角色相同则返回同一avatar_session_id；不同则返回冲突</td>
+</tr>
+<tr>
+<td>Interrupt</td>
+<td>session_id + client_event_id</td>
+<td>同一事件只递增一次generation</td>
+</tr>
+<tr>
+<td>Stop/Close/Release</td>
+<td>目标ID</td>
+<td>已结束视为成功</td>
+</tr>
+<tr>
+<td>TTS Synthesize</td>
+<td>synthesis_id</td>
+<td>同一请求不得产生两个并发有效输出</td>
+</tr>
+<tr>
+<td>Voice Conversion</td>
+<td>voice_stream_id</td>
+<td>相同profile/格式返回同一有效流绑定；冲突参数拒绝</td>
+</tr>
+<tr>
+<td>AvatarAction</td>
+<td>session_id + action_id</td>
+<td>返回已有accepted/rejected/running/completed/cancelled状态，不重复执行</td>
+</tr>
+</tbody>
+</table>
+<p>幂等记录默认保存到会话终止后10分钟；业务若允许更长重试窗口，应扩大TTL。</p>
+<h2 id="取消传播">取消传播<a class="headerlink" href="#取消传播" title="Permanent link">&para;</a></h2>
+<pre><code class="language-mermaid">flowchart LR
+    B[&quot;浏览器断开/打断&quot;] --&gt; G[&quot;Gateway&quot;]
+    G --&gt; O[&quot;Orchestrator取消树&quot;]
+    O --&gt; A[&quot;ASR流&quot;]
+    O --&gt; L[&quot;LLM生成&quot;]
+    O --&gt; T[&quot;TTS合成&quot;]
+    O --&gt; V[&quot;Avatar播放&quot;]
+    O --&gt; D[&quot;Session状态&quot;]
+</code></pre>
+<ul>
+<li>上游 deadline 到期必须取消下游RPC。</li>
+<li>服务收到取消后应该在100 ms内停止排队工作，并尽快释放GPU批处理槽。</li>
+<li>已提交到不可取消的模型内核时，适配器仍必须停止向下游发布结果，并将计算标为 <code>cancel_pending</code>。</li>
+<li>关闭Session的总清理deadline默认5秒；超时后返回终止状态，由Reaper继续清理。</li>
+</ul>
+<h2 id="错误模型">错误模型<a class="headerlink" href="#错误模型" title="Permanent link">&para;</a></h2>
+<p>所有外部错误采用统一JSON：</p>
+<pre><code class="language-json">{
+  &quot;error&quot;: {
+    &quot;code&quot;: &quot;SESSION_CAPACITY_EXHAUSTED&quot;,
+    &quot;message&quot;: &quot;No avatar capacity is currently available&quot;,
+    &quot;request_id&quot;: &quot;0198...&quot;,
+    &quot;retryable&quot;: true,
+    &quot;retry_after_ms&quot;: 1000,
+    &quot;details&quot;: {}
+  }
+}
+</code></pre>
+<p>内部 gRPC 使用标准状态码，并在 <code>google.rpc.Status.details</code> 中携带相同业务错误码。</p>
+<table>
+<thead>
+<tr>
+<th>业务错误码</th>
+<th style="text-align: right;">HTTP</th>
+<th>gRPC</th>
+<th>可重试</th>
+<th>处理</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>INVALID_REQUEST</td>
+<td style="text-align: right;">400</td>
+<td>INVALID_ARGUMENT</td>
+<td>否</td>
+<td>修正输入</td>
+</tr>
+<tr>
+<td>UNAUTHENTICATED</td>
+<td style="text-align: right;">401</td>
+<td>UNAUTHENTICATED</td>
+<td>否</td>
+<td>重新认证</td>
+</tr>
+<tr>
+<td>PERMISSION_DENIED</td>
+<td style="text-align: right;">403</td>
+<td>PERMISSION_DENIED</td>
+<td>否</td>
+<td>拒绝并审计</td>
+</tr>
+<tr>
+<td>SESSION_NOT_FOUND</td>
+<td style="text-align: right;">404</td>
+<td>NOT_FOUND</td>
+<td>否</td>
+<td>停止旧客户端流程</td>
+</tr>
+<tr>
+<td>SESSION_STATE_CONFLICT</td>
+<td style="text-align: right;">409</td>
+<td>ABORTED</td>
+<td>有条件</td>
+<td>重新读取版本后决定</td>
+</tr>
+<tr>
+<td>MODEL_NOT_SUPPORTED</td>
+<td style="text-align: right;">422</td>
+<td>FAILED_PRECONDITION</td>
+<td>否</td>
+<td>更换模型/角色配置</td>
+</tr>
+<tr>
+<td>UNSUPPORTED_ACTION</td>
+<td style="text-align: right;">422</td>
+<td>FAILED_PRECONDITION</td>
+<td>否</td>
+<td>更换动作、角色或MotionMode</td>
+</tr>
+<tr>
+<td>SESSION_CAPACITY_EXHAUSTED</td>
+<td style="text-align: right;">429</td>
+<td>RESOURCE_EXHAUSTED</td>
+<td>是</td>
+<td>按retry-after退避</td>
+</tr>
+<tr>
+<td>DEADLINE_EXCEEDED</td>
+<td style="text-align: right;">504</td>
+<td>DEADLINE_EXCEEDED</td>
+<td>有条件</td>
+<td>仅在未产生副作用时重试</td>
+</tr>
+<tr>
+<td>UPSTREAM_UNAVAILABLE</td>
+<td style="text-align: right;">503</td>
+<td>UNAVAILABLE</td>
+<td>是</td>
+<td>熔断、换实例或终止</td>
+</tr>
+<tr>
+<td>LEASE_EXPIRED</td>
+<td style="text-align: right;">409</td>
+<td>FAILED_PRECONDITION</td>
+<td>否</td>
+<td>重建会话绑定</td>
+</tr>
+<tr>
+<td>INTERNAL_ERROR</td>
+<td style="text-align: right;">500</td>
+<td>INTERNAL</td>
+<td>否</td>
+<td>记录trace并告警</td>
+</tr>
+</tbody>
+</table>
+<h2 id="重试矩阵">重试矩阵<a class="headerlink" href="#重试矩阵" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>调用</th>
+<th style="text-align: right;">最大尝试</th>
+<th>条件</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Session Directory读取</td>
+<td style="text-align: right;">3</td>
+<td>指数退避10/30/90 ms，受总deadline约束</td>
+</tr>
+<tr>
+<td>AcquireResources</td>
+<td style="text-align: right;">2</td>
+<td>使用同一幂等键</td>
+</tr>
+<tr>
+<td>RenewLease</td>
+<td style="text-align: right;">3</td>
+<td>20秒周期内完成，带抖动</td>
+</tr>
+<tr>
+<td>ASR建流</td>
+<td style="text-align: right;">2</td>
+<td>尚未确认音频时；否则重建流并可回放最多1秒音频</td>
+</tr>
+<tr>
+<td>LLM Generate</td>
+<td style="text-align: right;">2</td>
+<td>仅在未收到第一个delta时</td>
+</tr>
+<tr>
+<td>TTS Synthesize</td>
+<td style="text-align: right;">2</td>
+<td>取消整句并创建新的attempt；不得拼接两次波形</td>
+</tr>
+<tr>
+<td>Voice Conversion Convert</td>
+<td style="text-align: right;">1条有效流</td>
+<td>断流后显式重建；不得跨实例拼接并伪装连续</td>
+</tr>
+<tr>
+<td>AvatarAction</td>
+<td style="text-align: right;">2</td>
+<td>只用同一action_id查询/重投，依赖幂等结果</td>
+</tr>
+<tr>
+<td>Avatar Create</td>
+<td style="text-align: right;">2</td>
+<td>使用同一session幂等键</td>
+</tr>
+<tr>
+<td>WebRTC媒体</td>
+<td style="text-align: right;">不做RPC重试</td>
+<td>ICE restart或重建PeerConnection</td>
+</tr>
+</tbody>
+</table>
+<p>禁止无限重试和重试风暴。Scheduler标记异常实例后应短暂隔离，默认30秒后进行半开探测。</p>
+<h2 id="故障决策">故障决策<a class="headerlink" href="#故障决策" title="Permanent link">&para;</a></h2>
+<ul>
+<li>Gateway故障：浏览器连接新Gateway；从Directory恢复绑定并进行WebRTC重连。</li>
+<li>Orc故障：首版终止当前Turn并重建会话编排；不得声称无缝恢复。</li>
+<li>ASR故障：重建ASR流，可回放最近不超过1秒的有界音频。</li>
+<li>LLM故障：首token前可换实例；首token后向用户报告本轮失败或重新开始整轮。</li>
+<li>TTS故障：当前分句整体重做，使用新attempt但相同segment_index。</li>
+<li>Voice Conversion故障：关闭当前Convert流并停止变声音频；向客户端报告错误或显式重建，不能静默回退原声。</li>
+<li>Avatar故障：重新分配Worker和WebRTC会话；当前口型/播放状态不保证恢复。</li>
+<li>Valkey/Redis短暂故障：已有媒体会话可在有限时间内继续，但禁止创建新会话；恢复后重新确认租约和版本。无法证明唯一Owner时必须终止或重建，不能静默随机路由。</li>
+</ul>
+<h2 id="状态验收">状态验收<a class="headerlink" href="#状态验收" title="Permanent link">&para;</a></h2>
+<p>上述每个转换必须拥有单元测试；跨服务故障和迟到事件通过 <code>TEST-E2E-003</code>、<code>TEST-HA-001</code> 和 <code>TEST-HA-002</code> 验收，详见<a href="11-verification-plan.html">规格 11：验证与验收</a>。</p></article>
+      <nav class="pager" aria-label="相邻文档"><a class="pager-card" rel="prev" href="08-service-contracts.html"><span>上一篇</span><strong>← 规格 08：服务接口契约</strong></a><a class="pager-card pager-next" rel="next" href="10-deployment-config.html"><span>下一篇</span><strong>规格 10：部署、配置与运维契约 →</strong></a></nav>
+      <footer>由仓库内 Markdown 自动生成 · 源文件：<code>docs/architecture/09-state-errors.md</code></footer>
+    </main>
+    <aside class="outline">
+      <div class="outline-title">本页内容</div>
+      <nav id="pageOutline" aria-label="本页内容"><ul><li><a href="#状态所有权">状态所有权</a></li><li><a href="#session状态机">Session状态机</a></li><li><a href="#turn状态机">Turn状态机</a></li><li><a href="#generation与打断">generation与打断</a></li><li><a href="#avataraction状态与仲裁">AvatarAction状态与仲裁</a></li><li><a href="#租约状态机">租约状态机</a></li><li><a href="#幂等规则">幂等规则</a></li><li><a href="#取消传播">取消传播</a></li><li><a href="#错误模型">错误模型</a></li><li><a href="#重试矩阵">重试矩阵</a></li><li><a href="#故障决策">故障决策</a></li><li><a href="#状态验收">状态验收</a></li></ul></nav>
+    </aside>
+  </div>
+  <div class="drawer-backdrop" id="drawerBackdrop"></div>
+  <dialog class="search-dialog" id="searchDialog">
+    <form method="dialog" class="search-box">
+      <div class="search-input-row"><span>⌕</span><input id="searchInput" type="search" placeholder="搜索标题或正文…" autocomplete="off"><button value="cancel" aria-label="关闭">×</button></div>
+      <div class="search-results" id="searchResults"></div>
+      <div class="search-help"><span><kbd>↑</kbd><kbd>↓</kbd> 选择</span><span><kbd>Enter</kbd> 打开</span><span><kbd>Esc</kbd> 关闭</span></div>
+    </form>
+  </dialog>
+  <script src="../assets/docs-data.js"></script>
+  <script src="../assets/mermaid.min.js"></script>
+  <script src="../assets/app.js"></script>
+</body>
+</html>

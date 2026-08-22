@@ -1,0 +1,700 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="AvaStack 项目文档：规格 11：验证与验收计划">
+  <title>规格 11：验证与验收计划 · AvaStack Docs</title>
+  <link rel="stylesheet" href="../assets/styles.css">
+</head>
+<body data-page="architecture/11-verification-plan.md">
+  <header class="topbar">
+    <a class="brand" href="../index.html" aria-label="AvaStack 文档首页">
+      <span class="brand-mark" aria-hidden="true">A</span>
+      <span>AvaStack <b>Docs</b></span>
+    </a>
+    <nav class="top-tabs" aria-label="文档分区">
+      <a href="../index.html">文档首页</a>
+      <a class="is-active" href="00-current-system.html">架构</a>
+      <a href="../adr/ADR-001-technology-stack.html">ADR</a>
+    </nav>
+    <div class="top-tools">
+      <button class="icon-button mobile-menu" id="menuButton" type="button" aria-label="打开文档导航" aria-expanded="false">☰</button>
+      <button class="search-button" id="searchButton" type="button"><span>搜索文档</span><kbd>/</kbd></button>
+      <button class="icon-button" id="themeButton" type="button" aria-label="切换主题">◐</button>
+    </div>
+  </header>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-heading">架构与规格 <span>20</span></div>
+      <nav aria-label="架构与规格文档"><section class="nav-section"><h2>架构与规格</h2><ul><li><a class="doc-link" href="00-current-system.html" data-doc-path="architecture/00-current-system.md">架构 00：当前实现与模型调用链</a></li><li><a class="doc-link" href="01-private-target.html" data-doc-path="architecture/01-private-target.md">架构 01：全模型私有化目标架构</a></li><li><a class="doc-link" href="02-gateway-orchestrator.html" data-doc-path="architecture/02-gateway-orchestrator.md">架构 02：Gateway与对话编排</a></li><li><a class="doc-link" href="03-scheduling-bindings.html" data-doc-path="architecture/03-scheduling-bindings.md">架构 03：资源调度与会话绑定</a></li><li><a class="doc-link" href="04-load-balancing.html" data-doc-path="architecture/04-load-balancing.md">架构 04：多实例负载均衡</a></li><li><a class="doc-link" href="05-protocols-reliability.html" data-doc-path="architecture/05-protocols-reliability.md">架构 05：协议、性能与可靠性</a></li><li><a class="doc-link" href="06-dev-to-production.html" data-doc-path="architecture/06-dev-to-production.md">架构 06：从开发单实例到生产多实例</a></li><li><a class="doc-link" href="07-requirements-slo.html" data-doc-path="architecture/07-requirements-slo.md">规格 07：需求、范围与SLO</a></li><li><a class="doc-link" href="08-service-contracts.html" data-doc-path="architecture/08-service-contracts.md">规格 08：服务接口契约</a></li><li><a class="doc-link" href="09-state-errors.html" data-doc-path="architecture/09-state-errors.md">规格 09：状态机、打断与错误处理</a></li><li><a class="doc-link" href="10-deployment-config.html" data-doc-path="architecture/10-deployment-config.md">规格 10：部署、配置与运维契约</a></li><li><a class="doc-link is-active" href="11-verification-plan.html" data-doc-path="architecture/11-verification-plan.md">规格 11：验证与验收计划</a></li><li><a class="doc-link" href="12-generation-blueprint.html" data-doc-path="architecture/12-generation-blueprint.md">规格 12：新项目生成蓝图</a></li><li><a class="doc-link" href="13-selection-models-media.html" data-doc-path="architecture/13-selection-models-media.md">选型 13：模型、Gateway 与实时媒体</a></li><li><a class="doc-link" href="14-selection-platform.html" data-doc-path="architecture/14-selection-platform.md">选型 14：微服务部署与平台组件</a></li><li><a class="doc-link" href="15-decision-register.html" data-doc-path="architecture/15-decision-register.md">决策表 15：首轮推荐与待确认项</a></li><li><a class="doc-link" href="16-media-telephony-profiles.html" data-doc-path="architecture/16-media-telephony-profiles.md">规格 16：单一启动 Profile</a></li><li><a class="doc-link" href="17-telephony-media-bridge.html" data-doc-path="architecture/17-telephony-media-bridge.md">规格 17：可选的现有SIP系统与非SIP媒体桥</a></li><li><a class="doc-link" href="18-implementation-readiness.html" data-doc-path="architecture/18-implementation-readiness.md">基线 18：全局架构审查与实施就绪清单</a></li><li><a class="doc-link" href="19-windows-wsl-dev.html" data-doc-path="architecture/19-windows-wsl-dev.md">规格 19：Windows + WSL2 + Docker无GPU开发环境</a></li></ul></section></nav>
+    </aside>
+    <main class="content">
+      <article class="markdown-body"><h1 id="规格-11-验证与验收计划">规格 11：验证与验收计划<a class="headerlink" href="#规格-11-验证与验收计划" title="Permanent link">&para;</a></h1>
+<h2 id="验收原则">验收原则<a class="headerlink" href="#验收原则" title="Permanent link">&para;</a></h2>
+<p>项目完成不是“容器都启动”或“配置里写了模型名”，而是规格要求在可重复环境中产生证据。每次候选发布必须保存：版本、配置Profile、镜像digest、模型manifest、硬件、测试数据集、原始指标和结论。</p>
+<h2 id="测试层次">测试层次<a class="headerlink" href="#测试层次" title="Permanent link">&para;</a></h2>
+<pre><code class="language-mermaid">flowchart BT
+    U[&quot;单元与状态机测试&quot;] --&gt; C[&quot;Proto/OpenAPI契约测试&quot;]
+    C --&gt; M[&quot;Mock端到端闭环&quot;]
+    M --&gt; R[&quot;真实模型集成&quot;]
+    R --&gt; P[&quot;容量与时延&quot;]
+    P --&gt; N[&quot;弱网与故障注入&quot;]
+    N --&gt; S[&quot;安全与生产验收&quot;]
+</code></pre>
+<p>下层失败时不得用上层“偶尔运行成功”替代。</p>
+<h2 id="必须自动化的测试">必须自动化的测试<a class="headerlink" href="#必须自动化的测试" title="Permanent link">&para;</a></h2>
+<h3 id="静态与契约">静态与契约<a class="headerlink" href="#静态与契约" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>编号</th>
+<th>场景</th>
+<th>通过条件</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>TEST-CT-001</td>
+<td>OpenAPI/protobuf lint、生成和兼容性</td>
+<td>无lint错误；相对基线无破坏性变更</td>
+</tr>
+<tr>
+<td>TEST-CT-002</td>
+<td>Scheduler Acquire/Renew/Release</td>
+<td>SESSION/STREAM/TASK Scope、幂等、TTL、容量过滤、draining和重复释放符合规格；各Pipeline只申请最小资源，静音Session不占LLM/TTS任务槽</td>
+</tr>
+<tr>
+<td>TEST-CT-003</td>
+<td>Session Directory CAS</td>
+<td>并发更新只有一个成功；版本冲突明确返回</td>
+</tr>
+<tr>
+<td>TEST-CT-004</td>
+<td>ASR流</td>
+<td>20 ms PCM输入，partial revision递增，仅一个final，取消停止输出</td>
+</tr>
+<tr>
+<td>TEST-CT-005</td>
+<td>LLM流</td>
+<td>delta sequence递增，finish唯一，首delta前可重试，取消后无有效旧事件</td>
+</tr>
+<tr>
+<td>TEST-CT-006</td>
+<td>TTS流</td>
+<td>PCM格式/长度正确，sequence连续，EOS唯一，取消整句有效</td>
+</tr>
+<tr>
+<td>TEST-CT-007</td>
+<td>Avatar接口</td>
+<td>同一Session幂等创建并返回真实能力，旧generation音频被丢弃，关闭幂等</td>
+</tr>
+<tr>
+<td>TEST-CT-008</td>
+<td>错误映射</td>
+<td>业务错误、HTTP和gRPC状态与规格表一致</td>
+</tr>
+<tr>
+<td>TEST-CT-009</td>
+<td>启动媒体选择</td>
+<td>aiortc/LiveKit分别通过同一契约；Profile和Provider注册表同一部署只能装配一个；Avatar Worker业务核心只接收统一接口且客户端不能选择</td>
+</tr>
+<tr>
+<td>TEST-CT-010</td>
+<td>启动数字人选择</td>
+<td>Wav2Lip/Ditto分别通过同一契约；同一真实模型部署只能加载一个；<code>test</code>只允许Mock/CI；许可证策略生效</td>
+</tr>
+<tr>
+<td>TEST-CT-011</td>
+<td>外部电话媒体许可（条件门禁）</td>
+<td>扩展启用时media_ticket随机、短期、绑定SIP Server/Call-ID且只能原子消费一次；未启用时相关能力不可用</td>
+</tr>
+<tr>
+<td>TEST-CT-012</td>
+<td>Service到Runtime适配</td>
+<td>ASR WebSocket、LLM HTTP/SSE、TTS/Voice Conversion/Avatar进程内映射的顺序、取消、deadline与错误符合规格</td>
+</tr>
+<tr>
+<td>TEST-CT-013</td>
+<td>浏览器SSE事件</td>
+<td>鉴权、事件类型、单调event_id、partial合并、终态不丢、<code>Last-Event-ID</code>窗口内重放和窗口外snapshot符合规格；两个媒体Profile一致</td>
+</tr>
+<tr>
+<td>TEST-CT-014</td>
+<td>音频格式与重采样</td>
+<td>WebRTC输入按实际采样率解码并有状态转换为16 kHz PCM；按Pipeline交给ASR、Voice Conversion或本地特征；TTS/变声输出保持24 kHz；Session间无重采样器状态污染</td>
+</tr>
+<tr>
+<td>TEST-CT-015</td>
+<td>VAD与ASR STREAM</td>
+<td>ASR输出唯一且有序的语音边界；普通静音不重新申请STREAM，媒体轨断开/重建时正确释放和重建</td>
+</tr>
+<tr>
+<td>TEST-CT-016</td>
+<td>租约唯一Owner</td>
+<td>SESSION创建时Owner即为选中的Orc；Gateway续租、错误mTLS身份或旧owner_epoch均被拒绝；ASR/LLM/TTS租约只由调用Orc续租，Voice Conversion STREAM只由持流Avatar Worker续租</td>
+</tr>
+<tr>
+<td>TEST-CT-017</td>
+<td>配置Schema与Profile</td>
+<td><code>dev-wsl-mock</code>、<code>dev-wsl-livekit-mock</code>、<code>local-gpu-aiortc</code>、生产Profile全部通过；文档中的所有字段有Schema定义；未知字段、Mock进生产、矛盾功能组合均启动失败</td>
+</tr>
+<tr>
+<td>TEST-CT-018</td>
+<td>Session终止与物理删除</td>
+<td>外部DELETE幂等进入TERMINATING/TERMINATED并保留墓碑；留存期前Purge被拒绝，合法Reaper凭据到期后才能物理删除</td>
+</tr>
+<tr>
+<td>TEST-CT-019</td>
+<td>对话历史所有权</td>
+<td>LLM实例不保存权威历史；Orc故障时客户端收到明确事件且Session结束/重建，不从另一个Worker静默续接旧上下文</td>
+</tr>
+<tr>
+<td>TEST-CT-020</td>
+<td>PipelineSpec组合</td>
+<td>四个模式字段缺失/未知、表外input/conversation/output组合、无文本来源却选择<code>TEXT_SEMANTIC/HYBRID</code>等情况在GPU分配前拒绝；五类基础组合创建后不可修改且只允许唯一驱动源；产品预设只是组合映射</td>
+</tr>
+<tr>
+<td>TEST-CT-021</td>
+<td>Voice Conversion契约</td>
+<td>Worker持有STREAM租约和双向Convert流；输入16 kHz、输出24 kHz、sequence/timebase连续；同一变声PCM驱动口型并发布；取消释放状态，失败不回退原声</td>
+</tr>
+<tr>
+<td>TEST-CT-022</td>
+<td>文本驱动契约</td>
+<td><code>TEXT_INPUT</code>只允许<code>input_mode=TEXT</code>；BYPASS只调用TTS，LLM_CHAT调用LLM/TTS，两者不创建ASR流且使用Turn/generation/取消语义</td>
+</tr>
+<tr>
+<td>TEST-CT-023</td>
+<td>显式AvatarAction</td>
+<td>权限、角色能力、白名单、强度/时长、客户端禁止伪造source/系统priority和action_id幂等通过；支持动作返回accepted/completed，不支持返回明确rejected</td>
+</tr>
+<tr>
+<td>TEST-CT-024</td>
+<td>自动动作与仲裁</td>
+<td>音频动作从最终播放PCM生成，文本动作从输入/回复语义生成；MANUAL/AUDIO_REACTIVE/TEXT_SEMANTIC/HYBRID开关正确；系统 &gt; API &gt; 文本 &gt; 音频 &gt; 空闲，按channel/媒体时间戳确定执行且口型不中断</td>
+</tr>
+<tr>
+<td>TEST-OPS-001</td>
+<td>健康、就绪、摘流、指标与日志</td>
+<td>每个服务的/livez、/readyz、/metrics和BeginDrain按规格10生效；模型Service的readiness验证真实Runtime预热；draining后不接新租约并完成已有流；结构化日志字段符合规格08且不含敏感字段</td>
+</tr>
+<tr>
+<td>TEST-ARC-001</td>
+<td>全新项目边界</td>
+<td>运行、构建和测试不导入现有项目代码、配置或资产路径</td>
+</tr>
+</tbody>
+</table>
+<h3 id="windows无gpu开发环境">Windows无GPU开发环境<a class="headerlink" href="#windows无gpu开发环境" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>编号</th>
+<th>场景</th>
+<th>通过条件</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>TEST-DEV-001</td>
+<td>Windows + WSL2 + Docker Desktop环境检查</td>
+<td><code>make doctor</code>确认仓库位于WSL文件系统、Docker WSL Integration可用、端口无冲突且没有请求GPU；检查过程不修改宿主设置</td>
+</tr>
+<tr>
+<td>TEST-DEV-002</td>
+<td><code>dev-wsl-mock</code>组件清单</td>
+<td>仅启动WSL应用/Mock进程和Docker Valkey/Web；无CUDA、真实模型Runtime、LiveKit、Egress、TURN或外部媒体桥进程，运行期无公网模型API访问</td>
+</tr>
+<tr>
+<td>TEST-DEV-003</td>
+<td>Mock网络边界</td>
+<td>Gateway、Orc、ASR/LLM/TTS/Voice Conversion Mock和Test Avatar是独立进程，抓取连接或故障注入能证明它们使用正式REST/gRPC而非进程内调用</td>
+</tr>
+<tr>
+<td>TEST-DEV-004</td>
+<td>Windows浏览器本机媒体</td>
+<td><code>make doctor-media</code>和Smoke测试从Windows浏览器经localhost建立ICE/DTLS/SRTP，收到可校验测试音视频并正常释放Session</td>
+</tr>
+<tr>
+<td>TEST-DEV-005</td>
+<td>开发生命周期安全</td>
+<td><code>dev-mock</code>重复执行不产生重复进程；<code>dev-stop</code>可重入；<code>dev-reset</code>未设置<code>CONFIRM_DEV_RESET=1</code>时拒绝删除且绝不执行全局Docker prune</td>
+</tr>
+<tr>
+<td>TEST-DEV-006</td>
+<td><code>dev-wsl-livekit-mock</code>组件和权限</td>
+<td>无GPU启动时只比默认Profile增加锁定版本的本机LiveKit Server和LiveKit MediaAdapter；没有aiortc、真实模型、Egress、TURN、SIP或External Audio Bridge；只有Gateway可读取LiveKit API secret，Avatar Worker仅持有短期Participant Token</td>
+</tr>
+</tbody>
+</table>
+<h3 id="mock端到端">Mock端到端<a class="headerlink" href="#mock端到端" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>编号</th>
+<th>场景</th>
+<th>通过条件</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>TEST-E2E-000</td>
+<td>无GPU启动完整Mock Profile</td>
+<td>一条标准命令启动；健康检查全绿；无公网访问</td>
+</tr>
+<tr>
+<td>TEST-E2E-001</td>
+<td>创建Session并建立WebRTC</td>
+<td>浏览器收到音视频轨；Session进入ACTIVE并可关闭</td>
+</tr>
+<tr>
+<td>TEST-E2E-002</td>
+<td>标准语音闭环</td>
+<td>输入固定音频后依次出现ASR final、LLM delta、TTS PCM和Avatar帧</td>
+</tr>
+<tr>
+<td>TEST-E2E-003</td>
+<td>用户打断</td>
+<td>generation只增加一次；300 ms内停止旧音频；迟到数据不播放</td>
+</tr>
+<tr>
+<td>TEST-E2E-004</td>
+<td>Gateway切换</td>
+<td>Gateway A创建后停止；Gateway B从Directory恢复并完成受支持的重连</td>
+</tr>
+<tr>
+<td>TEST-E2E-005</td>
+<td>幂等和重复投递</td>
+<td>重复创建、打断、关闭不产生双Session、双generation或租约泄漏</td>
+</tr>
+<tr>
+<td>TEST-E2E-006</td>
+<td>aiortc开发Profile</td>
+<td>一对一、无录制会话建立直连并完成标准闭环</td>
+</tr>
+<tr>
+<td>TEST-E2E-007</td>
+<td>LiveKit房间Profile</td>
+<td>两名用户与数字人加入同一房间；Avatar发布音视频；Egress完成测试录制</td>
+</tr>
+<tr>
+<td>TEST-E2E-008</td>
+<td>SIP系统 + External Audio Bridge（条件门禁）</td>
+<td>仅扩展纳入发布范围时执行；有效许可建立电话Participant，双向PCM/RTP、打断和挂断正确</td>
+</tr>
+<tr>
+<td>TEST-E2E-009</td>
+<td>非法外部电话媒体接入（条件门禁）</td>
+<td>扩展启用时，无许可、过期、重放、错误SIP Server/Call-ID均不能加入Room或启动AI；扩展关闭时无监听端口</td>
+</tr>
+<tr>
+<td>TEST-E2E-010</td>
+<td>LiveKit多人角色</td>
+<td>controller语音驱动AI；viewer只能观看；经授权转移controller后旧音轨立即失去驱动权</td>
+</tr>
+<tr>
+<td>TEST-E2E-011</td>
+<td>浏览器字幕与状态</td>
+<td>ASR partial/final、Turn/Session状态、错误和打断确认经SSE到达；重连后无重复终态且能恢复snapshot</td>
+</tr>
+<tr>
+<td>TEST-E2E-012</td>
+<td>VAD和长静音</td>
+<td>讲话、静音、再讲话产生正确Turn；静音期间不重复分配ASR，媒体轨关闭后租约释放</td>
+</tr>
+<tr>
+<td>TEST-E2E-013</td>
+<td>AEC双讲与回声</td>
+<td>播放TTS且用户不讲话时不产生新用户Turn；用户插话时能识别并在300 ms目标内停止旧generation</td>
+</tr>
+<tr>
+<td>TEST-E2E-014</td>
+<td>本机LiveKit无GPU闭环</td>
+<td>Windows浏览器的controller和viewer、LiveKit Test Avatar Worker加入同一Room；只有controller驱动ASR，Avatar发布可校验音视频；关闭后Room、Participant、租约和进程回到基线，且未启动Egress</td>
+</tr>
+<tr>
+<td>TEST-E2E-015</td>
+<td>浏览器原声直驱</td>
+<td>分别在aiortc和LiveKit Test Avatar Profile创建<code>LIVE_AUDIO + BYPASS + PASSTHROUGH + AUDIO_REACTIVE</code> Session；浏览器原声产生对应Avatar帧并作为下行音频返回，服务Trace和租约证明没有ASR/LLM/TTS/Voice Conversion调用、没有Turn/SSE字幕事件，也没有把PCM转发给Orc</td>
+</tr>
+<tr>
+<td>TEST-E2E-016</td>
+<td>浏览器变声驱动</td>
+<td>两种媒体Profile都创建变声Pipeline；输出音色标记、PCM hash/sequence与Avatar帧证明口型和发布音频来自同一变声输出；只有Voice Conversion STREAM租约，无ASR/LLM/TTS调用；故障产生明确错误且不回退原声</td>
+</tr>
+<tr>
+<td>TEST-E2E-017</td>
+<td>文本播报和AI文本对话</td>
+<td><code>TEXT + BYPASS + TTS</code>与<code>TEXT + LLM_CHAT + TTS</code>都能输出同步音视频；前者不调用LLM，后者调用LLM，两者都无ASR租约并有正确Turn/SSE事件</td>
+</tr>
+<tr>
+<td>TEST-E2E-018</td>
+<td>接口控制数字人动作</td>
+<td>在原声、变声、文本和AI Pipeline分别提交允许/禁止/重复动作；动作结果经SSE返回，能力不足明确拒绝，重复action_id只执行一次</td>
+</tr>
+<tr>
+<td>TEST-E2E-019</td>
+<td>声音/文本自动适配动作</td>
+<td>确定性音频韵律和文本语义产生预期动作；与高优先级API动作冲突时按固定顺序仲裁，动作按媒体时间戳执行且口型、音频、视频连续</td>
+</tr>
+</tbody>
+</table>
+<p>Mock必须支持可控延迟、错误、乱序和取消确认，不能只返回瞬时成功。Test Avatar必须提供确定性原声、变声、TTS和动作场景：把音频sequence/来源编码进输出帧标记，把动作channel/来源/仲裁结果写入测试元数据；Voice Conversion Mock输出可验证音色和timebase，令测试能够证明驱动源、资源调用和动作顺序。</p>
+<p><code>TEST-E2E-013</code>在无GPU CI中用确定性回声注入验证generation和误触发防护；候选发布还必须在支持的浏览器、麦克风、扬声器/耳机矩阵上做真实声学双讲测试并记录浏览器实际AEC设置。模拟测试不能替代真实声学验收。</p>
+<h3 id="真实模型集成">真实模型集成<a class="headerlink" href="#真实模型集成" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>编号</th>
+<th>场景</th>
+<th>通过条件</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>TEST-AI-001</td>
+<td>ASR中文测试集</td>
+<td>记录WER/CER、实时率、final延迟；达到项目冻结阈值</td>
+</tr>
+<tr>
+<td>TEST-AI-002</td>
+<td>LLM流式与上下文</td>
+<td>首token、吞吐、8k上下文、停止词和取消符合适配契约</td>
+</tr>
+<tr>
+<td>TEST-AI-003</td>
+<td>TTS质量和格式</td>
+<td>音色正确，无截断/爆音；输出精确满足24 kHz单声道契约</td>
+</tr>
+<tr>
+<td>TEST-AI-004</td>
+<td>Avatar同步与动作</td>
+<td>原声、变声和TTS三种实际播放音频分别验证；音视频连续、变声口型同源，手工/文本/音频动作达到冻结质量且无持续帧龄增长</td>
+</tr>
+<tr>
+<td>TEST-AI-005</td>
+<td>两小时长会话</td>
+<td>无显存持续泄漏、线程/任务泄漏、队列无界增长</td>
+</tr>
+<tr>
+<td>TEST-AI-006</td>
+<td>八小时Runtime稳态Soak</td>
+<td>固定并发和循环会话下无显存/内存持续增长、流失活、租约泄漏或错误率趋势恶化；这是候选模型/Runtime门禁，不要求单个Session连续八小时</td>
+</tr>
+</tbody>
+</table>
+<p>模型质量阈值依赖具体模型和业务数据，必须在选型ADR中冻结。未冻结前测试可以报告数值，但不能声称质量验收完成。</p>
+<h2 id="性能验收">性能验收<a class="headerlink" href="#性能验收" title="Permanent link">&para;</a></h2>
+<h3 id="方法">方法<a class="headerlink" href="#方法" title="Permanent link">&para;</a></h3>
+<ul>
+<li>使用<a href="07-requirements-slo.html">规格 07</a>的生产基线Profile：100在线、30活跃生成。</li>
+<li>先完成30分钟预热，再连续测试60分钟；另做2小时稳定性测试。</li>
+<li>客户端与服务端时间采用NTP/PTP同步或使用服务端trace阶段时间避免时钟误差。</li>
+<li>每种模型实例数、GPU型号、批处理策略必须记录。</li>
+<li>同时报P50、P95、P99、错误率和样本数；只报平均值不通过。</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>编号</th>
+<th>指标</th>
+<th>门槛</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>TEST-PERF-001</td>
+<td>ASR final</td>
+<td>P95≤500 ms</td>
+</tr>
+<tr>
+<td>TEST-PERF-002</td>
+<td>LLM首token</td>
+<td>P95≤400 ms</td>
+</tr>
+<tr>
+<td>TEST-PERF-002A</td>
+<td>首token到首个可合成分句提交</td>
+<td>P95≤300 ms</td>
+</tr>
+<tr>
+<td>TEST-PERF-003</td>
+<td>TTS首PCM</td>
+<td>P95≤300 ms</td>
+</tr>
+<tr>
+<td>TEST-PERF-003A</td>
+<td>Avatar首PCM到浏览器可播放首音频</td>
+<td>P95≤250 ms</td>
+</tr>
+<tr>
+<td>TEST-PERF-004</td>
+<td>Avatar输入到浏览器新视频帧</td>
+<td>P95≤500 ms；不计入首音频加和</td>
+</tr>
+<tr>
+<td>TEST-PERF-005</td>
+<td>用户停顿到端到端回复首音</td>
+<td>P95≤1800 ms、P99≤2500 ms；必须使用同一trace实测，不能用阶段P95相加冒充</td>
+</tr>
+<tr>
+<td>TEST-PERF-006</td>
+<td>打断停止旧音频</td>
+<td>P95≤300 ms</td>
+</tr>
+<tr>
+<td>TEST-PERF-007</td>
+<td>60分钟容量稳态</td>
+<td>成功率≥99.9%，队列帧龄和内存无持续上升趋势</td>
+</tr>
+<tr>
+<td>TEST-PERF-008</td>
+<td>Voice Conversion首个输出PCM</td>
+<td>P95≤250 ms；连续流无缓冲增长</td>
+</tr>
+<tr>
+<td>TEST-PERF-009</td>
+<td>AvatarAction确认与开始偏差</td>
+<td>ack P95≤150 ms；定时动作开始偏差P95≤80 ms</td>
+</tr>
+</tbody>
+</table>
+<p>如果模型选型无法满足默认门槛，应先调整模型、批处理、分句和容量，再通过ADR修改SLO；不得仅放宽告警阈值。</p>
+<h2 id="弱网验收">弱网验收<a class="headerlink" href="#弱网验收" title="Permanent link">&para;</a></h2>
+<p>候选发布分别用aiortc和LiveKit Profile测试浏览器链路；只有External Audio Bridge进入发布范围时，才对其RTP链路施加网络条件。两个Profile分开启动，不在同一部署同时测试，不把内部gRPC弱网与外部媒体弱网混为一类。</p>
+<table>
+<thead>
+<tr>
+<th>编号</th>
+<th>网络条件</th>
+<th>通过条件</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>TEST-NET-001</td>
+<td>RTT 100 ms、随机丢包2%、jitter 30 ms，10分钟</td>
+<td>会话不断开；音频可理解；视频可降级且延迟不持续累积</td>
+</tr>
+<tr>
+<td>TEST-NET-002</td>
+<td>RTT 200 ms、随机丢包5%、jitter 50 ms，5分钟</td>
+<td>不出现无限队列；恢复正常网络后30秒内回到稳定质量</td>
+</tr>
+<tr>
+<td>TEST-NET-003</td>
+<td>UDP完全阻断</td>
+<td>在配置允许时通过TURN TCP/TLS建立连接，或返回可诊断错误</td>
+</tr>
+<tr>
+<td>TEST-NET-004</td>
+<td>路径切换/短时断网10秒</td>
+<td>触发ICE restart或重建；在30秒宽限内恢复或明确终止</td>
+</tr>
+<tr>
+<td>TEST-NET-005</td>
+<td>带宽从5 Mbps降至800 kbps再恢复</td>
+<td>码率/画质自适应；不得被2 Mbps硬下限阻止降级</td>
+</tr>
+</tbody>
+</table>
+<p>保存WebRTC统计：RTT、jitter、packetsLost、NACK、PLI、可用出站码率、实际码率、FPS和发送帧龄。</p>
+<p>启用External Audio Bridge时额外保存：SIP Server身份、许可ID哈希、媒体适配器、RTP丢包和jitter或PCM sequence、编解码器、重采样耗时、DTMF/挂断事件、Participant加入/离开时间；日志不得记录原始许可值。</p>
+<h2 id="多实例与故障注入">多实例与故障注入<a class="headerlink" href="#多实例与故障注入" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>编号</th>
+<th>故障</th>
+<th>通过条件</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>TEST-HA-001</td>
+<td>各服务至少2副本，连续创建100个Session</td>
+<td>分配符合容量；ASR/Orc/Avatar的流不跨实例漂移</td>
+</tr>
+<tr>
+<td>TEST-HA-002</td>
+<td>随机终止一个ASR/LLM/TTS/Voice Conversion实例</td>
+<td>新请求30秒内避开故障实例；按重试矩阵处理在途请求；变声不静默回退原声</td>
+</tr>
+<tr>
+<td>TEST-HA-003</td>
+<td>Avatar Worker被终止</td>
+<td>受影响Session明确重建或失败；其他Worker会话不受影响；租约回收</td>
+</tr>
+<tr>
+<td>TEST-HA-004</td>
+<td>Orc实例被终止</td>
+<td>只影响其持有会话；新会话正常；状态无永久悬挂</td>
+</tr>
+<tr>
+<td>TEST-HA-005</td>
+<td>Gateway实例被终止</td>
+<td>已建立的直连媒体按设计继续或重连；新Gateway可查Session</td>
+</tr>
+<tr>
+<td>TEST-HA-006</td>
+<td>Redis主节点故障切换</td>
+<td>禁止状态静默回退；恢复后无重复活跃租约</td>
+</tr>
+<tr>
+<td>TEST-HA-007</td>
+<td>Worker优雅摘流</td>
+<td>不接新Session；旧流在宽限内结束；升级后ready再分配</td>
+</tr>
+<tr>
+<td>TEST-HA-008</td>
+<td>SESSION创建期间终止Gateway/Orc</td>
+<td>Gateway故障不影响已启动Orc续租；StartSession前故障的租约由显式释放或TTL回收；Orc故障不会产生第二续租者或错误Owner</td>
+</tr>
+</tbody>
+</table>
+<h2 id="安全和私有化验收">安全和私有化验收<a class="headerlink" href="#安全和私有化验收" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>编号</th>
+<th>检查</th>
+<th>通过条件</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>TEST-SEC-001</td>
+<td>未认证、跨租户和越权请求</td>
+<td>全部拒绝，产生审计事件，不泄露资源存在性</td>
+</tr>
+<tr>
+<td>TEST-SEC-002</td>
+<td>Secret扫描和日志检查</td>
+<td>源码、镜像层、配置、日志无凭据和原始媒体</td>
+</tr>
+<tr>
+<td>TEST-SEC-003</td>
+<td>mTLS身份</td>
+<td>未授权工作负载无法调用内部RPC；轮换后连接恢复</td>
+</tr>
+<tr>
+<td>TEST-SEC-004</td>
+<td>网络策略</td>
+<td>实际连通关系与规格矩阵一致；默认公网出口不可用</td>
+</tr>
+<tr>
+<td>TEST-SEC-005</td>
+<td>离线安装</td>
+<td>在无互联网环境从签名制品完成安装、启动和Mock验收</td>
+</tr>
+<tr>
+<td>TEST-SEC-006</td>
+<td>SBOM/许可证/模型清单</td>
+<td>每个发布版本可追溯且经审批，无未知制品</td>
+</tr>
+<tr>
+<td>TEST-SEC-007</td>
+<td>删除与留存</td>
+<td>到期Session和配置的数据按策略删除，审计记录符合要求</td>
+</tr>
+<tr>
+<td>TEST-SEC-008</td>
+<td>电话两层准入（条件门禁）</td>
+<td>仅扩展启用时执行；SIP终端身份和Gateway业务许可分别验证，绕过任一层不能获得AI媒体服务</td>
+</tr>
+<tr>
+<td>TEST-SEC-009</td>
+<td>Runtime端口隔离</td>
+<td>ASR/LLM/TTS/Voice Conversion Runtime仅适配层可访问；没有Ingress、NodePort、LoadBalancer或集群普通Service</td>
+</tr>
+<tr>
+<td>TEST-SEC-010</td>
+<td>持久数据和对象存储</td>
+<td>录制索引、审计和对象均按租户授权、加密、留存与删除；Valkey/Redis不是唯一副本</td>
+</tr>
+<tr>
+<td>TEST-SEC-011</td>
+<td>Room最小权限</td>
+<td>Token绑定Room、identity、角色和短TTL；viewer不能发布驱动轨或订阅无权轨道，跨租户identity被拒绝</td>
+</tr>
+<tr>
+<td>TEST-SEC-012</td>
+<td>Directory最小状态</td>
+<td>SessionRecord与实时Redis key schema不含PCM、对话全文、原始媒体或敏感令牌；实时库只存Binding、租约、幂等键和公开状态</td>
+</tr>
+<tr>
+<td>TEST-DR-001</td>
+<td>PostgreSQL/对象存储备份恢复</td>
+<td>在冻结RPO/RTO内恢复，并能通过录制索引定位对象</td>
+</tr>
+<tr>
+<td>TEST-DR-002</td>
+<td>Valkey/Redis故障恢复</td>
+<td>不出现双Owner或错误Worker路由；不可恢复Session被明确终止/重建</td>
+</tr>
+</tbody>
+</table>
+<p>正式安全评审还应包含威胁建模、依赖漏洞处置和渗透测试；本规格不替代组织安全流程。</p>
+<h2 id="ci-cd门禁">CI/CD门禁<a class="headerlink" href="#ci-cd门禁" title="Permanent link">&para;</a></h2>
+<h3 id="每次提交">每次提交<a class="headerlink" href="#每次提交" title="Permanent link">&para;</a></h3>
+<ul>
+<li>格式、静态检查、单元测试。</li>
+<li>protobuf/OpenAPI lint和breaking检查。</li>
+<li>TEST-CT核心集合（001–009、013–024，以及010/011的配置门禁部分）与TEST-OPS-001；TEST-CT-010/012的真实模型部分和TEST-CT-011仅在条件扩展或候选发布时执行。</li>
+<li>Mock制品构建、TEST-DEV全部测试以及TEST-E2E-000至006、011至019。</li>
+<li>Secret和依赖扫描。</li>
+</ul>
+<h3 id="候选发布">候选发布<a class="headerlink" href="#候选发布" title="Permanent link">&para;</a></h3>
+<ul>
+<li>真实模型TEST-AI。</li>
+<li>TEST-PERF、TEST-NET、TEST-HA和TEST-SEC。</li>
+<li>镜像签名、SBOM、模型manifest和离线安装包。</li>
+<li>升级、摘流、回滚、Valkey/Redis、PostgreSQL和对象存储备份恢复演练。</li>
+</ul>
+<h2 id="发布阻断条件">发布阻断条件<a class="headerlink" href="#发布阻断条件" title="Permanent link">&para;</a></h2>
+<p>任一情况存在时不得标记生产就绪：</p>
+<ul>
+<li>MUST需求没有对应测试或测试失败。</li>
+<li>模型只在配置中声明，未通过ready warm-up和真实推理验证。</li>
+<li>端到端时延只给平均值或没有原始trace证据。</li>
+<li>弱网下通过扩大队列导致延迟持续积累。</li>
+<li>打断后仍可能播放旧generation音频。</li>
+<li>变声前音频驱动口型而播放变声后音频，或变声失败静默回退原声。</li>
+<li>显式/文本/音频动作绕过能力校验、没有幂等终态或仲裁结果不确定。</li>
+<li>多实例下Avatar/Orc会话会随机漂移。</li>
+<li>Secret、模型许可证、SBOM或离线制品来源不清楚。</li>
+<li>回滚和数据恢复没有演练。</li>
+</ul>
+<h2 id="验收报告模板">验收报告模板<a class="headerlink" href="#验收报告模板" title="Permanent link">&para;</a></h2>
+<p>每次候选发布必须生成：</p>
+<pre><code class="language-text">release_id / git_commit / image_digests
+config_profile / model_manifest / hardware_manifest
+test_suite_version / dataset_version
+requirement_id -&gt; test_id -&gt; result -&gt; evidence_uri
+SLO表(P50/P95/P99/错误率/样本数)
+已知限制 / 风险接受人 / 到期日
+发布、回滚和恢复结论
+</code></pre>
+<p>新项目如何生成这些测试与目录，见<a href="12-generation-blueprint.html">规格 12：项目生成蓝图</a>。</p></article>
+      <nav class="pager" aria-label="相邻文档"><a class="pager-card" rel="prev" href="10-deployment-config.html"><span>上一篇</span><strong>← 规格 10：部署、配置与运维契约</strong></a><a class="pager-card pager-next" rel="next" href="12-generation-blueprint.html"><span>下一篇</span><strong>规格 12：新项目生成蓝图 →</strong></a></nav>
+      <footer>由仓库内 Markdown 自动生成 · 源文件：<code>docs/architecture/11-verification-plan.md</code></footer>
+    </main>
+    <aside class="outline">
+      <div class="outline-title">本页内容</div>
+      <nav id="pageOutline" aria-label="本页内容"><ul><li><a href="#验收原则">验收原则</a></li><li><a href="#测试层次">测试层次</a></li><li><a href="#必须自动化的测试">必须自动化的测试</a><ul><li><a href="#静态与契约">静态与契约</a></li><li><a href="#windows无gpu开发环境">Windows无GPU开发环境</a></li><li><a href="#mock端到端">Mock端到端</a></li><li><a href="#真实模型集成">真实模型集成</a></li></ul></li><li><a href="#性能验收">性能验收</a><ul><li><a href="#方法">方法</a></li></ul></li><li><a href="#弱网验收">弱网验收</a></li><li><a href="#多实例与故障注入">多实例与故障注入</a></li><li><a href="#安全和私有化验收">安全和私有化验收</a></li><li><a href="#ci-cd门禁">CI/CD门禁</a><ul><li><a href="#每次提交">每次提交</a></li><li><a href="#候选发布">候选发布</a></li></ul></li><li><a href="#发布阻断条件">发布阻断条件</a></li><li><a href="#验收报告模板">验收报告模板</a></li></ul></nav>
+    </aside>
+  </div>
+  <div class="drawer-backdrop" id="drawerBackdrop"></div>
+  <dialog class="search-dialog" id="searchDialog">
+    <form method="dialog" class="search-box">
+      <div class="search-input-row"><span>⌕</span><input id="searchInput" type="search" placeholder="搜索标题或正文…" autocomplete="off"><button value="cancel" aria-label="关闭">×</button></div>
+      <div class="search-results" id="searchResults"></div>
+      <div class="search-help"><span><kbd>↑</kbd><kbd>↓</kbd> 选择</span><span><kbd>Enter</kbd> 打开</span><span><kbd>Esc</kbd> 关闭</span></div>
+    </form>
+  </dialog>
+  <script src="../assets/docs-data.js"></script>
+  <script src="../assets/mermaid.min.js"></script>
+  <script src="../assets/app.js"></script>
+</body>
+</html>

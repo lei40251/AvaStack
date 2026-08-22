@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="AvaStack 项目文档：需求可追溯性">
+  <title>需求可追溯性 · AvaStack Docs</title>
+  <link rel="stylesheet" href="assets/styles.css">
+</head>
+<body data-page="requirements-traceability.md">
+  <header class="topbar">
+    <a class="brand" href="index.html" aria-label="AvaStack 文档首页">
+      <span class="brand-mark" aria-hidden="true">A</span>
+      <span>AvaStack <b>Docs</b></span>
+    </a>
+    <nav class="top-tabs" aria-label="文档分区">
+      <a class="is-active" href="index.html">文档首页</a>
+      <a href="architecture/00-current-system.html">架构</a>
+      <a href="adr/ADR-001-technology-stack.html">ADR</a>
+    </nav>
+    <div class="top-tools">
+      <button class="icon-button mobile-menu" id="menuButton" type="button" aria-label="打开文档导航" aria-expanded="false">☰</button>
+      <button class="search-button" id="searchButton" type="button"><span>搜索文档</span><kbd>/</kbd></button>
+      <button class="icon-button" id="themeButton" type="button" aria-label="切换主题">◐</button>
+    </div>
+  </header>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-heading">概览 <span>2</span></div>
+      <nav aria-label="概览文档"><section class="nav-section"><h2>概览</h2><ul><li><a class="doc-link" href="HANDOFF.html" data-doc-path="HANDOFF.md">AvaStack 项目交接文档</a></li><li><a class="doc-link is-active" href="requirements-traceability.html" data-doc-path="requirements-traceability.md">需求可追溯性</a></li></ul></section></nav>
+    </aside>
+    <main class="content">
+      <article class="markdown-body"><h1 id="需求可追溯性">需求可追溯性<a class="headerlink" href="#需求可追溯性" title="Permanent link">&para;</a></h1>
+<p>本表开启了可机器检查的 M0/M1 追溯。证据路径只在对应命令通过后才更新。</p>
+<table>
+<thead>
+<tr>
+<th>需求</th>
+<th>契约/状态</th>
+<th>实现</th>
+<th>测试</th>
+<th>证据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>FR-001</td>
+<td>网关 Session API</td>
+<td><code>services/gateway</code></td>
+<td>实时进程 Smoke</td>
+<td>create/query/close 通过运行中的服务</td>
+</tr>
+<tr>
+<td>FR-003</td>
+<td>Turn 流水线</td>
+<td><code>services/orchestrator</code></td>
+<td>text/live E2E</td>
+<td>BYPASS/TTS、LLM/TTS、直通、VC 与实时 ASR→LLM→TTS 通过</td>
+</tr>
+<tr>
+<td>FR-008</td>
+<td>generation/打断</td>
+<td>Orc + 数字人 + 目录</td>
+<td>TEST-E2E-003</td>
+<td>取消、下游刷新、generation 持久化与亚 300ms 确认通过</td>
+</tr>
+<tr>
+<td>FR-009</td>
+<td>租约作用域</td>
+<td>调度器</td>
+<td>TEST-CT-002</td>
+<td>单元测试通过</td>
+</tr>
+<tr>
+<td>FR-010</td>
+<td>SessionRecord CAS</td>
+<td>目录</td>
+<td>TEST-CT-003 + Smoke</td>
+<td>内存 CAS、Redis 编解码与实时 Redis 墓碑通过</td>
+</tr>
+<tr>
+<td>FR-013</td>
+<td>无 GPU 配置</td>
+<td>supervisor/config</td>
+<td>TEST-DEV-001/002/005</td>
+<td>Docker/Valkey 启动、幂等启动与干净停止通过</td>
+</tr>
+<tr>
+<td>FR-019</td>
+<td>洁净室边界</td>
+<td>仓库审计</td>
+<td>TEST-ARC-001</td>
+<td>洁净室测试通过</td>
+</tr>
+<tr>
+<td>FR-020</td>
+<td>controller/viewer</td>
+<td>网关 + LiveKit 适配器</td>
+<td>TEST-E2E-010</td>
+<td>作用域 JWT、viewer 发布拒绝、授权 controller 替换与房间清理通过</td>
+</tr>
+<tr>
+<td>FR-022</td>
+<td>SSE 事件</td>
+<td>网关</td>
+<td>TEST-CT-013</td>
+<td>有界回放、无竞态订阅、心跳与实时完成通过</td>
+</tr>
+<tr>
+<td>FR-032</td>
+<td>不可变 PipelineSpec</td>
+<td>common/网关</td>
+<td>TEST-CT-020</td>
+<td>单元/契约测试通过</td>
+</tr>
+<tr>
+<td>FR-033</td>
+<td>语音转换源</td>
+<td>VC + 数字人</td>
+<td>TEST-CT-021/E2E-016</td>
+<td>连续 gRPC 流与非静音 WebRTC 输出通过</td>
+</tr>
+<tr>
+<td>FR-035</td>
+<td>数字人动作</td>
+<td>网关 + 数字人</td>
+<td>TEST-CT-023/E2E-018</td>
+<td>白名单、优先级、幂等与 accepted/completed E2E 通过</td>
+</tr>
+</tbody>
+</table></article>
+      <nav class="pager" aria-label="相邻文档"><a class="pager-card" rel="prev" href="architecture/19-windows-wsl-dev.html"><span>上一篇</span><strong>← 规格 19：Windows + WSL2 + Docker无GPU开发环境</strong></a></nav>
+      <footer>由仓库内 Markdown 自动生成 · 源文件：<code>docs/requirements-traceability.md</code></footer>
+    </main>
+    <aside class="outline">
+      <div class="outline-title">本页内容</div>
+      <nav id="pageOutline" aria-label="本页内容"></nav>
+    </aside>
+  </div>
+  <div class="drawer-backdrop" id="drawerBackdrop"></div>
+  <dialog class="search-dialog" id="searchDialog">
+    <form method="dialog" class="search-box">
+      <div class="search-input-row"><span>⌕</span><input id="searchInput" type="search" placeholder="搜索标题或正文…" autocomplete="off"><button value="cancel" aria-label="关闭">×</button></div>
+      <div class="search-results" id="searchResults"></div>
+      <div class="search-help"><span><kbd>↑</kbd><kbd>↓</kbd> 选择</span><span><kbd>Enter</kbd> 打开</span><span><kbd>Esc</kbd> 关闭</span></div>
+    </form>
+  </dialog>
+  <script src="assets/docs-data.js"></script>
+  <script src="assets/mermaid.min.js"></script>
+  <script src="assets/app.js"></script>
+</body>
+</html>

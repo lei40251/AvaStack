@@ -1,0 +1,320 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="AvaStack 项目文档：架构 05：协议、性能与可靠性">
+  <title>架构 05：协议、性能与可靠性 · AvaStack Docs</title>
+  <link rel="stylesheet" href="../assets/styles.css">
+</head>
+<body data-page="architecture/05-protocols-reliability.md">
+  <header class="topbar">
+    <a class="brand" href="../index.html" aria-label="AvaStack 文档首页">
+      <span class="brand-mark" aria-hidden="true">A</span>
+      <span>AvaStack <b>Docs</b></span>
+    </a>
+    <nav class="top-tabs" aria-label="文档分区">
+      <a href="../index.html">文档首页</a>
+      <a class="is-active" href="00-current-system.html">架构</a>
+      <a href="../adr/ADR-001-technology-stack.html">ADR</a>
+    </nav>
+    <div class="top-tools">
+      <button class="icon-button mobile-menu" id="menuButton" type="button" aria-label="打开文档导航" aria-expanded="false">☰</button>
+      <button class="search-button" id="searchButton" type="button"><span>搜索文档</span><kbd>/</kbd></button>
+      <button class="icon-button" id="themeButton" type="button" aria-label="切换主题">◐</button>
+    </div>
+  </header>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-heading">架构与规格 <span>20</span></div>
+      <nav aria-label="架构与规格文档"><section class="nav-section"><h2>架构与规格</h2><ul><li><a class="doc-link" href="00-current-system.html" data-doc-path="architecture/00-current-system.md">架构 00：当前实现与模型调用链</a></li><li><a class="doc-link" href="01-private-target.html" data-doc-path="architecture/01-private-target.md">架构 01：全模型私有化目标架构</a></li><li><a class="doc-link" href="02-gateway-orchestrator.html" data-doc-path="architecture/02-gateway-orchestrator.md">架构 02：Gateway与对话编排</a></li><li><a class="doc-link" href="03-scheduling-bindings.html" data-doc-path="architecture/03-scheduling-bindings.md">架构 03：资源调度与会话绑定</a></li><li><a class="doc-link" href="04-load-balancing.html" data-doc-path="architecture/04-load-balancing.md">架构 04：多实例负载均衡</a></li><li><a class="doc-link is-active" href="05-protocols-reliability.html" data-doc-path="architecture/05-protocols-reliability.md">架构 05：协议、性能与可靠性</a></li><li><a class="doc-link" href="06-dev-to-production.html" data-doc-path="architecture/06-dev-to-production.md">架构 06：从开发单实例到生产多实例</a></li><li><a class="doc-link" href="07-requirements-slo.html" data-doc-path="architecture/07-requirements-slo.md">规格 07：需求、范围与SLO</a></li><li><a class="doc-link" href="08-service-contracts.html" data-doc-path="architecture/08-service-contracts.md">规格 08：服务接口契约</a></li><li><a class="doc-link" href="09-state-errors.html" data-doc-path="architecture/09-state-errors.md">规格 09：状态机、打断与错误处理</a></li><li><a class="doc-link" href="10-deployment-config.html" data-doc-path="architecture/10-deployment-config.md">规格 10：部署、配置与运维契约</a></li><li><a class="doc-link" href="11-verification-plan.html" data-doc-path="architecture/11-verification-plan.md">规格 11：验证与验收计划</a></li><li><a class="doc-link" href="12-generation-blueprint.html" data-doc-path="architecture/12-generation-blueprint.md">规格 12：新项目生成蓝图</a></li><li><a class="doc-link" href="13-selection-models-media.html" data-doc-path="architecture/13-selection-models-media.md">选型 13：模型、Gateway 与实时媒体</a></li><li><a class="doc-link" href="14-selection-platform.html" data-doc-path="architecture/14-selection-platform.md">选型 14：微服务部署与平台组件</a></li><li><a class="doc-link" href="15-decision-register.html" data-doc-path="architecture/15-decision-register.md">决策表 15：首轮推荐与待确认项</a></li><li><a class="doc-link" href="16-media-telephony-profiles.html" data-doc-path="architecture/16-media-telephony-profiles.md">规格 16：单一启动 Profile</a></li><li><a class="doc-link" href="17-telephony-media-bridge.html" data-doc-path="architecture/17-telephony-media-bridge.md">规格 17：可选的现有SIP系统与非SIP媒体桥</a></li><li><a class="doc-link" href="18-implementation-readiness.html" data-doc-path="architecture/18-implementation-readiness.md">基线 18：全局架构审查与实施就绪清单</a></li><li><a class="doc-link" href="19-windows-wsl-dev.html" data-doc-path="architecture/19-windows-wsl-dev.md">规格 19：Windows + WSL2 + Docker无GPU开发环境</a></li></ul></section></nav>
+    </aside>
+    <main class="content">
+      <article class="markdown-body"><h1 id="架构-05-协议-性能与可靠性">架构 05：协议、性能与可靠性<a class="headerlink" href="#架构-05-协议-性能与可靠性" title="Permanent link">&para;</a></h1>
+<h2 id="推荐协议矩阵">推荐协议矩阵<a class="headerlink" href="#推荐协议矩阵" title="Permanent link">&para;</a></h2>
+<p>不是所有模块都需要同一种协议。控制面看重清晰和幂等，实时数据面看重持续传输、取消和背压，浏览器媒体链路还需要拥塞控制与抗丢包。</p>
+<table>
+<thead>
+<tr>
+<th>调用关系</th>
+<th>推荐协议</th>
+<th>传输内容</th>
+<th>选择原因</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>浏览器 ↔ Gateway</td>
+<td>HTTPS REST + SSE</td>
+<td>登录、建会话、文本输入、显式动作；下行字幕、状态、动作结果、错误和打断确认</td>
+<td>两种媒体后端、所有Pipeline共享同一业务事件契约</td>
+</tr>
+<tr>
+<td>浏览器 ↔ 启动时选定的MediaAdapter</td>
+<td>WebRTC</td>
+<td>麦克风音频、数字人音视频和WebRTC传输状态</td>
+<td>aiortc直连或LiveKit房间；同一部署只启一个</td>
+</tr>
+<tr>
+<td>现有SIP Server → Gateway（可选扩展）</td>
+<td>gRPC Unary + mTLS</td>
+<td>已认证AOR、Call-ID和业务授权</td>
+<td>仅电话原媒体需要进入AI时启用</td>
+</tr>
+<tr>
+<td>现有SIP媒体层 ↔ External Audio Bridge（可选扩展）</td>
+<td>双向gRPC PCM Streaming或RTP</td>
+<td>电话双向音频和呼叫事件</td>
+<td>Bridge把电话变成普通Room Participant</td>
+</tr>
+<tr>
+<td>Gateway → Scheduler</td>
+<td>gRPC Unary</td>
+<td>资源申请、续租、释放</td>
+<td>强类型、小请求、明确 deadline</td>
+</tr>
+<tr>
+<td>Gateway → Orc</td>
+<td>gRPC Unary/Streaming</td>
+<td>创建会话、控制事件、状态回传</td>
+<td>兼顾控制和持续事件</td>
+</tr>
+<tr>
+<td>Orc ↔ ASR</td>
+<td>双向 gRPC Streaming</td>
+<td>上行 PCM 帧、下行增量/最终文本</td>
+<td>两个方向可独立持续发送</td>
+</tr>
+<tr>
+<td>Orc ↔ LLM Service</td>
+<td>gRPC Server Streaming</td>
+<td>请求上下文、下行token</td>
+<td>项目内部协议固定；HTTP/SSE只存在于LLM Service到localhost Runtime的适配层</td>
+</tr>
+<tr>
+<td>Orc ↔ TTS</td>
+<td>gRPC Server Streaming</td>
+<td>文本和音色配置、下行 PCM 块</td>
+<td>首包可播放，支持取消和背压</td>
+</tr>
+<tr>
+<td>Avatar Worker ↔ Voice Conversion</td>
+<td>双向 gRPC Streaming</td>
+<td>上行原声PCM、下行变声PCM和流状态</td>
+<td>Worker直接持流，避免Orc中转并保持音频/口型同源</td>
+</tr>
+<tr>
+<td>Orc ↔ Avatar Worker</td>
+<td>gRPC Streaming</td>
+<td>TTS PCM、<code>AvatarAction</code>、控制、动作状态和时间戳</td>
+<td>避免落盘，保持顺序、能力校验和会话关联</td>
+</tr>
+<tr>
+<td>离线任务 → Worker</td>
+<td>消息队列</td>
+<td>批量生成、导入、长耗时渲染</td>
+<td>可排队、重试和削峰</td>
+</tr>
+</tbody>
+</table>
+<p>所有服务都在私有内网时，模型服务之间一般不需要把媒体再封装成 WebRTC。内部实时模型流优先使用 gRPC，外部参与者与媒体平面使用 WebRTC。首版不使用LiveKit SIP；只有电话原媒体必须进入AI时，才启用规格17定义的非SIP External Audio Bridge。</p>
+<h2 id="双向-grpc-streaming-是什么">双向 gRPC Streaming 是什么<a class="headerlink" href="#双向-grpc-streaming-是什么" title="Permanent link">&para;</a></h2>
+<p>普通 HTTP 调用通常是一问一答；双向 gRPC Streaming 会在一条 HTTP/2 连接上建立一个长期 RPC，客户端和服务端都可以独立、连续发送消息。</p>
+<p>以 ASR 为例：</p>
+<pre><code class="language-mermaid">sequenceDiagram
+    participant O as Orchestrator
+    participant A as ASR Worker
+
+    O-&gt;&gt;A: Start(language, sample_rate)
+    O-&gt;&gt;A: AudioChunk(sequence=1)
+    O-&gt;&gt;A: AudioChunk(sequence=2)
+    A--&gt;&gt;O: PartialText(&quot;你&quot;)
+    O-&gt;&gt;A: AudioChunk(sequence=3)
+    A--&gt;&gt;O: PartialText(&quot;你好&quot;)
+    O-&gt;&gt;A: EndOfUtterance
+    A--&gt;&gt;O: FinalText(&quot;你好&quot;)
+</code></pre>
+<p>两个方向不需要严格交替。Orc 可以继续发送音频，同时 ASR 返回增量文本；任一方都可以取消流。gRPC 还提供强类型消息、HTTP/2 多路复用、deadline、流控和状态码，适合内网微服务实时传输。</p>
+<p>它不是 UDP，也不直接负责网络丢包恢复；底层 TCP 会保证有序可靠交付。网络抖动严重时，TCP 重传会表现为延迟上升，所以仍需要 deadline、有限缓冲和背压。</p>
+<h2 id="统一数据契约">统一数据契约<a class="headerlink" href="#统一数据契约" title="Permanent link">&para;</a></h2>
+<p>每个流式消息应携带可诊断和可去重的信息：</p>
+<pre><code class="language-text">session_id
+stream_id / request_id
+sequence
+timestamp_ms
+trace_id
+generation
+payload
+</code></pre>
+<p>音频契约还应固定：</p>
+<pre><code class="language-text">codec = PCM_S16LE
+sample_rate = 16000 或 24000
+channels = 1
+frame_duration_ms = 20
+</code></pre>
+<p>不要让每个服务自行猜测采样率、声道或字节序。浏览器WebRTC音频由Avatar Media Worker解码，并使用有状态重采样器规范化为ASR和Voice Conversion输入要求的16 kHz PCM；TTS与Voice Conversion跨服务输出固定24 kHz PCM，Avatar Worker从最终实际播放的同一份PCM派生口型和音频动作特征。重采样状态不得跨Session复用。</p>
+<p>文本事件建议区分：</p>
+<ul>
+<li><code>ASR_PARTIAL</code>：可能被后续结果替换，不触发最终业务动作。</li>
+<li><code>ASR_FINAL</code>：一句话确认完成，可以提交给 LLM。</li>
+<li><code>LLM_DELTA</code>：增量 token，用于分句和字幕。</li>
+<li><code>LLM_DONE</code>：本轮生成结束。</li>
+<li><code>INTERRUPT</code>：用户打断，携带新的 <code>generation</code>，旧代次后续数据全部丢弃。</li>
+<li><code>TEXT_INPUT</code>：<code>input_mode=TEXT</code>的正式输入，按<code>conversation_mode</code>直达TTS或先进入LLM。</li>
+<li><code>AVATAR_ACTION</code>：按动作channel、媒体时间戳、强度、时长和中断策略控制数字人；使用<code>action_id</code>幂等。</li>
+<li><code>ACTION_ACCEPTED/REJECTED/COMPLETED</code>：Avatar Worker能力校验和动作仲裁的确定结果。</li>
+</ul>
+<p>动作消息不携带原始音频或引擎私有对象。外部客户端不能提交系统来源和最终优先级；所有API、文本语义、音频反应和空闲动作都在Worker规范化并按固定优先级仲裁。音频反应动作使用媒体sample时间戳，不能使用跨机器wall clock猜测与口型的同步点。</p>
+<h2 id="延迟主要耗在哪里">延迟主要耗在哪里<a class="headerlink" href="#延迟主要耗在哪里" title="Permanent link">&para;</a></h2>
+<p>Orc 多一次内网调用通常不是主要延迟来源。真正的热点一般是：</p>
+<ol>
+<li>ASR 等待切句和首个稳定文本。</li>
+<li>LLM 首 token 时间。</li>
+<li>TTS 等待完整长句后才开始合成。</li>
+<li>数字人推理、视频编码和队列积压。</li>
+<li>浏览器弱网下的重传、抖动和拥塞降码率。</li>
+<li>变声流的有状态推理、重采样和首个变声音频包。</li>
+</ol>
+<p>优先优化项：</p>
+<table>
+<thead>
+<tr>
+<th>优先级</th>
+<th>优化</th>
+<th>目标</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>P0</td>
+<td>ASR 流式增量 + VAD 快速切句</td>
+<td>尽早确定用户一句话</td>
+</tr>
+<tr>
+<td>P0</td>
+<td>LLM token 流式返回</td>
+<td>降低首响应时间</td>
+</tr>
+<tr>
+<td>P0</td>
+<td>按标点/长度增量分句并流式 TTS</td>
+<td>不等整段答案</td>
+</tr>
+<tr>
+<td>P0</td>
+<td>TTS PCM 直接流到数字人</td>
+<td>避免临时文件和完整音频等待</td>
+</tr>
+<tr>
+<td>P0</td>
+<td>全链路打断和代次号</td>
+<td>用户说话后立即停止旧回答</td>
+</tr>
+<tr>
+<td>P0</td>
+<td>变声输出PCM同时驱动口型与音频发布</td>
+<td>避免变声前后错位</td>
+</tr>
+<tr>
+<td>P0</td>
+<td>动作按媒体时间戳和channel有界仲裁</td>
+<td>接口、文本和音频动作可预测共存</td>
+</tr>
+<tr>
+<td>P1</td>
+<td>模型常驻、预热和连接复用</td>
+<td>消除冷启动与重复握手</td>
+</tr>
+<tr>
+<td>P1</td>
+<td>有界队列、背压和丢弃过期视频帧</td>
+<td>避免延迟越积越大</td>
+</tr>
+<tr>
+<td>P1</td>
+<td>记录 ASR final、LLM 首 token、TTS 首音频、首视频时间</td>
+<td>用数据定位瓶颈</td>
+</tr>
+</tbody>
+</table>
+<p>只要 Orc 不转码、不落盘、不复制整段大对象，并且用持续连接直接转发小块数据，它带来的延迟通常远小于模型首包时间。它带来的好处是统一打断、超时、追踪和资源释放。</p>
+<h2 id="外部弱网由谁负责">外部弱网由谁负责<a class="headerlink" href="#外部弱网由谁负责" title="Permanent link">&para;</a></h2>
+<p>外部抗弱网主要发生在参与者与启动时选定的MediaAdapter之间。aiortc Profile是浏览器直连；LiveKit Profile是浏览器到LiveKit。电话RTP只在可选外部音频桥启用时存在：</p>
+<pre><code class="language-text">浏览器 WebRTC &lt;---- 弱网 ----&gt; aiortc PeerConnection
+浏览器 WebRTC &lt;---- 弱网 ----&gt; LiveKit Room
+电话 &lt;---- SIP侧RTP/WebRTC弱网 ----&gt; 现有SIP系统
+现有SIP媒体层 &lt;---- 内网PCM或RTP ----&gt; External Audio Bridge（可选）
+</code></pre>
+<p>WebRTC 的 DTLS-SRTP、RTP/RTCP、拥塞控制、抖动缓冲和反馈机制共同工作：</p>
+<ul>
+<li>NACK/RTX 请求重传仍有播放价值的丢失包。</li>
+<li>PLI/FIR 请求编码器尽快产生关键帧，帮助视频恢复。</li>
+<li>接收端 jitter buffer 平滑轻微乱序和抖动。</li>
+<li>RTCP 反馈和拥塞控制根据带宽变化调整发送速率。</li>
+<li>ICE、STUN/TURN 负责建立可达路径；路径失效时可以 ICE restart。</li>
+<li>音频可考虑 Opus FEC；视频是否启用冗余需结合带宽和实现能力测试。</li>
+</ul>
+<p>相关标准与观测字段可参考 <a href="https://www.rfc-editor.org/rfc/rfc8834.html">WebRTC 传输规范 RFC 8834</a>、<a href="https://www.rfc-editor.org/rfc/rfc8854.html">WebRTC 丢包与 FEC RFC 8854</a>和 <a href="https://www.w3.org/TR/webrtc-stats/">W3C WebRTC Statistics</a>。</p>
+<p>私有化部署也建议准备内网 TURN。aiortc Profile使用coturn，LiveKit Profile使用其配置的TURN能力；二者不会同时启动。即使没有公网 NAT，严格防火墙、跨 VLAN 或 UDP 受限仍可能导致端到端 UDP 不通。TURN 是兜底路径，不应默认让所有媒体都中继。</p>
+<h2 id="当前实现中需要优先关注的媒体问题">当前实现中需要优先关注的媒体问题<a class="headerlink" href="#当前实现中需要优先关注的媒体问题" title="Permanent link">&para;</a></h2>
+<p>当前 H.264 码率被限制在 2–4 Mbps：</p>
+<p>{{source:../../../server/rtc_manager.py::_set_target_bitrate}}</p>
+<p>当可用带宽低于 2 Mbps 时，这个硬下限会限制拥塞控制的降级空间。生产前应改为按分辨率、帧率、网络反馈和业务最低画质设置更合理的上下限，而不是全局硬编码。</p>
+<p>WebRTC 音视频轨道队列目前容量为 100，详细实现和风险见<a href="../knowledge/aiortc-pyav-media.md">aiortc / PyAV 媒体路径</a>。25 FPS 下，100 个视频帧理论上可以累积约 4 秒旧画面。实时数字人应优先保持“新鲜”：</p>
+<ul>
+<li>音频维持连续性，设置较小的有界 jitter/发送缓冲。</li>
+<li>视频积压时丢弃过期非关键帧，等待最新帧或关键帧。</li>
+<li>不以无限扩容队列解决消费者变慢问题。</li>
+<li>监控队列深度、帧年龄，而不只监控队列长度。</li>
+</ul>
+<h2 id="内网微服务异常处理">内网微服务异常处理<a class="headerlink" href="#内网微服务异常处理" title="Permanent link">&para;</a></h2>
+<p>内部使用 gRPC 仍要显式配置：</p>
+<ul>
+<li><strong>Deadline</strong>：每个调用有最大可接受时间，不能无限等待。参见 <a href="https://grpc.io/docs/guides/deadlines/">gRPC Deadlines</a>。</li>
+<li><strong>Keepalive</strong>：及时发现半开连接，但间隔不能短到造成网络和服务压力。参见 <a href="https://grpc.io/docs/guides/keepalive/">gRPC Keepalive</a>。</li>
+<li><strong>Flow control</strong>：消费者慢时让生产者减速，避免内存无限增长。参见 <a href="https://grpc.io/docs/guides/flow-control/">gRPC Flow Control</a>。</li>
+<li><strong>Health checking</strong>：调度前确认实例可接流，而不只是端口可连接。参见 <a href="https://grpc.io/docs/guides/health-checking/">gRPC Health Checking</a>。</li>
+<li><strong>取消传播</strong>：浏览器断开或用户打断时，从Gateway、Orc一路取消到LLM、TTS和Avatar；变声流由Avatar Worker直接取消并释放其STREAM租约。</li>
+<li><strong>限量重试</strong>：只重试幂等或尚未开始输出的操作。</li>
+</ul>
+<p>网络恢复不等于业务恢复。连接断开后还要根据 <code>session_id</code>、<code>generation</code> 和租约状态决定续接、重建还是终止。</p>
+<h2 id="建议监控指标">建议监控指标<a class="headerlink" href="#建议监控指标" title="Permanent link">&para;</a></h2>
+<p>每个会话至少记录：</p>
+<ul>
+<li>ASR 首个 partial、final 延迟和实时率。</li>
+<li>LLM 排队、首 token、token/s 和取消时间。</li>
+<li>TTS 首音频、实时率、音频块积压。</li>
+<li>Voice Conversion首包、实时率、缓冲深度、取消时间和profile错误。</li>
+<li>Avatar 推理耗时、编码耗时、发送队列帧龄。</li>
+<li>AvatarAction按来源/channel的accepted、rejected、替换、排队、融合和完成延迟。</li>
+<li>WebRTC RTT、jitter、packetsLost、NACK/PLI、可用出站码率和实际码率。</li>
+<li>端到端从用户停顿到第一段可听声音、第一帧口型的延迟。</li>
+</ul>
+<p>只有把同一个 <code>trace_id</code> 贯穿所有服务，才能判断问题来自模型、编排、队列还是浏览器网络。</p>
+<h2 id="下一步">下一步<a class="headerlink" href="#下一步" title="Permanent link">&para;</a></h2>
+<ul>
+<li>多实例如何分配和重试，见<a href="04-load-balancing.html">架构 04：多实例负载</a>。</li>
+<li>如何在开发和生产中复用同一套协议与代码，见<a href="06-dev-to-production.html">架构 06：开发到生产</a>。</li>
+<li>单一媒体后端和可选电话媒体桥的配置边界，见<a href="16-media-telephony-profiles.html">规格 16：媒体与电话 Profile</a>。</li>
+</ul></article>
+      <nav class="pager" aria-label="相邻文档"><a class="pager-card" rel="prev" href="04-load-balancing.html"><span>上一篇</span><strong>← 架构 04：多实例负载均衡</strong></a><a class="pager-card pager-next" rel="next" href="06-dev-to-production.html"><span>下一篇</span><strong>架构 06：从开发单实例到生产多实例 →</strong></a></nav>
+      <footer>由仓库内 Markdown 自动生成 · 源文件：<code>docs/architecture/05-protocols-reliability.md</code></footer>
+    </main>
+    <aside class="outline">
+      <div class="outline-title">本页内容</div>
+      <nav id="pageOutline" aria-label="本页内容"><ul><li><a href="#推荐协议矩阵">推荐协议矩阵</a></li><li><a href="#双向-grpc-streaming-是什么">双向 gRPC Streaming 是什么</a></li><li><a href="#统一数据契约">统一数据契约</a></li><li><a href="#延迟主要耗在哪里">延迟主要耗在哪里</a></li><li><a href="#外部弱网由谁负责">外部弱网由谁负责</a></li><li><a href="#当前实现中需要优先关注的媒体问题">当前实现中需要优先关注的媒体问题</a></li><li><a href="#内网微服务异常处理">内网微服务异常处理</a></li><li><a href="#建议监控指标">建议监控指标</a></li><li><a href="#下一步">下一步</a></li></ul></nav>
+    </aside>
+  </div>
+  <div class="drawer-backdrop" id="drawerBackdrop"></div>
+  <dialog class="search-dialog" id="searchDialog">
+    <form method="dialog" class="search-box">
+      <div class="search-input-row"><span>⌕</span><input id="searchInput" type="search" placeholder="搜索标题或正文…" autocomplete="off"><button value="cancel" aria-label="关闭">×</button></div>
+      <div class="search-results" id="searchResults"></div>
+      <div class="search-help"><span><kbd>↑</kbd><kbd>↓</kbd> 选择</span><span><kbd>Enter</kbd> 打开</span><span><kbd>Esc</kbd> 关闭</span></div>
+    </form>
+  </dialog>
+  <script src="../assets/docs-data.js"></script>
+  <script src="../assets/mermaid.min.js"></script>
+  <script src="../assets/app.js"></script>
+</body>
+</html>

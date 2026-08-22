@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="AvaStack 项目文档：ADR-004: Avatar engine selection and licence boundary">
+  <title>ADR-004: Avatar engine selection and licence boundary · AvaStack Docs</title>
+  <link rel="stylesheet" href="../assets/styles.css">
+</head>
+<body data-page="adr/ADR-004-avatar-engine-and-license.md">
+  <header class="topbar">
+    <a class="brand" href="../index.html" aria-label="AvaStack 文档首页">
+      <span class="brand-mark" aria-hidden="true">A</span>
+      <span>AvaStack <b>Docs</b></span>
+    </a>
+    <nav class="top-tabs" aria-label="文档分区">
+      <a href="../index.html">文档首页</a>
+      <a href="../architecture/00-current-system.html">架构</a>
+      <a class="is-active" href="ADR-001-technology-stack.html">ADR</a>
+    </nav>
+    <div class="top-tools">
+      <button class="icon-button mobile-menu" id="menuButton" type="button" aria-label="打开文档导航" aria-expanded="false">☰</button>
+      <button class="search-button" id="searchButton" type="button"><span>搜索文档</span><kbd>/</kbd></button>
+      <button class="icon-button" id="themeButton" type="button" aria-label="切换主题">◐</button>
+    </div>
+  </header>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-heading">架构决策记录 <span>8</span></div>
+      <nav aria-label="架构决策记录文档"><section class="nav-section"><h2>架构决策记录</h2><ul><li><a class="doc-link" href="ADR-001-technology-stack.html" data-doc-path="adr/ADR-001-technology-stack.md">ADR-001: Control-plane technology stack</a></li><li><a class="doc-link" href="ADR-002-media-adapter.html" data-doc-path="adr/ADR-002-media-adapter.md">ADR-002: MediaAdapter selected at startup</a></li><li><a class="doc-link" href="ADR-003-deployment-packaging.html" data-doc-path="adr/ADR-003-deployment-packaging.md">ADR-003: Deployment packaging</a></li><li><a class="doc-link is-active" href="ADR-004-avatar-engine-and-license.html" data-doc-path="adr/ADR-004-avatar-engine-and-license.md">ADR-004: Avatar engine selection and licence boundary</a></li><li><a class="doc-link" href="ADR-006-avatar-webrtc-signalling.html" data-doc-path="adr/ADR-006-avatar-webrtc-signalling.md">ADR-006: Internal Avatar WebRTC signalling RPC</a></li><li><a class="doc-link" href="ADR-007-dev-valkey-host-port.html" data-doc-path="adr/ADR-007-dev-valkey-host-port.md">ADR-007: Development Valkey host port</a></li><li><a class="doc-link" href="ADR-008-orchestrator-media-events.html" data-doc-path="adr/ADR-008-orchestrator-media-events.md">ADR-008: Orchestrator owns conversation events and live-ASR lifetime</a></li><li><a class="doc-link" href="ADR-009-livekit-wsl-development.html" data-doc-path="adr/ADR-009-livekit-wsl-development.md">ADR-009: Run the development LiveKit server natively in WSL</a></li></ul></section></nav>
+    </aside>
+    <main class="content">
+      <article class="markdown-body"><h1 id="adr-004-avatar-engine-selection-and-licence-boundary">ADR-004: Avatar engine selection and licence boundary<a class="headerlink" href="#adr-004-avatar-engine-selection-and-licence-boundary" title="Permanent link">&para;</a></h1>
+<p>Status: Accepted for M0/M1; production engine blocked</p>
+<h2 id="decision">Decision<a class="headerlink" href="#decision" title="Permanent link">&para;</a></h2>
+<p>M1 permits only the deterministic <code>test</code> engine. A real deployment selects one
+of <code>wav2lip</code> or <code>ditto</code> at process startup. Wav2Lip is research-only unless a
+separate commercial licence is approved. No model weights are stored here.</p>
+<h2 id="blocked-production-inputs">Blocked production inputs<a class="headerlink" href="#blocked-production-inputs" title="Permanent link">&para;</a></h2>
+<ul>
+<li>Target engine version and checksum.</li>
+<li>Role asset manifest and supported action whitelist.</li>
+<li>Commercial rights and delivery-region review.</li>
+<li>Target GPU capacity evidence.</li>
+</ul></article>
+      <nav class="pager" aria-label="相邻文档"><a class="pager-card" rel="prev" href="ADR-003-deployment-packaging.html"><span>上一篇</span><strong>← ADR-003: Deployment packaging</strong></a><a class="pager-card pager-next" rel="next" href="ADR-006-avatar-webrtc-signalling.html"><span>下一篇</span><strong>ADR-006: Internal Avatar WebRTC signalling RPC →</strong></a></nav>
+      <footer>由仓库内 Markdown 自动生成 · 源文件：<code>docs/adr/ADR-004-avatar-engine-and-license.md</code></footer>
+    </main>
+    <aside class="outline">
+      <div class="outline-title">本页内容</div>
+      <nav id="pageOutline" aria-label="本页内容"><ul><li><a href="#decision">Decision</a></li><li><a href="#blocked-production-inputs">Blocked production inputs</a></li></ul></nav>
+    </aside>
+  </div>
+  <div class="drawer-backdrop" id="drawerBackdrop"></div>
+  <dialog class="search-dialog" id="searchDialog">
+    <form method="dialog" class="search-box">
+      <div class="search-input-row"><span>⌕</span><input id="searchInput" type="search" placeholder="搜索标题或正文…" autocomplete="off"><button value="cancel" aria-label="关闭">×</button></div>
+      <div class="search-results" id="searchResults"></div>
+      <div class="search-help"><span><kbd>↑</kbd><kbd>↓</kbd> 选择</span><span><kbd>Enter</kbd> 打开</span><span><kbd>Esc</kbd> 关闭</span></div>
+    </form>
+  </dialog>
+  <script src="../assets/docs-data.js"></script>
+  <script src="../assets/mermaid.min.js"></script>
+  <script src="../assets/app.js"></script>
+</body>
+</html>

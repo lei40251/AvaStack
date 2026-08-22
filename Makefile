@@ -15,7 +15,7 @@ UV := UV_CACHE_DIR=$(UV_CACHE_DIR) uv
 PYTHON := $(UV) run python
 
 # 声明全部目标为 phony（无同名文件），防止与真实文件冲突。
-.PHONY: api-lint api-generate bootstrap-dev doctor doctor-media test-unit test-contract test-integration check \
+.PHONY: api-lint api-generate bootstrap-dev doctor doctor-media docs-html test-unit test-contract test-integration check \
 	dev-mock dev-livekit-mock dev-status test-smoke test-direct-audio test-live-audio test-live-conversation test-pipelines test-actions \
 	test-livekit-smoke dev-stop test-e2e dev-logs dev-reset
 
@@ -39,6 +39,10 @@ doctor:
 # 媒体链路自检（aiortc 测试轨端到端探针）。
 doctor-media:
 	$(PYTHON) tools/doctor_media.py
+
+# 将 docs/ 下的 Markdown 生成到 site/docs/，供本地浏览或静态托管。
+docs-html:
+	$(PYTHON) tools/docs_generate.py
 
 # 单元测试：公共库与通用单元测试。
 test-unit:
