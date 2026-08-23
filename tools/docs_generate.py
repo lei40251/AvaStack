@@ -21,7 +21,7 @@ DEFAULT_OUTPUT = ROOT / "site" / "docs"
 ASSETS_DIR = Path(__file__).with_name("docs_assets")
 
 GROUPS = (
-    ("概览", ("HANDOFF.md", "requirements-traceability.md")),
+    ("概览", ("development-guide.md", "requirements-traceability.md")),
     ("架构决策记录", ("adr/",)),
     ("架构与规格", ("architecture/",)),
 )
@@ -280,7 +280,7 @@ def page_template(
 def home_template(documents: list[Document]) -> str:
     cards = []
     descriptions = {
-        "概览": "从项目交接、当前里程碑与需求追溯开始了解 AvaStack。",
+        "概览": "从开发指南、当前里程碑、开发方式与需求追溯开始了解 AvaStack。",
         "架构决策记录": "查阅技术栈、媒体适配、部署与开发环境等已接受决策。",
         "架构与规格": "深入系统边界、服务契约、可靠性、部署配置和验证蓝图。",
     }
@@ -313,12 +313,12 @@ def home_template(documents: list[Document]) -> str:
       <article class="markdown-body landing-article">
         <h1>AvaStack</h1>
         <h2>私有实时数字人平台文档</h2>
-        <p class="landing-lead">这里集中记录 AvaStack 的当前实现、目标架构、服务契约、架构决策、验证计划与项目交接信息。</p>
+        <p class="landing-lead">这里集中记录 AvaStack 的当前实现、目标架构、服务契约、架构决策、验证计划与开发维护信息。</p>
         <blockquote><strong>文档原则：</strong>站点直接由仓库中的 {len(documents)} 份 Markdown 构建，源文档始终是唯一事实来源；架构文档与 ADR 的约束优先于生成页面。</blockquote>
         <div class="landing-cards">{''.join(cards)}</div>
         <h2>推荐阅读顺序</h2>
         <div class="landing-links">
-          <a class="landing-link-item" href="HANDOFF.html"><strong>项目交接</strong><span>当前里程碑、已实现系统、开发流程与已知限制</span></a>
+          <a class="landing-link-item" href="development-guide.html"><strong>开发指南</strong><span>当前里程碑、已实现系统、开发流程与已知限制</span></a>
           <a class="landing-link-item" href="architecture/00-current-system.html"><strong>当前系统</strong><span>从系统边界、模型调用链和媒体流开始理解实现</span></a>
           <a class="landing-link-item" href="architecture/01-private-target.html"><strong>目标架构</strong><span>私有化服务拆分、所有权与运行边界</span></a>
           <a class="landing-link-item" href="requirements-traceability.html"><strong>需求追溯</strong><span>需求、实现、测试和证据之间的映射</span></a>

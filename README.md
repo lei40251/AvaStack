@@ -88,5 +88,5 @@ Session/WebRTC/text/SSE/action/close 检查，运行 `make test-live-audio` 进�
 - 每个队列都是有界的，每个后台任务都有所有者与关闭路径。
 
 需求到测试的基线见 `docs/requirements-traceability.md`。对于仓库迁移或新的
-Codex 任务，请从 `AGENTS.md` 与 `docs/HANDOFF.md` 开始；它们共同保存了实现
+Codex 任务，请从 `AGENTS.md` 与 `docs/development-guide.md` 开始；它们共同保存了实现
 规则、已验证状态、已知限制、搭建顺序与续接提示词。

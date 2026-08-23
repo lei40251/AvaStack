@@ -33,6 +33,8 @@ def test_docs_generate_all_markdown_pages(tmp_path: Path) -> None:
     assert 'class="landing-cards"' in home
     assert 'class="hero"' not in home
     assert "requirements-traceability.html" in home_sidebar
+    assert "development-guide.html" in home_sidebar
+    assert "HANDOFF.html" not in home
     assert "ADR-001-technology-stack.html" not in home_sidebar
 
 

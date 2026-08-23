@@ -1,9 +1,10 @@
-# AvaStack 项目交接文档
+# 开发指南
 
 最后更新：2026-08-17
 
-这是用于迁移仓库或在新的 Codex 任务中打开仓库的连续性文档。它总结了已实现的
-现状；当细节发生冲突时，架构源文档与 ADR 仍然是最权威的。
+这是 AvaStack 的持续维护入口，面向开发者集中说明当前实现、开发环境、验证基线、
+已知限制和后续演进方式。它也适用于迁移仓库或在新的 Codex 任务中继续工作；当细节
+发生冲突时，架构源文档与 ADR 仍然是最权威的。
 
 ## 使命与边界
 
@@ -127,7 +128,7 @@ Pipeline，数字人会返回直通音频、经由语音转换路由，或将归
 在打开迁移后的仓库时，用它作为第一条消息：
 
 > 这是迁移后的 `avastack` 洁净室仓库。在修改代码之前，请阅读 `AGENTS.md`、
-> `README.md`、`docs/HANDOFF.md`、`docs/requirements-traceability.md`、相关 ADR
+> `README.md`、`docs/development-guide.md`、`docs/requirements-traceability.md`、相关 ADR
 > 与相关架构文档。旧 `xavatar` 项目仅作事实参考，不得从中导入任何代码。先检查
 > `git status`，运行 `make doctor` 与 `make check`，报告已验证状态与任何环境相关
 > 差异，然后从当前里程碑继续。

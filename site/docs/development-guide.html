@@ -3,11 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="AvaStack 项目文档：AvaStack 项目交接文档">
-  <title>AvaStack 项目交接文档 · AvaStack Docs</title>
+  <meta name="description" content="AvaStack 项目文档：开发指南">
+  <title>开发指南 · AvaStack Docs</title>
   <link rel="stylesheet" href="assets/styles.css">
 </head>
-<body data-page="HANDOFF.md">
+<body data-page="development-guide.md">
   <header class="topbar">
     <a class="brand" href="index.html" aria-label="AvaStack 文档首页">
       <span class="brand-mark" aria-hidden="true">A</span>
@@ -27,13 +27,14 @@
   <div class="page-shell">
     <aside class="sidebar" id="sidebar">
       <div class="sidebar-heading">概览 <span>2</span></div>
-      <nav aria-label="概览文档"><section class="nav-section"><h2>概览</h2><ul><li><a class="doc-link is-active" href="HANDOFF.html" data-doc-path="HANDOFF.md">AvaStack 项目交接文档</a></li><li><a class="doc-link" href="requirements-traceability.html" data-doc-path="requirements-traceability.md">需求可追溯性</a></li></ul></section></nav>
+      <nav aria-label="概览文档"><section class="nav-section"><h2>概览</h2><ul><li><a class="doc-link is-active" href="development-guide.html" data-doc-path="development-guide.md">开发指南</a></li><li><a class="doc-link" href="requirements-traceability.html" data-doc-path="requirements-traceability.md">需求可追溯性</a></li></ul></section></nav>
     </aside>
     <main class="content">
-      <article class="markdown-body"><h1 id="avastack-项目交接文档">AvaStack 项目交接文档<a class="headerlink" href="#avastack-项目交接文档" title="Permanent link">&para;</a></h1>
+      <article class="markdown-body"><h1 id="开发指南">开发指南<a class="headerlink" href="#开发指南" title="Permanent link">&para;</a></h1>
 <p>最后更新：2026-08-17</p>
-<p>这是用于迁移仓库或在新的 Codex 任务中打开仓库的连续性文档。它总结了已实现的
-现状；当细节发生冲突时，架构源文档与 ADR 仍然是最权威的。</p>
+<p>这是 AvaStack 的持续维护入口，面向开发者集中说明当前实现、开发环境、验证基线、
+已知限制和后续演进方式。它也适用于迁移仓库或在新的 Codex 任务中继续工作；当细节
+发生冲突时，架构源文档与 ADR 仍然是最权威的。</p>
 <h2 id="使命与边界">使命与边界<a class="headerlink" href="#使命与边界" title="Permanent link">&para;</a></h2>
 <p><code>avastack</code> 是一个新的私有实时数字人平台，依据 <code>docs/architecture/</code> 中的
 设计语料实现。它刻意不是对前身 <code>xavatar</code> 项目的重构或代码迁移。旧项目只能
@@ -197,7 +198,7 @@ Pipeline，数字人会返回直通音频、经由语音转换路由，或将归
 <p>在打开迁移后的仓库时，用它作为第一条消息：</p>
 <blockquote>
 <p>这是迁移后的 <code>avastack</code> 洁净室仓库。在修改代码之前，请阅读 <code>AGENTS.md</code>、
-<code>README.md</code>、<code>docs/HANDOFF.md</code>、<code>docs/requirements-traceability.md</code>、相关 ADR
+<code>README.md</code>、<code>docs/development-guide.md</code>、<code>docs/requirements-traceability.md</code>、相关 ADR
 与相关架构文档。旧 <code>xavatar</code> 项目仅作事实参考，不得从中导入任何代码。先检查
 <code>git status</code>，运行 <code>make doctor</code> 与 <code>make check</code>，报告已验证状态与任何环境相关
 差异，然后从当前里程碑继续。</p>
@@ -211,8 +212,8 @@ Pipeline，数字人会返回直通音频、经由语音转换路由，或将归
 <li>需求证据：<code>docs/requirements-traceability.md</code></li>
 <li>命令与开发者入口：<code>README.md</code> 与 <code>Makefile</code></li>
 </ul></article>
-      <nav class="pager" aria-label="相邻文档"><a class="pager-card pager-next" rel="next" href="adr/ADR-001-technology-stack.html"><span>下一篇</span><strong>ADR-001: Control-plane technology stack →</strong></a></nav>
-      <footer>由仓库内 Markdown 自动生成 · 源文件：<code>docs/HANDOFF.md</code></footer>
+      <nav class="pager" aria-label="相邻文档"><a class="pager-card" rel="prev" href="architecture/19-windows-wsl-dev.html"><span>上一篇</span><strong>← 规格 19：Windows + WSL2 + Docker无GPU开发环境</strong></a><a class="pager-card pager-next" rel="next" href="requirements-traceability.html"><span>下一篇</span><strong>需求可追溯性 →</strong></a></nav>
+      <footer>由仓库内 Markdown 自动生成 · 源文件：<code>docs/development-guide.md</code></footer>
     </main>
     <aside class="outline">
       <div class="outline-title">本页内容</div>

@@ -9,7 +9,7 @@ contract, security, or verification rules below.
 Before changing code, read these files in order:
 
 1. `README.md`
-2. `docs/HANDOFF.md`
+2. `docs/development-guide.md`
 3. `docs/requirements-traceability.md`
 4. Relevant records under `docs/adr/`
 5. Relevant source documents under `docs/architecture/`
@@ -100,4 +100,3 @@ A change is complete only when its contract and ownership are clear, failure
 and shutdown paths are handled, relevant docs/traceability are updated, and
 the smallest sufficient automated verification passes. New architectural
 decisions require an ADR rather than an undocumented implementation choice.
-
