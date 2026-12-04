@@ -1,5 +1,42 @@
 name: xavatar-studio-demo
 
+x-studio-demo-env: &studio-demo-env
+  STUDIO_BIND_HOST: "0.0.0.0"
+  STUDIO_ORIGIN: ""
+  STUDIO_SECRETS_DIR: "/demo-secrets"
+  ASR_URL: "ws://funasr:10095"
+  TTS_SPEAKER: "ZH"
+  TTS_SAMPLE_RATE: "22050"
+  STUDIO_TTS_CACHE_SIZE: "16"
+  RENDER_URL: ""
+  LLM_BASE_URL: "http://qwen:8000/v1"
+  LLM_MODEL: "qwen2.5-0.5b-instruct"
+  TURN_URL: "turn:127.0.0.1:${DEMO_TURN_PORT:-3478}?transport=tcp"
+  STUDIO_SERVER_TURN_URL: ""
+  STUDIO_ICE_RELAY_ONLY: "1"
+
+x-studio-demo-health: &studio-demo-health
+  test: ["CMD", "python", "-c", "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:' + os.environ['STUDIO_PORT'] + '/healthz', timeout=2)"]
+  interval: 3s
+  timeout: 3s
+  retries: 10
+x-studio-tts: &studio-tts
+  image: xavatar-studio/studio:0.1.2-demo
+  user: "1000:1000"
+  healthcheck: *studio-demo-health
+  restart: unless-stopped
+  init: true
+
+x-studio-tts-dependencies: &studio-tts-dependencies
+  funasr:
+    condition: service_healthy
+  demo-init:
+    condition: service_completed_successfully
+  qwen:
+    condition: service_healthy
+  demo-turn:
+    condition: service_healthy
+
 services:
   studio:
     image: xavatar-studio/studio:0.1.2-demo
@@ -10,40 +47,108 @@ services:
     ports:
       - "127.0.0.1:${STUDIO_PORT:-29400}:${STUDIO_PORT:-29400}/tcp"
     environment:
-      STUDIO_BIND_HOST: "0.0.0.0"
-      STUDIO_ORIGIN: ""
-      STUDIO_SECRETS_DIR: "/demo-secrets"
-      ASR_URL: "ws://funasr:10095"
+      <<: *studio-demo-env
       TTS_URL: "http://melotts:50000"
-      TTS_SPEAKER: "ZH"
-      TTS_SAMPLE_RATE: "22050"
-      STUDIO_TTS_CACHE_SIZE: "16"
       STUDIO_TTS_SENTENCE_STREAMING: "1"
-      RENDER_URL: ""
-      LLM_BASE_URL: "http://qwen:8000/v1"
-      LLM_MODEL: "qwen2.5-0.5b-instruct"
-      TURN_URL: "turn:127.0.0.1:${DEMO_TURN_PORT:-3478}?transport=tcp"
-      STUDIO_SERVER_TURN_URL: ""
-      STUDIO_ICE_RELAY_ONLY: "1"
     volumes: !override
       - demo-data:/data
       - demo-secrets:/demo-secrets:ro
     depends_on: !override
-      funasr:
-        condition: service_healthy
+      <<: *studio-tts-dependencies
       melotts:
         condition: service_healthy
-      demo-init:
-        condition: service_completed_successfully
-      qwen:
+    healthcheck: *studio-demo-health
+
+  studio-moss:
+    <<: *studio-tts
+    profiles: [moss]
+    ports:
+      - "127.0.0.1:29411:29411/tcp"
+    environment:
+      <<: *studio-demo-env
+      STUDIO_PORT: "29411"
+      STUDIO_DATA_DIR: "/data"
+      TTS_URL: "http://mosstts:50000"
+    volumes:
+      - studio-moss-data:/data
+      - demo-secrets:/demo-secrets:ro
+    depends_on:
+      <<: *studio-tts-dependencies
+      mosstts:
         condition: service_healthy
-      demo-turn:
-        condition: service_healthy
+
+  mosstts:
+    profiles: [moss]
+    image: xavatar-studio/mosstts:0.1.0
+    build:
+      context: ./services/mosstts
+      additional_contexts:
+        tts_common: ./services/tts_common
+    environment:
+      MOSS_THREADS: "4"
+      MOSS_SAMPLE_MODE: "fixed"
+      MOSS_STREAMING: "1"
+      MOSS_VOICE: "Junhao"
+    volumes:
+      - type: bind
+        source: ./models/mosstts
+        target: /models/mosstts
+        read_only: true
+        bind:
+          create_host_path: false
     healthcheck:
-      test: ["CMD", "python", "-c", "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:' + os.environ['STUDIO_PORT'] + '/healthz', timeout=2)"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:50000/healthz', timeout=2)"]
       interval: 3s
       timeout: 3s
       retries: 10
+      start_period: 30s
+    restart: unless-stopped
+    init: true
+
+  studio-kokoro:
+    <<: *studio-tts
+    profiles: [kokoro]
+    ports:
+      - "127.0.0.1:29412:29412/tcp"
+    environment:
+      <<: *studio-demo-env
+      STUDIO_PORT: "29412"
+      STUDIO_DATA_DIR: "/data"
+      TTS_URL: "http://kokoro:50000"
+      STUDIO_TTS_MAX_AUDIO_SECONDS: "60"
+    volumes:
+      - studio-kokoro-data:/data
+      - demo-secrets:/demo-secrets:ro
+    depends_on:
+      <<: *studio-tts-dependencies
+      kokoro:
+        condition: service_healthy
+
+  kokoro:
+    profiles: [kokoro]
+    image: xavatar-studio/kokoro:0.1.0
+    build:
+      context: ./services/kokoro
+      additional_contexts:
+        tts_common: ./services/tts_common
+    environment:
+      KOKORO_THREADS: "4"
+      KOKORO_VOICE: "zf_001"
+    volumes:
+      - type: bind
+        source: ./models/kokoro
+        target: /models/kokoro
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:50000/healthz', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 60s
+    restart: unless-stopped
+    init: true
 
   funasr:
     image: xavatar-studio/funasr:0.1.0-offline
@@ -106,3 +211,5 @@ services:
 volumes:
   demo-data:
   demo-secrets:
+  studio-moss-data:
+  studio-kokoro-data:

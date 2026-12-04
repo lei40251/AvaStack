@@ -4,8 +4,7 @@ set -euo pipefail
 
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 compose=(docker compose -p xavatar-studio-demo
-         -f compose.yaml -f compose.demo.yaml -f compose.moss.yaml
-         -f compose.kokoro.yaml -f compose.compare.yaml -f compose.compare2.yaml)
+         -f compose.yaml -f compose.demo.yaml --profile moss --profile kokoro)
 
 if [[ $# -gt 1 || "${1:-a}" != a ]]; then
     echo "Usage: $0 [a]" >&2

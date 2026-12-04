@@ -1,14 +1,13 @@
-import asyncio
 import os
 from pathlib import Path
 from threading import Lock
 
-import av
 import numpy as np
 import sherpa_onnx
 from aiohttp import web
 
-RATE = 22050
+from tts_common import create_tts_app, to_pcm
+
 MODEL = Path("/models/melotts")
 SPEAKER = "ZH"
 
@@ -38,32 +37,14 @@ def create_app(model):
     def synthesize(text):
         with generate_lock:
             output = model.generate(text, sid=0, speed=1.0)
-        samples = np.asarray(output.samples, dtype=np.float32).reshape(1, -1)
+        samples = np.asarray(output.samples, dtype=np.float32)
         if not samples.size or not np.isfinite(samples).all() or samples.size > output.sample_rate * 15:
             raise ValueError("Invalid MeloTTS output")
-        frame = av.AudioFrame.from_ndarray(samples, format="flt", layout="mono")
-        frame.sample_rate = output.sample_rate
-        resampler = av.AudioResampler(format="s16", layout="mono", rate=RATE)
-        frames = resampler.resample(frame) + resampler.resample(None)
-        return b"".join(bytes(frame.planes[0])[:frame.samples * 2] for frame in frames)
+        return to_pcm(samples, output.sample_rate)
 
-    async def health(_):
-        return web.json_response({"ready": True, "engine": "melotts", "sample_rate": RATE})
-
-    async def inference(request):
-        form = await request.post()
-        text = form.get("tts_text")
-        if not isinstance(text, str) or not 0 < len(text.strip()) <= 240 or form.get("spk_id") != SPEAKER:
-            raise web.HTTPBadRequest(text="Provide up to 240 characters and spk_id=ZH")
-        try:
-            pcm = await asyncio.to_thread(synthesize, text.strip())
-        except ValueError as exc:
-            raise web.HTTPUnprocessableEntity(text="Unable to synthesize the requested audio") from exc
-        return web.Response(body=pcm, content_type="application/octet-stream")
-
-    app = web.Application(client_max_size=16 * 1024)
-    app.add_routes([web.get("/healthz", health), web.post("/inference_sft", inference)])
-    return app
+    return create_tts_app(
+        synthesize, engine="melotts", speakers={SPEAKER}, speaker_help=f"spk_id={SPEAKER}",
+    )
 
 
 if __name__ == "__main__":

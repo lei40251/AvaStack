@@ -3,7 +3,9 @@ FROM ${STUDIO_BASE}
 WORKDIR /app
 COPY --from=dependencies / /opt/studio-dependencies/
 COPY requirements.txt .
-COPY studio/ ./studio/
+COPY *.py ./studio/
+COPY assets/ ./studio/assets/
+COPY web/ ./studio/web/
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=/opt/studio-dependencies
 RUN python -m pip check \
     && python -c "import aiohttp, aiortc, av, studio.__main__"

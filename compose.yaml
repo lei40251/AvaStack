@@ -50,6 +50,8 @@ services:
     image: xavatar-studio/melotts:0.1.0
     build:
       context: ./services/melotts
+      additional_contexts:
+        tts_common: ./services/tts_common
     environment:
       MELOTTS_THREADS: "4"
     ports:

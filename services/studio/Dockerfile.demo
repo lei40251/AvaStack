@@ -1,2 +1,4 @@
 FROM xavatar-studio/studio:0.1.1
-COPY studio/ /app/studio/
+COPY *.py /app/studio/
+COPY assets/ /app/studio/assets/
+COPY web/ /app/studio/web/

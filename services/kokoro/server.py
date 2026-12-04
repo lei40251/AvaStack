@@ -1,15 +1,14 @@
-import asyncio
 import os
 from pathlib import Path
 from threading import Lock
 
-import av
 import numpy as np
 import torch
 from aiohttp import web
 from kokoro import KModel, KPipeline
 
-RATE = 22050
+from tts_common import create_tts_app, to_pcm
+
 SOURCE_RATE = 24000
 MAX_AUDIO_SECONDS = 60
 MODEL = Path(os.getenv("KOKORO_MODEL_DIR", "/models/kokoro"))
@@ -35,13 +34,10 @@ def resample(audio):
     samples = np.asarray(audio, dtype=np.float32)
     if samples.ndim != 1 or not samples.size or not np.isfinite(samples).all():
         raise ValueError("Invalid Kokoro audio")
-    if np.max(np.abs(samples)) > 0:
-        samples = samples / np.max(np.abs(samples)) * 0.95
-    frame = av.AudioFrame.from_ndarray(samples.reshape(1, -1), format="flt", layout="mono")
-    frame.sample_rate = SOURCE_RATE
-    resampler = av.AudioResampler(format="s16", layout="mono", rate=RATE)
-    frames = resampler.resample(frame) + resampler.resample(None)
-    return b"".join(bytes(item.planes[0])[: item.samples * 2] for item in frames)
+    peak = np.max(np.abs(samples))
+    if peak > 0:
+        samples = samples / peak * 0.95
+    return to_pcm(samples, SOURCE_RATE)
 
 
 def create_app(pipeline):
@@ -62,23 +58,11 @@ def create_app(pipeline):
             raise ValueError("Empty Kokoro output")
         return resample(np.concatenate(chunks))
 
-    async def health(_):
-        return web.json_response({"ready": True, "engine": "kokoro-82m-v1.1-zh", "sample_rate": RATE, "voice": VOICE})
-
-    async def inference(request):
-        form = await request.post()
-        text = form.get("tts_text")
-        if not isinstance(text, str) or not 0 < len(text.strip()) <= 240 or form.get("spk_id") not in SPEAKERS:
-            raise web.HTTPBadRequest(text=f"Provide up to 240 characters and spk_id in {sorted(SPEAKERS)}")
-        try:
-            pcm = await asyncio.to_thread(synthesize, text.strip())
-        except (ValueError, RuntimeError) as exc:
-            raise web.HTTPUnprocessableEntity(text="Unable to synthesize the requested audio") from exc
-        return web.Response(body=pcm, content_type="application/octet-stream")
-
-    app = web.Application(client_max_size=16 * 1024)
-    app.add_routes([web.get("/healthz", health), web.post("/inference_sft", inference)])
-    return app
+    return create_tts_app(
+        synthesize, engine="kokoro-82m-v1.1-zh", speakers=SPEAKERS,
+        speaker_help=f"spk_id in {sorted(SPEAKERS)}", synthesis_errors=(ValueError, RuntimeError),
+        voice=VOICE,
+    )
 
 
 if __name__ == "__main__":

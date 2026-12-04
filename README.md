@@ -70,8 +70,8 @@ Demo 默认使用 MeloTTS。MeloTTS 权重和运行包通过 Sherpa-ONNX 与 PyP
 试验 MOSS-TTS-Nano ONNX（纯 CPU、内置音色 `Junhao`）时，准备 `models/mosstts/MOSS-TTS-Nano-100M-ONNX` 与 `models/mosstts/MOSS-Audio-Tokenizer-Nano-ONNX`，以及 `services/mosstts/wheels/` 内的离线运行包。以下命令同时构建共用的 Demo Studio 镜像并启动两个入口。
 
 ```sh
-docker compose -f compose.yaml -f compose.demo.yaml -f compose.moss.yaml \
-  -f compose.compare.yaml up -d --build --pull never --wait --wait-timeout 150 studio studio-moss
+docker compose -f compose.yaml -f compose.demo.yaml --profile moss \
+  up -d --build --pull never --wait --wait-timeout 150 studio studio-moss
 ```
 
 MOSS 入口为 `http://127.0.0.1:29411/`。该配置默认使用官方 `fixed` 采样模式与流式解码，推理不依赖 PyTorch；运行包版本和 SHA256 见 `services/mosstts/requirements.txt`，模型来源及校验值见 `delivery/moss-model.manifest.json`。此适配层仅支持内置音色，未开放参考音频克隆。
@@ -108,8 +108,7 @@ bash bin/tts-groups
 对比入口的 `ps` 和 `logs` 使用下方同一组 Compose 文件。停止对比入口时执行 `down`，诊断卷会保留。
 
 ```sh
-docker compose -f compose.yaml -f compose.demo.yaml -f compose.moss.yaml \
-  -f compose.kokoro.yaml -f compose.compare.yaml -f compose.compare2.yaml down
+docker compose -f compose.yaml -f compose.demo.yaml --profile moss --profile kokoro down
 ```
 
 ## 客户安装
@@ -146,6 +145,8 @@ state/studio/                        每轮诊断摘要
 
 FunASR 的 online 目录应包含编码器和解码器。MeloTTS 使用 `TTS_SPEAKER=ZH` 和 `TTS_SAMPLE_RATE=22050`。使用本地 OpenAI 兼容 LLM 时配置 `LLM_BASE_URL` 和 `LLM_MODEL`。密钥文件由客户环境注入。
 
+从源码构建 TTS 镜像时使用 Docker Compose，构建配置通过 BuildKit 的附加上下文引入共用的 TTS 代码。
+
 交付镜像在发布机生成。构建 Studio 和 MeloTTS 镜像使用本项目代码。Renderer 构建时，将 `RENDERER_BASE` 指向已准备好的合法授权运行时，镜像内提供 Python、推理依赖、FFmpeg 与配置所指的推理脚本。公开版 Wav2Lip 的源码与权重按其上游许可限制处理，商用交付以取得的授权为准。
 
 ```sh
@@ -164,11 +165,12 @@ docker image save -o images.tar "${images[@]}"
 | 位置 | 职责 |
 | --- | --- |
 | `bin/studio`、`deploy/check.py` | 客户部署的启停、日志和启动前的模型、文件与镜像检查。 |
-| `bin/tts-groups`、`compose.demo.yaml`、`compose.compare*.yaml` | 本机联调和 TTS 对比入口、依赖、端口与数据卷。 |
-| `services/studio/studio/__main__.py`、`config.py`、`web/` | WebRTC 信令、会话路由、配置读取和浏览器页面。 |
-| `services/studio/studio/session.py`、`media.py` | 接收麦克风音频、判定说话起止、调度单轮任务和发送音视频轨。 |
-| `services/studio/studio/providers.py` | FunASR WebSocket、Qwen 流式 HTTP、TTS PCM 与 Renderer WAV/MP4 适配。 |
-| `services/studio/studio/diagnostics.py` | 轮次阶段事件、耗时与 RTP 计数差值，写入可下载的 JSON。 |
+| `bin/tts-groups`、`compose.demo.yaml` | 本机联调和 TTS 对比入口、依赖、端口与数据卷。 |
+| `services/studio/__main__.py`、`config.py`、`web/` | WebRTC 信令、会话路由、配置读取和浏览器页面。 |
+| `services/studio/session.py`、`media.py` | 接收麦克风音频、判定说话起止、调度单轮任务和发送音视频轨。 |
+| `services/studio/providers.py` | FunASR WebSocket、Qwen 流式 HTTP、TTS PCM 与 Renderer WAV/MP4 适配。 |
+| `services/studio/diagnostics.py` | 轮次阶段事件、耗时与 RTP 计数差值，写入可下载的 JSON。 |
+| `services/tts_common/` | MeloTTS、MOSS 和 Kokoro 共用的 HTTP 接口和 PCM 转换。 |
 | `services/{funasr,qwen,melotts,mosstts,kokoro,renderer}/` | 各独立模型服务及其启动或构建代码。 |
 
 ## 音视频流程与诊断
