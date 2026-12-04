@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# 启动保留的三个 TTS 演示入口，兼容原有的 a 参数。
+set -euo pipefail
+
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+compose=(docker compose -p xavatar-studio-demo
+         -f compose.yaml -f compose.demo.yaml -f compose.moss.yaml
+         -f compose.kokoro.yaml -f compose.compare.yaml -f compose.compare2.yaml)
+
+if [[ $# -gt 1 || "${1:-a}" != a ]]; then
+    echo "Usage: $0 [a]" >&2
+    exit 1
+fi
+
+"${compose[@]}" up -d --build --pull never --wait --wait-timeout 300 studio studio-moss studio-kokoro
+printf 'http://127.0.0.1:%s/\n' 29400 29411 29412

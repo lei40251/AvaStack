@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>xavatar Studio 联调演示</title>
+  <style>
+    :root { color-scheme: dark; font: 1rem/1.55 system-ui, sans-serif; color: #eaf1f8; background: #0d1620; }
+    * { box-sizing: border-box; }
+    main { width: min(100% - 2rem, 64rem); margin: clamp(1.25rem, 5vw, 4rem) auto; }
+    h1 { margin: 0; font-size: clamp(1.8rem, 5vw, 2.75rem); line-height: 1.2; }
+    p { margin: .55rem 0 0; color: #b6c8db; }
+    .layout { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 1rem; margin-top: 1.5rem; }
+    section, details { padding: 1.15rem; background: #152333; border: 1px solid #354b62; border-radius: .85rem; }
+    h2 { font-size: 1.05rem; margin: 0 0 .8rem; }
+    .media-label { margin-bottom: .65rem; }
+    video { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; border-radius: .5rem; background: #081018; }
+    audio { display: block; width: 100%; margin-top: .85rem; }
+    .controls { display: flex; flex-wrap: wrap; gap: .55rem; }
+    button { border-radius: .45rem; border: 1px solid #7595b3; padding: .5rem .75rem; min-height: 2.75rem; background: #21374c; color: inherit; font: inherit; cursor: pointer; }
+    button:not(:disabled):hover { background: #2e4b66; }
+    #connect:not(:disabled) { background: #8be1dd; color: #0d1620; border-color: #8be1dd; }
+    button:disabled { opacity: .55; cursor: default; }
+    :focus-visible { outline: 3px solid #8be1dd; outline-offset: 3px; }
+    #status { min-height: 1.55em; margin-top: 1rem; color: #9cebe7; }
+    dl { margin: 1rem 0 0; border-top: 1px solid #354b62; }
+    dl div { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; padding: .6rem 0; border-bottom: 1px solid #354b62; }
+    dd { margin: 0; white-space: nowrap; font-variant-numeric: tabular-nums; }
+    details, .diagnostics { margin-top: 1rem; }
+    table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+    caption { text-align: left; margin: .85rem 0 .45rem; color: #b6c8db; }
+    th, td { padding: .45rem .35rem; border-bottom: 1px solid #354b62; text-align: left; }
+    select { max-width: 100%; padding: .45rem; font: inherit; border-radius: .35rem; }
+    a { color: #9cebe7; }
+    .diagnostics label { display: block; margin: 1rem 0 .25rem; }
+    .diagnostics a { display: inline-block; margin: .5rem 0; }
+    .diagnostics a[hidden] { display: none; }
+    .preview { overflow-wrap: anywhere; white-space: normal; text-align: right; }
+    .table-wrap { overflow-x: auto; }
+    summary { cursor: pointer; }
+    details button { margin-top: .8rem; }
+    pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 24rem; overflow: auto; }
+    @media (max-width: 46rem) { .layout { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>xavatar Studio 联调演示</h1>
+      <p>连接麦克风后直接说话。停顿时页面自动提交这一句，回复播完后继续听。</p>
+    </header>
+    <div class="layout">
+      <section aria-labelledby="controls-title">
+        <h2 id="controls-title">实时对话</h2>
+        <div class="controls">
+          <button type="button" id="connect">连接麦克风</button>
+          <button type="button" id="disconnect" disabled>断开</button>
+        </div>
+        <p id="status" role="status">等待连接</p>
+        <dl>
+          <div><dt>识别</dt><dd id="asr-preview" class="preview">—</dd></div>
+          <div><dt>回复</dt><dd id="reply-preview" class="preview">—</dd></div>
+        </dl>
+      </section>
+      <section aria-labelledby="media-title">
+        <h2 id="media-title">WebRTC 回传</h2>
+        <p class="media-label">默认循环视频 · 实时合成音频</p>
+        <video id="video" width="480" height="270" autoplay playsinline muted aria-label="默认循环视频"></video>
+        <audio id="audio" controls autoplay aria-label="合成语音"></audio>
+      </section>
+    </div>
+    <section class="diagnostics" aria-labelledby="diagnostics-title">
+      <h2 id="diagnostics-title">链路诊断</h2>
+      <div class="table-wrap">
+        <table>
+          <caption>本轮模块状态</caption>
+          <thead><tr><th scope="col">模块</th><th scope="col">状态</th><th scope="col">耗时</th></tr></thead>
+          <tbody>
+            <tr data-stage="asr"><th scope="row">FunASR · 语音识别</th><td>等待</td><td>—</td></tr>
+            <tr data-stage="llm"><th scope="row">Qwen · 回复生成</th><td>等待</td><td>—</td></tr>
+            <tr data-stage="tts"><th scope="row">TTS · 语音合成</th><td>等待</td><td>—</td></tr>
+            <tr data-stage="render"><th scope="row">默认视频</th><td>等待</td><td>—</td></tr>
+            <tr data-stage="media"><th scope="row">WebRTC · 回传</th><td>等待</td><td>—</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p id="first-audio"></p>
+      <p id="transport">等待 WebRTC 连接</p>
+      <div class="table-wrap">
+        <table>
+          <caption>WebRTC RTP 统计</caption>
+          <thead><tr><th scope="col">方向</th><th scope="col">累计丢包</th><th scope="col">近期丢包率</th><th scope="col">抖动</th></tr></thead>
+          <tbody>
+            <tr data-rtp="mic"><th scope="row">麦克风上行</th><td>—</td><td>—</td><td>—</td></tr>
+            <tr data-rtp="audio"><th scope="row">语音下行</th><td>—</td><td>—</td><td>—</td></tr>
+            <tr data-rtp="video"><th scope="row">视频下行</th><td>—</td><td>—</td><td>—</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <label for="turns">已保存的轮次</label>
+      <select id="turns" disabled><option value="">暂无记录</option></select>
+      <a id="export" hidden download>下载所选轮次 JSON</a>
+    </section>
+    <details>
+      <summary>实时诊断 JSON</summary>
+      <pre id="trace"></pre>
+    </details>
+  </main>
+  <script type="module" src="/client.js"></script>
+</body>
+</html>

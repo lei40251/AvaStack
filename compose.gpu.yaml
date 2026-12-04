@@ -1,0 +1,9 @@
+services:
+  renderer:
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: ["${RENDER_GPU:-0}"]
+              capabilities: [gpu]

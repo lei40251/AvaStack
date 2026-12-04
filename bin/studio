@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+docker_command=(docker compose -f compose.yaml)
+if [[ "${1:-}" == "--gpu" ]]; then
+    docker_command+=(-f compose.gpu.yaml)
+    shift
+fi
+check() {
+    if [[ ! -f .env ]]; then
+        printf '%s\n' '缺少 .env，请先复制 .env.example 并填写部署配置。' >&2
+        exit 1
+    fi
+    "${docker_command[@]}" config --format json | python3 deploy/check.py
+}
+case "${1:-}" in
+    check) check ;;
+    start)
+        check
+        "${docker_command[@]}" up -d --no-build --pull never
+        ;;
+    status) "${docker_command[@]}" ps ;;
+    logs)
+        shift
+        "${docker_command[@]}" logs --tail 100 "$@"
+        ;;
+    stop) "${docker_command[@]}" stop ;;
+    *)
+        printf '%s\n' '用法: bash bin/studio [--gpu] check|start|status|logs [服务名]|stop' >&2
+        exit 2
+        ;;
+esac

@@ -1,0 +1,11 @@
+listening-port=3478
+realm=turn.example.com
+fingerprint
+use-auth-secret
+static-auth-secret=REPLACE_WITH_A_SHARED_SECRET
+min-port=49160
+max-port=49260
+no-loopback-peers
+no-multicast-peers
+# NAT deployment example
+# external-ip=PUBLIC_IP/PRIVATE_IP

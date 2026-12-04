@@ -1,0 +1,259 @@
+import asyncio
+import io
+import json
+import re
+import wave
+from collections import OrderedDict
+from contextlib import aclosing
+from dataclasses import dataclass
+from pathlib import Path
+
+import aiohttp
+import av
+
+SENTENCE_END = re.compile(r"[。！？!?；;\n]+|\.(?=\s)")
+CLAUSE_END = re.compile(r"[，、,：:\s]")
+MAX_SENTENCE_CHARS = 48
+
+
+@dataclass
+class RenderedVideo:
+    frames: list
+    fps: float
+    loop: bool = False
+
+
+class ProviderError(RuntimeError):
+    pass
+
+
+class Providers:
+    """封装模型服务协议，将返回值转换为对话流程使用的文本、PCM 和视频帧。"""
+
+    def __init__(self, http, settings):
+        self.http = http
+        self.settings = settings
+        self.tts_cache = OrderedDict()
+
+    async def recognize(self, audio, trace):
+        """并行发送麦克风 PCM 和接收 2pass 结果，返回离线终稿。"""
+        async with self.http.ws_connect(self.settings.asr_url, max_msg_size=256 * 1024) as ws:
+            await ws.send_json({
+                "mode": "2pass", "wav_name": trace.identifier, "is_speaking": True,
+                "wav_format": "pcm", "audio_fs": 16000, "chunk_size": [5, 10, 5],
+                "chunk_interval": 10, "itn": False,
+            })
+            stopping = asyncio.Event()
+            segments = []
+            first = True
+            partial = ""
+            async with asyncio.timeout(None) as deadline:
+                async def send_audio():
+                    pending = bytearray()
+                    while (part := await audio.get()) is not None:
+                        pending.extend(part)
+                        if len(pending) >= 1920:
+                            await ws.send_bytes(pending)
+                            pending.clear()
+                    if pending:
+                        await ws.send_bytes(pending)
+                    stopping.set()
+                    # 从本地录音结束开始计算等待终稿的超时。
+                    deadline.reschedule(asyncio.get_running_loop().time() + 8)
+                    await ws.send_json({"is_speaking": False, "is_end": True})
+
+                sender = asyncio.create_task(send_audio())
+                finalized = False
+                try:
+                    async for message in ws:
+                        if message.type is not aiohttp.WSMsgType.TEXT:
+                            continue
+                        event = json.loads(message.data)
+                        text = (event.get("text") or "").strip()
+                        mode = event.get("mode")
+                        if event.get("error"):
+                            raise ProviderError("asr_failed")
+                        if text and first:
+                            trace.mark("asr.first_text")
+                            first = False
+                        if text and mode == "2pass-online":
+                            partial += text
+                        elif text and mode == "2pass-offline":
+                            # 离线段落取代相应的在线预览，避免叠加两份识别文本。
+                            segments.append(text)
+                            partial = ""
+                        if text:
+                            trace.asr_preview = ("".join(segments) + partial)[-500:]
+                        if stopping.is_set() and event.get("is_final") and (
+                            event.get("is_end") or mode != "2pass-online"
+                        ):
+                            finalized = True
+                            break
+                    if not finalized:
+                        raise ProviderError("asr_closed_before_final")
+                    await sender
+                finally:
+                    sender.cancel()
+                    await asyncio.gather(sender, return_exceptions=True)
+            if not segments:
+                raise ProviderError("asr_no_speech")
+            trace.asr_preview = "".join(segments)[-500:]
+            return "".join(segments)
+
+    async def _reply_chunks(self, text, trace):
+        headers = {}
+        if self.settings.llm_key:
+            headers["Authorization"] = "Bearer " + self.settings.llm_key
+        async with self.http.post(
+            self.settings.llm_url + "/chat/completions",
+            headers=headers,
+            json={
+                "model": self.settings.llm_model, "stream": True, "max_tokens": 120,
+                "messages": [{"role": "system", "content": "请用简短、自然的中文回答。"},
+                             {"role": "user", "content": text}],
+            },
+        ) as response:
+            response.raise_for_status()
+            first_chunk = True
+            has_text = False
+            async for line in response.content:
+                line = line.decode().strip()
+                if line == "data: [DONE]":
+                    break
+                if not line.startswith("data:"):
+                    continue
+                event = json.loads(line[5:])
+                if event.get("error"):
+                    raise ProviderError("llm_returned_error")
+                choices = event.get("choices") or []
+                text = choices[0].get("delta", {}).get("content") if choices else None
+                if text:
+                    if first_chunk:
+                        trace.mark("llm.first_token")
+                        first_chunk = False
+                    has_text = has_text or bool(text.strip())
+                    trace.reply_preview = (trace.reply_preview + text)[-500:]
+                    yield text
+            if not has_text:
+                raise ProviderError("llm_empty_response")
+
+    async def reply(self, text, trace):
+        return "".join([chunk async for chunk in self._reply_chunks(text, trace)]).strip()
+
+    async def queue_reply_sentences(self, text, trace, sentences):
+        """按标点切分流式回复，超长片段优先在分句标点处截断。"""
+        trace.mark("llm.start")
+        chunks = []
+        pending = ""
+        async with aclosing(self._reply_chunks(text, trace)) as reply_chunks:
+            async for chunk in reply_chunks:
+                chunks.append(chunk)
+                pending = (pending + chunk).lstrip()
+                while pending:
+                    end = SENTENCE_END.search(pending)
+                    if end and end.end() <= MAX_SENTENCE_CHARS:
+                        cut = end.end()
+                    elif len(pending) >= MAX_SENTENCE_CHARS:
+                        prefix = pending[:MAX_SENTENCE_CHARS]
+                        cut = max((m.end() for m in CLAUSE_END.finditer(prefix, MAX_SENTENCE_CHARS // 2)),
+                                  default=MAX_SENTENCE_CHARS)
+                    else:
+                        break
+                    sentence, pending = pending[:cut].strip(), pending[cut:].lstrip()
+                    if any(char.isalnum() for char in sentence):
+                        await sentences.put(sentence)
+        trace.mark("llm.end", characters=len("".join(chunks).strip()))
+        if any(char.isalnum() for char in pending):
+            await sentences.put(pending.rstrip())
+        await sentences.put(None)
+
+    async def synthesize_sentences(self, sentences, trace, on_pcm):
+        total_bytes = 0
+        while (sentence := await sentences.get()) is not None:
+            first = total_bytes == 0
+            if first:
+                trace.mark("tts.start")
+            pcm = await self.synthesize(sentence, trace, mark_first_bytes=first)
+            total_bytes += len(pcm)
+            on_pcm(pcm)
+        if not total_bytes:
+            raise ProviderError("tts_no_speakable_text")
+        trace.mark("tts.end", bytes=total_bytes)
+
+    async def synthesize(self, text, trace, on_chunk=None, *, mark_first_bytes=True):
+        """读取 TTS 的单声道 s16le PCM，可将接收中的数据交给播放缓冲。"""
+        if text in self.tts_cache:
+            pcm = self.tts_cache[text]
+            self.tts_cache.move_to_end(text)
+            trace.mark("tts.cache_hit")
+            if mark_first_bytes:
+                trace.mark("tts.first_bytes")
+            if on_chunk is not None:
+                on_chunk(pcm)
+            return pcm
+        async with self.http.post(
+            self.settings.tts_url + "/inference_sft",
+            data={"tts_text": text, "spk_id": self.settings.tts_speaker},
+        ) as response:
+            response.raise_for_status()
+            audio = bytearray()
+            max_audio_bytes = self.settings.tts_sample_rate * 2 * self.settings.tts_max_audio_seconds
+            async for part in response.content.iter_chunked(4096):
+                if mark_first_bytes and not audio:
+                    trace.mark("tts.first_bytes")
+                audio.extend(part)
+                if len(audio) > max_audio_bytes:
+                    raise ProviderError("tts_audio_too_long")
+                if on_chunk is not None:
+                    on_chunk(part)
+            if not audio or len(audio) % 2:
+                raise ProviderError("tts_invalid_pcm")
+            pcm = bytes(audio)
+            if self.settings.tts_cache_size:
+                self.tts_cache[text] = pcm
+                self.tts_cache.move_to_end(text)
+                while len(self.tts_cache) > self.settings.tts_cache_size:
+                    self.tts_cache.popitem(last=False)
+            return pcm
+
+    async def render(self, pcm, trace):
+        if not self.settings.render_url:
+            trace.mark("render.demo_video")
+            asset = Path(__file__).with_name("assets") / "demo.mp4"
+            return await asyncio.to_thread(decode_video, asset, loop=True)
+
+        stream = io.BytesIO()
+        with wave.open(stream, "wb") as wav:
+            wav.setparams((1, 2, self.settings.tts_sample_rate, 0, "NONE", "not compressed"))
+            wav.writeframes(pcm)
+        async with self.http.post(
+            self.settings.render_url + "/render",
+            data=stream.getvalue(),
+            headers={"Content-Type": "audio/wav"},
+        ) as response:
+            response.raise_for_status()
+            data = bytearray()
+            async for part in response.content.iter_chunked(64 * 1024):
+                if not data:
+                    trace.mark("render.first_bytes")
+                data.extend(part)
+                if len(data) > 32 * 1024 * 1024:
+                    raise ProviderError("render_video_too_large")
+        return await asyncio.to_thread(decode_video, data)
+
+
+def decode_video(data, *, loop=False):
+    source = str(data) if isinstance(data, Path) else io.BytesIO(data)
+    with av.open(source) as container:
+        stream = container.streams.video[0]
+        fps = float(stream.average_rate or 25)
+        if not 1 <= fps <= 60:
+            raise ProviderError("render_invalid_fps")
+        frames = []
+        for frame in container.decode(stream):
+            if len(frames) >= int(fps * 15) + 2:
+                break
+            frames.append(frame.reformat(width=480, height=270, format="yuv420p"))
+    if not frames:
+        raise ProviderError("render_no_frames")
+    return RenderedVideo(frames, fps, loop=loop)

@@ -1,0 +1,23 @@
+services:
+  kokoro:
+    image: xavatar-studio/kokoro:0.1.0
+    build:
+      context: ./services/kokoro
+    environment:
+      KOKORO_THREADS: "4"
+      KOKORO_VOICE: "zf_001"
+    volumes:
+      - type: bind
+        source: ./models/kokoro
+        target: /models/kokoro
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:50000/healthz', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 60s
+    restart: unless-stopped
+    init: true

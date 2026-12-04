@@ -1,0 +1,2 @@
+FROM xavatar-studio/studio:0.1.1
+COPY studio/ /app/studio/

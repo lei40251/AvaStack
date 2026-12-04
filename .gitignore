@@ -1,0 +1,15 @@
+.env
+__pycache__/
+*.pyc
+/state/**
+/secrets/**
+/models/**
+/assets/**
+/delivery/*
+!/delivery/README.md
+/services/melotts/wheels/
+/services/mosstts/wheels/
+!/bin/
+/bin/*
+!/bin/studio
+!/bin/tts-groups

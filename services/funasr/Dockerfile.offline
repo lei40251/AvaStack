@@ -1,0 +1,12 @@
+ARG FUNASR_BASE=xavatar-studio/python-base:local
+FROM ${FUNASR_BASE}
+COPY --from=runtime / /opt/funasr/
+ENV LD_LIBRARY_PATH=/opt/funasr/lib
+RUN mkdir -p /workspace/FunASR/runtime/websocket/build/bin \
+    && ln -s /opt/funasr/bin/funasr-wss-server-2pass /workspace/FunASR/runtime/websocket/build/bin/funasr-wss-server-2pass \
+    && ldd -r /opt/funasr/bin/funasr-wss-server-2pass > /tmp/ldd.txt \
+    && cat /tmp/ldd.txt \
+    && ! grep -E 'not found|undefined symbol' /tmp/ldd.txt \
+    && rm /tmp/ldd.txt
+WORKDIR /workspace/FunASR/runtime
+EXPOSE 10095

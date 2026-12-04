@@ -1,0 +1,128 @@
+name: xavatar-studio
+
+services:
+  studio:
+    image: ${STUDIO_IMAGE:-xavatar-studio/studio:0.1.1}
+    build:
+      context: ./services/studio
+    network_mode: host
+    user: "${LOCAL_UID:-1000}:${LOCAL_GID:-1000}"
+    environment:
+      STUDIO_PORT: "${STUDIO_PORT:-29400}"
+      STUDIO_ORIGIN: "${STUDIO_ORIGIN:-}"
+      ASR_URL: "ws://127.0.0.1:${ASR_PORT:-11095}"
+      TTS_URL: "http://127.0.0.1:${TTS_PORT:-15000}"
+      TTS_SPEAKER: "${TTS_SPEAKER:-ZH}"
+      TTS_SAMPLE_RATE: "${TTS_SAMPLE_RATE:-22050}"
+      RENDER_URL: "${RENDER_URL:-}"
+      LLM_BASE_URL: "${LLM_BASE_URL:-https://dashscope.aliyuncs.com/compatible-mode/v1}"
+      LLM_MODEL: "${LLM_MODEL:-qwen-plus}"
+      TURN_URL: "${TURN_URL:-}"
+    volumes:
+      - ./state/studio:/data
+      - ./secrets:/run/studio-secrets:ro
+    depends_on:
+      funasr:
+        condition: service_healthy
+      melotts:
+        condition: service_healthy
+    restart: unless-stopped
+    init: true
+
+  funasr:
+    image: ${FUNASR_IMAGE:-registry.cn-hangzhou.aliyuncs.com/funasr_repo/funasr:funasr-runtime-sdk-online-cpu-0.1.13}
+    entrypoint: ["/bin/bash", "/opt/studio/start.sh"]
+    ports:
+      - "127.0.0.1:${ASR_PORT:-11095}:10095"
+    volumes:
+      - ./services/funasr/start.sh:/opt/studio/start.sh:ro
+      - ./models/funasr:/models:ro
+    healthcheck:
+      test: ["CMD", "/bin/bash", "-c", "true > /dev/tcp/127.0.0.1/10095"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 60s
+    restart: unless-stopped
+    init: true
+
+  melotts:
+    image: xavatar-studio/melotts:0.1.0
+    build:
+      context: ./services/melotts
+    environment:
+      MELOTTS_THREADS: "4"
+    ports:
+      - "127.0.0.1:${TTS_PORT:-15000}:50000"
+    volumes:
+      - type: bind
+        source: ./models/vits-melo-tts-zh_en
+        target: /models/melotts
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:50000/healthz', timeout=2)"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+      start_period: 30s
+    restart: unless-stopped
+    init: true
+
+  renderer:
+    profiles: ["renderer"]
+    image: ${RENDERER_IMAGE:-xavatar-studio/renderer:0.1.0}
+    build:
+      context: ./services/renderer
+      args:
+        RENDERER_BASE: "${RENDERER_BASE:-xavatar-studio/wav2lip-runtime:licensed}"
+    ports:
+      - "127.0.0.1:${RENDER_PORT:-18081}:8080"
+    environment:
+      WAV2LIP_SCRIPT: "${WAV2LIP_SCRIPT:-/opt/wav2lip/inference.py}"
+      WAV2LIP_CHECKPOINT: "/models/${WAV2LIP_CHECKPOINT:-model.pth}"
+      WAV2LIP_FACE: "/assets/${WAV2LIP_FACE:-avatar.png}"
+    volumes:
+      - ./models/renderer:/models:ro
+      - ./assets/renderer:/assets:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+    init: true
+
+  https:
+    image: ${CADDY_IMAGE:-caddy:2.10.2-alpine}
+    profiles: ["https"]
+    network_mode: host
+    environment:
+      STUDIO_HOSTNAME: "${STUDIO_HOSTNAME:-studio.localhost}"
+      STUDIO_PORT: "${STUDIO_PORT:-29400}"
+      STUDIO_USERNAME: "${STUDIO_USERNAME:-studio}"
+      STUDIO_PASSWORD_HASH: "${STUDIO_PASSWORD_HASH:-}"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    restart: unless-stopped
+
+  turn:
+    image: ${TURN_IMAGE:-coturn/coturn:4.6.3}
+    profiles: ["turn"]
+    network_mode: host
+    entrypoint: ["turnserver", "-c", "/etc/coturn/turnserver.conf"]
+    volumes:
+      - type: bind
+        source: ./secrets/turnserver.conf
+        target: /etc/coturn/turnserver.conf
+        read_only: true
+        bind:
+          create_host_path: false
+    restart: unless-stopped
+
+volumes:
+  caddy-data:
+  caddy-config:

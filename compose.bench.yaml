@@ -1,0 +1,10 @@
+services:
+  bench-tts-ab:
+    image: xavatar-studio/studio:0.1.1
+    container_name: bench-tts-ab
+    network_mode: "service:mosstts"
+    volumes:
+      - ./delivery/.build/tts-ab:/bench
+    entrypoint: ["python", "/bench/compare.py"]
+    restart: "no"
+    init: true

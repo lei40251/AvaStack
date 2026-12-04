@@ -1,0 +1,108 @@
+name: xavatar-studio-demo
+
+services:
+  studio:
+    image: xavatar-studio/studio:0.1.2-demo
+    build:
+      dockerfile: Dockerfile.demo
+    network_mode: !reset null
+    user: "1000:1000"
+    ports:
+      - "127.0.0.1:${STUDIO_PORT:-29400}:${STUDIO_PORT:-29400}/tcp"
+    environment:
+      STUDIO_BIND_HOST: "0.0.0.0"
+      STUDIO_ORIGIN: ""
+      STUDIO_SECRETS_DIR: "/demo-secrets"
+      ASR_URL: "ws://funasr:10095"
+      TTS_URL: "http://melotts:50000"
+      TTS_SPEAKER: "ZH"
+      TTS_SAMPLE_RATE: "22050"
+      STUDIO_TTS_CACHE_SIZE: "16"
+      STUDIO_TTS_SENTENCE_STREAMING: "1"
+      RENDER_URL: ""
+      LLM_BASE_URL: "http://qwen:8000/v1"
+      LLM_MODEL: "qwen2.5-0.5b-instruct"
+      TURN_URL: "turn:127.0.0.1:${DEMO_TURN_PORT:-3478}?transport=tcp"
+      STUDIO_SERVER_TURN_URL: ""
+      STUDIO_ICE_RELAY_ONLY: "1"
+    volumes: !override
+      - demo-data:/data
+      - demo-secrets:/demo-secrets:ro
+    depends_on: !override
+      funasr:
+        condition: service_healthy
+      melotts:
+        condition: service_healthy
+      demo-init:
+        condition: service_completed_successfully
+      qwen:
+        condition: service_healthy
+      demo-turn:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:' + os.environ['STUDIO_PORT'] + '/healthz', timeout=2)"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
+  funasr:
+    image: xavatar-studio/funasr:0.1.0-offline
+    ports: !reset []
+
+  melotts:
+    ports: !reset []
+
+  qwen:
+    image: xavatar-studio/cosyvoice:0.1.0
+    entrypoint: ["python", "/opt/qwen/server.py"]
+    environment:
+      HF_HUB_OFFLINE: "1"
+      CUDA_VISIBLE_DEVICES: ""
+      OMP_NUM_THREADS: "3"
+    volumes:
+      - ./services/qwen/server.py:/opt/qwen/server.py:ro
+      - type: bind
+        source: ./models/qwen
+        target: /models/qwen
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 60s
+    restart: unless-stopped
+    init: true
+
+  demo-init:
+    image: xavatar-studio/studio:0.1.1
+    user: "0:0"
+    entrypoint: ["python", "/opt/demo/init.py"]
+    network_mode: none
+    volumes:
+      - ./deploy/demo-init.py:/opt/demo/init.py:ro
+      - demo-data:/data
+      - demo-secrets:/demo-secrets
+
+  demo-turn:
+    image: coturn/coturn:4.6.3
+    entrypoint: ["turnserver", "-c", "/demo-secrets/turnserver.conf"]
+    ports:
+      - "127.0.0.1:${DEMO_TURN_PORT:-3478}:3478/tcp"
+    volumes:
+      - demo-secrets:/demo-secrets:ro
+    depends_on:
+      demo-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "turnutils_stunclient", "-p", "3478", "127.0.0.1"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  demo-data:
+  demo-secrets:

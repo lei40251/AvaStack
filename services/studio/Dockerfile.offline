@@ -1,0 +1,11 @@
+ARG STUDIO_BASE=xavatar-studio/python-base:local
+FROM ${STUDIO_BASE}
+WORKDIR /app
+COPY --from=dependencies / /opt/studio-dependencies/
+COPY requirements.txt .
+COPY studio/ ./studio/
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=/opt/studio-dependencies
+RUN python -m pip check \
+    && python -c "import aiohttp, aiortc, av, studio.__main__"
+EXPOSE 29400
+ENTRYPOINT ["python", "-m", "studio"]
