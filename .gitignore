@@ -1,4 +1,6 @@
 .env
+/.avastack-dev/
+/generated/
 __pycache__/
 *.pyc
 /state/**
