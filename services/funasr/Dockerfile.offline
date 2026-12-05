@@ -1,12 +1,20 @@
+# 镜像构建说明：基础环境、依赖安装和源码复制按下列原有顺序执行
+# 离线 FunASR 镜像的可覆盖基础镜像
 ARG FUNASR_BASE=xavatar-studio/python-base:local
+# 选定构建基础镜像，后续层在此环境中安装或复制文件
 FROM ${FUNASR_BASE}
+# 从离线上下文复制 FunASR 二进制及动态库
 COPY --from=runtime / /opt/funasr/
+# 设置容器运行环境；无缓冲日志便于采集，其他变量按对应服务用途生效
 ENV LD_LIBRARY_PATH=/opt/funasr/lib
+# 建立启动器预期路径，并检查离线二进制的动态库依赖完整性
 RUN mkdir -p /workspace/FunASR/runtime/websocket/build/bin \
     && ln -s /opt/funasr/bin/funasr-wss-server-2pass /workspace/FunASR/runtime/websocket/build/bin/funasr-wss-server-2pass \
     && ldd -r /opt/funasr/bin/funasr-wss-server-2pass > /tmp/ldd.txt \
     && cat /tmp/ldd.txt \
     && ! grep -E 'not found|undefined symbol' /tmp/ldd.txt \
     && rm /tmp/ldd.txt
+# 设置后续构建指令和容器命令的默认工作目录
 WORKDIR /workspace/FunASR/runtime
+# 声明容器内服务端口；宿主机是否发布及绑定地址由 Compose 决定
 EXPOSE 10095

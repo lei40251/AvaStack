@@ -1,130 +1,258 @@
+# 正式部署配置：变量可由 .env 覆盖，可选服务由对应 profile 启用
+# Compose 项目名，用于区分容器、网络和命名卷
 name: xavatar-studio
 
+# 本次部署的服务定义，演示文件与基础文件按 Compose 规则合并
 services:
+  # 默认 MeloTTS 会话入口，正式与演示配置按文件顺序合并
   studio:
+    # 运行或构建后使用的镜像标签，变量缺省值由 Compose 展开
     image: ${STUDIO_IMAGE:-xavatar-studio/studio:0.1.1}
+    # 显式构建时使用的上下文和参数，日常启动脚本禁止自动构建
     build:
+      # 构建上下文目录，COPY 的普通源路径相对此目录解析
       context: ./services/studio
+    # 容器网络模式；host 直接使用宿主网络，!reset 清除基础配置
     network_mode: host
+    # 容器运行 UID:GID，需与可写数据卷权限匹配
     user: "${LOCAL_UID:-1000}:${LOCAL_GID:-1000}"
+    # 注入服务进程的环境变量，字符串形式避免 YAML 自动转换类型
     environment:
+      # Studio HTTP 与信令监听端口，生产 host 网络中也作为宿主机入口
       STUDIO_PORT: "${STUDIO_PORT:-29400}"
+      # 允许访问 API 的页面来源；空值仍允许代码内列出的本机来源
       STUDIO_ORIGIN: "${STUDIO_ORIGIN:-}"
+      # 抓包诊断默认关闭；仅显式设为 1 时记录 RTC 信令和明文媒体包
+      STUDIO_RTC_DIAGNOSTICS: "${STUDIO_RTC_DIAGNOSTICS:-0}"
+      # 正式部署默认启用 Opus 带内 FEC 收发策略，发送仍须对端声明支持
+      # 可在 .env 设置 STUDIO_OPUS_FEC=0 关闭，不会开启弱网模拟或抓包诊断
+      STUDIO_OPUS_FEC: "${STUDIO_OPUS_FEC:-1}"
+      # 设为 1 时为 PCMA 接收路径启用波形丢包隐藏
+      STUDIO_PCMA_PLC: "${STUDIO_PCMA_PLC:-1}"
+      # Opus 编码器预期丢包百分比，仅在发送 FEC 启用时生效
+      STUDIO_OPUS_PACKET_LOSS: "${STUDIO_OPUS_PACKET_LOSS:-10}"
+      # Studio 连接的 FunASR WebSocket 地址，地址按当前网络模式选择
       ASR_URL: "ws://127.0.0.1:${ASR_PORT:-11095}"
+      # 当前入口所使用的 TTS HTTP 地址，三个演示入口分别指向不同引擎
       TTS_URL: "http://127.0.0.1:${TTS_PORT:-15000}"
+      # 提交给 TTS 的 spk_id；需匹配引擎允许的音色标识
       TTS_SPEAKER: "${TTS_SPEAKER:-ZH}"
+      # Studio 解释 TTS 裸 PCM 时使用的采样率，须与实际输出一致
       TTS_SAMPLE_RATE: "${TTS_SAMPLE_RATE:-22050}"
+      # 正式部署默认按 LLM 增量分句并逐句合成，首片段音频就绪即可播放
+      # 仅在 RENDER_URL 为空时生效；设为 0 恢复整段回复后再合成
+      STUDIO_TTS_SENTENCE_STREAMING: "${STUDIO_TTS_SENTENCE_STREAMING:-1}"
+      # 合成结果缓存默认关闭；可设为 1–32，仅复用完全相同文本的 PCM
+      STUDIO_TTS_CACHE_SIZE: "${STUDIO_TTS_CACHE_SIZE:-0}"
+      # Wav2Lip HTTP 地址；空字符串使用内置循环视频
       RENDER_URL: "${RENDER_URL:-}"
+      # OpenAI 兼容接口根地址，由适配器追加聊天补全路由
       LLM_BASE_URL: "${LLM_BASE_URL:-https://dashscope.aliyuncs.com/compatible-mode/v1}"
+      # 聊天补全请求的模型名，须被对应 LLM 服务接受
       LLM_MODEL: "${LLM_MODEL:-qwen-plus}"
+      # 浏览器 TURN 中继地址；跨机器部署时应是浏览器可达的地址
       TURN_URL: "${TURN_URL:-}"
+    # 宿主机绑定挂载或持久化命名卷；末尾顶层同名字段声明命名卷
     volumes:
       - ./state/studio:/data
       - ./secrets:/run/studio-secrets:ro
+    # 启动依赖与条件，不代替运行期间的故障恢复
     depends_on:
+      # FunASR 双遍识别服务，加载离线、在线、VAD 和标点模型
       funasr:
+        # 等待依赖健康或一次性初始化成功后再启动当前服务
         condition: service_healthy
+      # 默认中文合成后端，使用本地 ONNX 模型
       melotts:
+        # 等待依赖健康或一次性初始化成功后再启动当前服务
         condition: service_healthy
+    # 容器退出后的重启策略，unless-stopped 保留显式停止状态
     restart: unless-stopped
+    # 启用轻量 init 进程，转发信号并回收退出的子进程
     init: true
 
+  # FunASR 双遍识别服务，加载离线、在线、VAD 和标点模型
   funasr:
+    # 运行或构建后使用的镜像标签，变量缺省值由 Compose 展开
     image: ${FUNASR_IMAGE:-registry.cn-hangzhou.aliyuncs.com/funasr_repo/funasr:funasr-runtime-sdk-online-cpu-0.1.13}
+    # 覆盖镜像默认启动命令，数组形式不经过 shell 展开
     entrypoint: ["/bin/bash", "/opt/studio/start.sh"]
+    # 发布到宿主机的端口，127.0.0.1 限制为本机访问
     ports:
       - "127.0.0.1:${ASR_PORT:-11095}:10095"
+    # 宿主机绑定挂载或持久化命名卷；末尾顶层同名字段声明命名卷
     volumes:
       - ./services/funasr/start.sh:/opt/studio/start.sh:ro
       - ./models/funasr:/models:ro
+    # 容器就绪探测，依赖服务可据此等待可用状态
     healthcheck:
+      # 健康检查命令，只探测当前服务所提供的端口或 HTTP 接口
       test: ["CMD", "/bin/bash", "-c", "true > /dev/tcp/127.0.0.1/10095"]
+      # 两次健康检查的间隔
       interval: 10s
+      # 单次健康检查允许的最长耗时
       timeout: 3s
+      # 连续失败达到此次数后标记不健康
       retries: 10
+      # 初始化宽限期，允许模型加载阶段的探测暂时失败
       start_period: 60s
+    # 容器退出后的重启策略，unless-stopped 保留显式停止状态
     restart: unless-stopped
+    # 启用轻量 init 进程，转发信号并回收退出的子进程
     init: true
 
+  # 默认中文合成后端，使用本地 ONNX 模型
   melotts:
+    # 运行或构建后使用的镜像标签，变量缺省值由 Compose 展开
     image: xavatar-studio/melotts:0.1.0
+    # 显式构建时使用的上下文和参数，日常启动脚本禁止自动构建
     build:
+      # 构建上下文目录，COPY 的普通源路径相对此目录解析
       context: ./services/melotts
+      # 向独立构建上下文提供额外文件源，供 COPY --from 使用
       additional_contexts:
-        tts_common: ./services/tts_common
+        # 三个 TTS 共享的接口与 PCM 转换代码来源
+        tts_common: ./services/common/tts
+    # 注入服务进程的环境变量，字符串形式避免 YAML 自动转换类型
     environment:
+      # MeloTTS ONNX CPU 推理线程数
       MELOTTS_THREADS: "4"
+    # 发布到宿主机的端口，127.0.0.1 限制为本机访问
     ports:
       - "127.0.0.1:${TTS_PORT:-15000}:50000"
+    # 宿主机绑定挂载或持久化命名卷；末尾顶层同名字段声明命名卷
     volumes:
+      # 挂载类型，bind 使用已有宿主机文件或目录
       - type: bind
+        # 宿主机源路径，部署前应准备好对应模型或配置
         source: ./models/vits-melo-tts-zh_en
+        # 容器内挂载位置，服务按此路径读取资源
         target: /models/melotts
+        # 只读挂载，服务不能通过该挂载修改宿主机资源
         read_only: true
+        # 绑定挂载的附加行为设置
         bind:
+          # false 时缺少源路径直接报错，避免误建空目录掩盖模型缺失
           create_host_path: false
+    # 容器就绪探测，依赖服务可据此等待可用状态
     healthcheck:
+      # 健康检查命令，只探测当前服务所提供的端口或 HTTP 接口
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:50000/healthz', timeout=2)"]
+      # 两次健康检查的间隔
       interval: 3s
+      # 单次健康检查允许的最长耗时
       timeout: 3s
+      # 连续失败达到此次数后标记不健康
       retries: 10
+      # 初始化宽限期，允许模型加载阶段的探测暂时失败
       start_period: 30s
+    # 容器退出后的重启策略，unless-stopped 保留显式停止状态
     restart: unless-stopped
+    # 启用轻量 init 进程，转发信号并回收退出的子进程
     init: true
 
+  # 可选口型渲染服务，需要已有授权运行时、权重与形象素材
   renderer:
+    # 仅在相应 profile 启用时纳入部署的可选服务
     profiles: ["renderer"]
+    # 运行或构建后使用的镜像标签，变量缺省值由 Compose 展开
     image: ${RENDERER_IMAGE:-xavatar-studio/renderer:0.1.0}
+    # 显式构建时使用的上下文和参数，日常启动脚本禁止自动构建
     build:
+      # 构建上下文目录，COPY 的普通源路径相对此目录解析
       context: ./services/renderer
+      # 构建期参数，不等同于运行容器的环境变量
       args:
+        # 构建渲染镜像使用的已授权运行时基础镜像
         RENDERER_BASE: "${RENDERER_BASE:-xavatar-studio/wav2lip-runtime:licensed}"
+    # 发布到宿主机的端口，127.0.0.1 限制为本机访问
     ports:
       - "127.0.0.1:${RENDER_PORT:-18081}:8080"
+    # 注入服务进程的环境变量，字符串形式避免 YAML 自动转换类型
     environment:
+      # 容器内 Wav2Lip 推理脚本路径，由渲染进程直接调用
       WAV2LIP_SCRIPT: "${WAV2LIP_SCRIPT:-/opt/wav2lip/inference.py}"
+      # Wav2Lip 权重文件；示例环境值是文件名，Compose 将其拼到 /models 下
       WAV2LIP_CHECKPOINT: "/models/${WAV2LIP_CHECKPOINT:-model.pth}"
+      # 形象图片或视频；示例环境值是文件名，Compose 将其拼到 /assets 下
       WAV2LIP_FACE: "/assets/${WAV2LIP_FACE:-avatar.png}"
+    # 宿主机绑定挂载或持久化命名卷；末尾顶层同名字段声明命名卷
     volumes:
       - ./models/renderer:/models:ro
       - ./assets/renderer:/assets:ro
+    # 容器就绪探测，依赖服务可据此等待可用状态
     healthcheck:
+      # 健康检查命令，只探测当前服务所提供的端口或 HTTP 接口
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=2)"]
+      # 两次健康检查的间隔
       interval: 10s
+      # 单次健康检查允许的最长耗时
       timeout: 3s
+      # 连续失败达到此次数后标记不健康
       retries: 10
+    # 容器退出后的重启策略，unless-stopped 保留显式停止状态
     restart: unless-stopped
+    # 启用轻量 init 进程，转发信号并回收退出的子进程
     init: true
 
+  # 可选 Caddy HTTPS 与 Basic Auth 入口，使用宿主机网络
   https:
+    # 运行或构建后使用的镜像标签，变量缺省值由 Compose 展开
     image: ${CADDY_IMAGE:-caddy:2.10.2-alpine}
+    # 仅在相应 profile 启用时纳入部署的可选服务
     profiles: ["https"]
+    # 容器网络模式；host 直接使用宿主网络，!reset 清除基础配置
     network_mode: host
+    # 注入服务进程的环境变量，字符串形式避免 YAML 自动转换类型
     environment:
+      # Caddy 对外服务的站点域名，需与访问地址及 STUDIO_ORIGIN 对应
       STUDIO_HOSTNAME: "${STUDIO_HOSTNAME:-studio.localhost}"
+      # Studio HTTP 与信令监听端口，生产 host 网络中也作为宿主机入口
       STUDIO_PORT: "${STUDIO_PORT:-29400}"
+      # HTTPS 入口 HTTP Basic Auth 的用户名
       STUDIO_USERNAME: "${STUDIO_USERNAME:-studio}"
+      # Caddy Basic Auth 所需密码哈希，不能填写明文密码
       STUDIO_PASSWORD_HASH: "${STUDIO_PASSWORD_HASH:-}"
+    # 宿主机绑定挂载或持久化命名卷；末尾顶层同名字段声明命名卷
     volumes:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      # 持久保存 Caddy 证书等运行数据
       - caddy-data:/data
+      # 持久保存 Caddy 配置状态
       - caddy-config:/config
+    # 容器退出后的重启策略，unless-stopped 保留显式停止状态
     restart: unless-stopped
 
+  # 正式部署的可选 coturn 中继，读取用户准备的配置文件
   turn:
+    # 运行或构建后使用的镜像标签，变量缺省值由 Compose 展开
     image: ${TURN_IMAGE:-coturn/coturn:4.6.3}
+    # 仅在相应 profile 启用时纳入部署的可选服务
     profiles: ["turn"]
+    # 容器网络模式；host 直接使用宿主网络，!reset 清除基础配置
     network_mode: host
+    # 覆盖镜像默认启动命令，数组形式不经过 shell 展开
     entrypoint: ["turnserver", "-c", "/etc/coturn/turnserver.conf"]
+    # 宿主机绑定挂载或持久化命名卷；末尾顶层同名字段声明命名卷
     volumes:
+      # 挂载类型，bind 使用已有宿主机文件或目录
       - type: bind
+        # 宿主机源路径，部署前应准备好对应模型或配置
         source: ./secrets/turnserver.conf
+        # 容器内挂载位置，服务按此路径读取资源
         target: /etc/coturn/turnserver.conf
+        # 只读挂载，服务不能通过该挂载修改宿主机资源
         read_only: true
+        # 绑定挂载的附加行为设置
         bind:
+          # false 时缺少源路径直接报错，避免误建空目录掩盖模型缺失
           create_host_path: false
+    # 容器退出后的重启策略，unless-stopped 保留显式停止状态
     restart: unless-stopped
 
+# 宿主机绑定挂载或持久化命名卷；末尾顶层同名字段声明命名卷
 volumes:
+  # 持久保存 Caddy 证书等运行数据
   caddy-data:
+  # 持久保存 Caddy 配置状态
   caddy-config:

@@ -1,3 +1,5 @@
+# 三种 TTS 引擎共享的 HTTP 协议和音频转换层
+# 推理接口接收 tts_text/spk_id 表单，统一返回 22050 Hz、单声道、16 位小端裸 PCM
 import asyncio
 
 import av
@@ -19,9 +21,11 @@ def to_pcm(samples, source_rate):
 def create_tts_app(synthesize, *, engine, speakers, speaker_help, synthesis_errors=(ValueError,),
                    **health_fields):
     """提供共用的表单接口，各引擎负责模型配置和音频限制。"""
+    # 返回当前 HTTP 服务的就绪信息，供容器健康检查使用
     async def health(_):
         return web.json_response({"ready": True, "engine": engine, "sample_rate": RATE, **health_fields})
 
+    # 校验表单文本长度及音色，再将同步推理放到工作线程中执行
     async def inference(request):
         form = await request.post()
         value = form.get("tts_text")

@@ -1,3 +1,5 @@
+# 外部模型服务的协议适配层，复用 Studio 的异步 HTTP 连接池
+# FunASR 使用 WebSocket，LLM 使用 SSE，TTS 使用表单和裸 PCM，渲染服务返回 MP4
 import asyncio
 import io
 import json
@@ -16,6 +18,7 @@ CLAUSE_END = re.compile(r"[，、,：:\s]")
 MAX_SENTENCE_CHARS = 48
 
 
+# 保存解码后的视频数据与播放所需元信息
 @dataclass
 class RenderedVideo:
     frames: list
@@ -23,6 +26,7 @@ class RenderedVideo:
     loop: bool = False
 
 
+# 统一表示模型服务的请求、协议或响应数据异常
 class ProviderError(RuntimeError):
     pass
 
@@ -100,6 +104,7 @@ class Providers:
             trace.asr_preview = "".join(segments)[-500:]
             return "".join(segments)
 
+    # 解析 LLM 的 SSE 增量文本，统一处理上游失败与响应结束
     async def _reply_chunks(self, text, trace):
         headers = {}
         if self.settings.llm_key:
@@ -137,6 +142,7 @@ class Providers:
             if not has_text:
                 raise ProviderError("llm_empty_response")
 
+    # 收集流式 LLM 片段并合并为完整回复文本
     async def reply(self, text, trace):
         return "".join([chunk async for chunk in self._reply_chunks(text, trace)]).strip()
 
@@ -167,6 +173,7 @@ class Providers:
             await sentences.put(pending.rstrip())
         await sentences.put(None)
 
+    # 依次消费分句队列并合成 PCM，使文本生成与语音合成可以衔接运行
     async def synthesize_sentences(self, sentences, trace, on_pcm):
         total_bytes = 0
         while (sentence := await sentences.get()) is not None:
@@ -216,6 +223,7 @@ class Providers:
                     self.tts_cache.popitem(last=False)
             return pcm
 
+    # 将 PCM 包装为 WAV 发送给渲染服务，再解码返回的视频
     async def render(self, pcm, trace):
         if not self.settings.render_url:
             trace.mark("render.demo_video")
@@ -242,6 +250,7 @@ class Providers:
         return await asyncio.to_thread(decode_video, data)
 
 
+# 从返回的 MP4 解出视频帧及时间信息，供固定节拍媒体轨读取
 def decode_video(data, *, loop=False):
     source = str(data) if isinstance(data, Path) else io.BytesIO(data)
     with av.open(source) as container:

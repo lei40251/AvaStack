@@ -1,11 +1,21 @@
+# TURN/STUN 客户端接入端口，应与公开 TURN_URL 一致
 listening-port=3478
+# 认证域，部署时使用自身服务域名
 realm=turn.example.com
+# 为 STUN 报文启用指纹字段，便于兼容性校验
 fingerprint
+# 使用共享密钥校验 Studio 签发的限时用户名和凭据
 use-auth-secret
+# 替换为实际共享密钥，必须与 Studio 挂载的 turn_secret 内容一致
 static-auth-secret=REPLACE_WITH_A_SHARED_SECRET
+# 中继分配端口范围下界，防火墙和 NAT 需允许该范围
 min-port=49160
+# 中继分配端口范围上界，与 min-port 共同限制媒体分配
 max-port=49260
+# 禁止将中继目标设为回环地址，适用于正式部署示例
 no-loopback-peers
+# 禁止向组播目标中继
 no-multicast-peers
 # NAT deployment example
+# 处于 NAT 后时，按 coturn 格式填写公网与内网地址映射
 # external-ip=PUBLIC_IP/PRIVATE_IP

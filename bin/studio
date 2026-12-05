@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
+# 命令失败、未定义变量或管道失败时停止，避免检查失败后继续启动
 set -euo pipefail
+# 切换到仓库根目录，使 Compose 和检查脚本使用一致的相对路径
 cd "$(dirname "$0")/.."
+# 默认加载正式部署配置，--gpu 在此基础上追加资源覆盖文件
 docker_command=(docker compose -f compose.yaml)
 if [[ "${1:-}" == "--gpu" ]]; then
     docker_command+=(-f compose.gpu.yaml)
     shift
 fi
+# 先要求 .env 存在，再把展开后的有效配置交给 Python 检查模型、密钥和本地镜像
 check() {
     if [[ ! -f .env ]]; then
         printf '%s\n' '缺少 .env，请先复制 .env.example 并填写部署配置。' >&2
@@ -13,13 +17,16 @@ check() {
     fi
     "${docker_command[@]}" config --format json | python3 deploy/check.py
 }
+# 按子命令分派：start 检查通过后启动；stop 保留容器和数据卷
 case "${1:-}" in
     check) check ;;
     start)
+        # 启动前必须检查依赖，随后禁止构建与拉取镜像
         check
         "${docker_command[@]}" up -d --no-build --pull never
         ;;
     status) "${docker_command[@]}" ps ;;
+    # 日志默认读取最近 100 行，额外参数继续传给 Compose
     logs)
         shift
         "${docker_command[@]}" logs --tail 100 "$@"

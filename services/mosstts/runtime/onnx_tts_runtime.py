@@ -1,3 +1,5 @@
+# MOSS ONNX 的高层合成流程：资源定位、文本分段、音色选择和 WAV 输出
+# 继承底层 ORT 推理能力，支持分段与流式音频解码；轻量 CPU 版本禁用参考音频克隆入口
 from __future__ import annotations
 
 import logging
@@ -47,18 +49,21 @@ MODEL_MANIFEST_CANDIDATE_RELATIVE_PATHS = (
 )
 
 
+# 展开用户目录并解析模型根路径，未指定时使用运行时默认目录
 def _resolve_model_dir_path(model_dir: str | Path | None) -> Path:
     if model_dir is None:
         return DEFAULT_BROWSER_ONNX_MODEL_DIR.expanduser().resolve()
     return Path(model_dir).expanduser().resolve()
 
 
+# 判断调用方是否请求默认模型目录，用来决定是否允许自动补齐资源
 def _default_model_dir_requested(model_dir: str | Path | None) -> bool:
     if model_dir is None:
         return True
     return _resolve_model_dir_path(model_dir) == DEFAULT_BROWSER_ONNX_MODEL_DIR.expanduser().resolve()
 
 
+# 依次检查兼容的清单相对路径，返回首个存在的文件
 def _find_manifest_path(model_dir: Path) -> Path | None:
     for relative_path in MODEL_MANIFEST_CANDIDATE_RELATIVE_PATHS:
         candidate = (model_dir / relative_path).resolve()
@@ -67,10 +72,12 @@ def _find_manifest_path(model_dir: Path) -> Path | None:
     return None
 
 
+# 检查候选目录是否包含全部必需资源名
 def _directory_contains_all(parent: Path, required_names: Sequence[str]) -> bool:
     return all((parent / name).exists() for name in required_names)
 
 
+# 以首个资源名为哨兵搜索目录，并核对其他必需文件是否齐全
 def _find_directory_with_required_names(root_dir: Path, required_names: Sequence[str]) -> Path | None:
     if not root_dir.exists():
         return None
@@ -84,6 +91,7 @@ def _find_directory_with_required_names(root_dir: Path, required_names: Sequence
     return None
 
 
+# 将嵌套下载内容提升到目标目录，已存在的目标文件保持原状
 def _promote_directory_contents(source_dir: Path, target_dir: Path) -> None:
     if source_dir.resolve() == target_dir.resolve():
         return
@@ -95,6 +103,7 @@ def _promote_directory_contents(source_dir: Path, target_dir: Path) -> None:
         shutil.move(str(child), str(destination))
 
 
+# 寻找完整资源目录并整理为运行时预期的目录层级
 def _normalize_download_layout(target_dir: Path, required_names: Sequence[str]) -> None:
     candidate_dir = _find_directory_with_required_names(target_dir, required_names)
     if candidate_dir is None:
@@ -102,6 +111,7 @@ def _normalize_download_layout(target_dir: Path, required_names: Sequence[str]) 
     _promote_directory_contents(candidate_dir, target_dir)
 
 
+# 延迟导入下载依赖，只下载指定模式的仓库资源
 def _snapshot_download_repo(
     *,
     repo_id: str,
@@ -123,6 +133,7 @@ def _snapshot_download_repo(
     )
 
 
+# 分别下载 TTS 与音频 codec 的 ONNX 资源，并整理其目录布局
 def _download_default_browser_onnx_assets(model_dir: Path) -> None:
     logging.info("browser_onnx assets missing under %s; downloading from Hugging Face.", model_dir)
     logging.info("browser_onnx TTS repo: %s", DEFAULT_BROWSER_ONNX_TTS_REPO_URL)
@@ -149,6 +160,7 @@ def _download_default_browser_onnx_assets(model_dir: Path) -> None:
     )
 
 
+# 校验模型清单；自定义目录缺失时直接报错，仅默认目录可走自动下载分支
 def ensure_browser_onnx_model_dir(model_dir: str | Path | None = None) -> Path:
     resolved_model_dir = _resolve_model_dir_path(model_dir)
     manifest_path = _find_manifest_path(resolved_model_dir)
@@ -171,6 +183,7 @@ def ensure_browser_onnx_model_dir(model_dir: str | Path | None = None) -> Path:
     return resolved_model_dir
 
 
+# 检测汉字、假名和韩文字符，用于选择分句和拼接策略
 def _contains_cjk(text: str) -> bool:
     for character in str(text or ""):
         if (
@@ -183,6 +196,7 @@ def _contains_cjk(text: str) -> bool:
     return False
 
 
+# 整理换行和句末标点，按中西文特点准备分段输入
 def _prepare_text_for_sentence_chunking(text: str) -> str:
     normalized_text = str(text or "").strip()
     if not normalized_text:
@@ -203,6 +217,7 @@ def _prepare_text_for_sentence_chunking(text: str) -> str:
     return normalized_text
 
 
+# 按指定标点拆句，并将紧邻的闭合引号或括号保留在原句末尾
 def _split_text_by_punctuation(text: str, punctuation: set[str]) -> list[str]:
     sentences: list[str] = []
     current_chars: list[str] = []
@@ -231,6 +246,7 @@ def _split_text_by_punctuation(text: str, punctuation: set[str]) -> list[str]:
     return sentences
 
 
+# 拼接相邻句段；中日韩文字直接连接，其他片段用空格分隔
 def _join_sentence_parts(left: str, right: str) -> str:
     if not left:
         return right
@@ -241,6 +257,7 @@ def _join_sentence_parts(left: str, right: str) -> str:
     return f"{left} {right}"
 
 
+# 将各通道裁到相同最短长度，再堆叠为样本乘声道的波形矩阵
 def _merge_audio_channels(channel_arrays: list[np.ndarray]) -> np.ndarray:
     if not channel_arrays:
         return np.zeros((0, 1), dtype=np.float32)
@@ -251,6 +268,7 @@ def _merge_audio_channels(channel_arrays: list[np.ndarray]) -> np.ndarray:
     return np.stack(trimmed, axis=1)
 
 
+# 沿时间轴拼接非空波形，空输入时返回保持声道信息的空矩阵
 def _concat_waveforms(waveforms: list[np.ndarray]) -> np.ndarray:
     if not waveforms:
         return np.zeros((0, 1), dtype=np.float32)
@@ -261,6 +279,7 @@ def _concat_waveforms(waveforms: list[np.ndarray]) -> np.ndarray:
     return np.concatenate(non_empty, axis=0)
 
 
+# 限幅并量化为 16 位 PCM，按矩阵声道数写出 WAV
 def _write_waveform_to_wav(path: str | Path, waveform: np.ndarray, sample_rate: int) -> Path:
     output_path = Path(path).expanduser().resolve()
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -277,6 +296,7 @@ def _write_waveform_to_wav(path: str | Path, waveform: np.ndarray, sample_rate: 
     return output_path
 
 
+# 在底层 ORT 推理上提供文本分段、音色提示和音频文件输出
 class OnnxTtsRuntime(OrtCpuRuntime):
     def __init__(
         self,
@@ -305,6 +325,7 @@ class OnnxTtsRuntime(OrtCpuRuntime):
         self.sp_model = spm.SentencePieceProcessor(model_file=str(tokenizer_path))
         self._text_normalizer_manager: WeTextProcessingManager | None = None
 
+    # 仅在启用 WeText 时延迟创建管理器，并等待预加载状态可用
     def _ensure_text_normalizer(self, enable_wetext: bool) -> WeTextProcessingManager | None:
         if not enable_wetext:
             return None
@@ -315,12 +336,15 @@ class OnnxTtsRuntime(OrtCpuRuntime):
             raise RuntimeError(snapshot.error or snapshot.message)
         return self._text_normalizer_manager
 
+    # 使用模型附带的 SentencePiece 将文本转换为整数 token 序列
     def encode_text(self, text: str) -> list[int]:
         return [int(token_id) for token_id in self.sp_model.encode(str(text or ""), out_type=int)]
 
+    # 计算实际分词长度，作为分段预算依据
     def count_text_tokens(self, text: str) -> int:
         return len(self.encode_text(text))
 
+    # 统一正文与提示文本的规范化入口，返回处理后的文本及阶段信息
     def prepare_synthesis_text(
         self,
         *,
@@ -340,6 +364,7 @@ class OnnxTtsRuntime(OrtCpuRuntime):
             text_normalizer_manager=text_normalizer_manager,
         )
 
+    # 二分寻找满足 token 预算的最长前缀，再优先回退到附近自然分隔符
     def split_text_by_token_budget(self, text: str, max_tokens: int) -> list[str]:
         remaining_text = str(text or "").strip()
         if not remaining_text:
@@ -382,6 +407,7 @@ class OnnxTtsRuntime(OrtCpuRuntime):
             remaining_text = remaining_text[cut_index:].strip()
         return pieces
 
+    # 先按句子和分句切分，再依据实际 token 数合并为预算内的文本块
     def split_voice_clone_text(self, text: str, max_tokens: int = 75) -> list[str]:
         normalized_text = str(text or "").strip()
         if not normalized_text:
@@ -432,6 +458,7 @@ class OnnxTtsRuntime(OrtCpuRuntime):
             chunks.append(current_chunk.strip())
         return chunks if len(chunks) > 1 else [normalized_text]
 
+    # 按片段词数选择衔接静音时长，用于分段波形拼接
     def estimate_voice_clone_inter_chunk_pause_seconds(self, text_chunk: str) -> float:
         word_count = len([item for item in str(text_chunk or "").strip().split() if item])
         return (
@@ -440,12 +467,14 @@ class OnnxTtsRuntime(OrtCpuRuntime):
             else DEFAULT_VOICE_CLONE_INTER_CHUNK_PAUSE_LONG_SECONDS
         )
 
+    # 轻量 CPU 版本明确拒绝参考音频，防止进入未支持的克隆路径
     def _load_reference_audio(self, reference_audio_path: str | Path) -> np.ndarray:
         raise RuntimeError(
             "Voice cloning is disabled in the lightweight CPU runtime. "
             "Use a built-in voice instead of a reference audio path."
         )
 
+    # 通过参考音频加载入口后调用 codec 编码，并提取逐帧量化 token
     def encode_reference_audio(self, reference_audio_path: str | Path) -> list[list[int]]:
         waveform = self._load_reference_audio(reference_audio_path)
         waveform_length = int(waveform.shape[-1])
@@ -469,6 +498,7 @@ class OnnxTtsRuntime(OrtCpuRuntime):
             )
         return prompt_audio_codes
 
+    # 选择参考音频或内置音色的提示 token；参考音频受当前轻量版本限制
     def resolve_prompt_audio_codes(
         self,
         *,
@@ -483,6 +513,7 @@ class OnnxTtsRuntime(OrtCpuRuntime):
             raise ValueError(f"Built-in voice not found: {resolved_voice}")
         return list(voice_row["prompt_audio_codes"])
 
+    # 将完整音频码送入 codec 解码，并处理空输入或边界条件
     def decode_full_audio_safe(self, generated_frames: list[list[int]]) -> np.ndarray:
         try:
             channel_arrays, _audio_length = self.decode_full_audio(generated_frames)
@@ -510,6 +541,7 @@ class OnnxTtsRuntime(OrtCpuRuntime):
                 [np.concatenate(chunks) if chunks else np.zeros((0,), dtype=np.float32) for chunks in merged_by_channel]
             )
 
+    # 合成单个文本块，按流式设置分批解码生成帧并记录时间与输出
     def synthesize_single_chunk(
         self,
         *,
@@ -535,6 +567,7 @@ class OnnxTtsRuntime(OrtCpuRuntime):
         first_audio_emitted_at_perf: float | None = None
         self.codec_streaming_session.reset()
 
+        # 将待处理音频码按当前预算解成波形，更新流式解码状态
         def decode_pending_frames(force: bool) -> None:
             nonlocal emitted_samples_total, first_audio_emitted_at_perf
             pending_count = len(pending_decode_frames)
@@ -562,6 +595,7 @@ class OnnxTtsRuntime(OrtCpuRuntime):
             emitted_samples_total += audio_length
             emitted_chunks.append(_merge_audio_channels([audio[0, channel_index, :audio_length] for channel_index in range(audio.shape[1])]))
 
+        # 接收每轮新增音频 token，达到流式解码条件时推进波形输出
         def on_frame(_generated_frames: list[list[int]], _step_index: int, frame: list[int]) -> None:
             pending_decode_frames.append(list(frame))
             decode_pending_frames(False)
@@ -579,6 +613,7 @@ class OnnxTtsRuntime(OrtCpuRuntime):
             "waveform": waveform,
         }
 
+    # 在引擎锁内生成音频，并按服务约定校验和转换输出
     def synthesize(
         self,
         *,

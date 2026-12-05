@@ -1,17 +1,33 @@
+# 本机部署变量可能含访问配置，模板 .env.example 仍保留在版本控制中
 .env
+# 项目本地开发环境和生成目录，不作为交付源码提交
 /.avastack-dev/
 /generated/
+# Python 运行产生的字节码与缓存
 __pycache__/
 *.pyc
+# 运行数据、密钥、模型和外部素材由部署时准备，不纳入源码
 /state/**
 /secrets/**
 /models/**
 /assets/**
+# 交付产物忽略，但保留说明文档
 /delivery/*
 !/delivery/README.md
+# 离线 wheel 安装包保留在本机，避免将二进制依赖提交仓库
 /services/melotts/wheels/
 /services/mosstts/wheels/
+# 显式重新纳入 bin 目录，仅跟踪下面列出的两个命令入口
 !/bin/
 /bin/*
 !/bin/studio
 !/bin/tts-groups
+# 本地资源准备、测试产物与工具数据
+/.local/
+
+# Local Python environments and tool caches
+# 本地虚拟环境及开发工具缓存，不影响镜像依赖清单
+/.venv/
+/.uv-cache/
+/.pytest_cache/
+/.ruff_cache/

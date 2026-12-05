@@ -1,0 +1,37 @@
+# 正式部署的独立本地 Qwen 后端，与 compose.yaml 一起使用
+# Studio 继续使用 host 网络，通过仅发布到回环地址的端口访问 Qwen
+services:
+  studio:
+    environment:
+      LLM_BASE_URL: "http://127.0.0.1:18000/v1"
+      LLM_MODEL: "qwen2.5-0.5b-instruct"
+    depends_on:
+      qwen:
+        condition: service_healthy
+  qwen:
+    image: xavatar-studio/qwen:local-cpu
+    build:
+      context: ./services/qwen
+    entrypoint: ["python", "/opt/qwen/server.py"]
+    environment:
+      HF_HUB_OFFLINE: "1"
+      CUDA_VISIBLE_DEVICES: ""
+      OMP_NUM_THREADS: "3"
+    ports:
+      - "127.0.0.1:18000:8000"
+    volumes:
+      - ./services/qwen/server.py:/opt/qwen/server.py:ro
+      - type: bind
+        source: ./models/qwen
+        target: /models/qwen
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 60s
+    restart: unless-stopped
+    init: true

@@ -1,3 +1,5 @@
+# 单轮对话的阶段事件、耗时与 RTP 计数快照
+# 实时响应可带文本预览，持久化结果记录结构化诊断；通过临时文件替换避免读取半份记录
 import asyncio
 import json
 import time
@@ -20,6 +22,7 @@ class Trace:
         self.reply_preview = ""
         self.mark("input.start")
 
+    # 追加带相对时间的阶段事件，用于后续状态和耗时计算
     def mark(self, stage, **fields):
         self.events.append({"ms": round((time.perf_counter() - self.started) * 1000, 2),
                             "stage": stage, **fields})
@@ -72,6 +75,7 @@ class Trace:
             result.update(asr_preview=self.asr_preview, reply_preview=self.reply_preview)
         return result
 
+    # 序列化最终轮次快照，并在线程中原子写入会话目录
     async def save(self, directory: Path):
         target = directory / self.session / (self.identifier + ".json")
         content = json.dumps(self.snapshot(), ensure_ascii=False, indent=2)

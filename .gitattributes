@@ -1,1 +1,2 @@
+# 将 Git 识别为文本的文件在工作区统一使用 LF 换行，避免跨 Windows/Linux 的换行差异
 * text=auto eol=lf

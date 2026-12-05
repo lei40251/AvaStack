@@ -1,3 +1,5 @@
+# MeloTTS 的 sherpa-onnx CPU 服务
+# 使用挂载的 VITS、词典和 FST 规则；串行生成音频，校验输出后重采样为共享 PCM 格式
 import os
 from pathlib import Path
 from threading import Lock
@@ -12,6 +14,7 @@ MODEL = Path("/models/melotts")
 SPEAKER = "ZH"
 
 
+# 从当前服务配置的本地目录初始化模型，供后续请求复用
 def load_model():
     vits = sherpa_onnx.OfflineTtsVitsModelConfig(
         model=str(MODEL / "model.onnx"),
@@ -34,6 +37,7 @@ def create_app(model):
     """通过共享 TTS 接口提供 MeloTTS 中文音色，输出 22050 Hz PCM。"""
     generate_lock = Lock()
 
+    # 在引擎锁内生成音频，并按服务约定校验和转换输出
     def synthesize(text):
         with generate_lock:
             output = model.generate(text, sid=0, speed=1.0)

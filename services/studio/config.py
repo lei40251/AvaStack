@@ -1,3 +1,5 @@
+# 从环境变量和只读密钥目录构造不可变运行配置
+# 启动时校验关键参数；TURN 临时凭据由共享密钥签名，配置对象供会话与服务适配器共用
 import base64
 import hashlib
 import hmac
@@ -7,31 +9,60 @@ from dataclasses import dataclass
 from pathlib import Path
 
 
+# 不可变运行设置；字段由 load 统一解析，避免各会话自行读取环境变量
 @dataclass(frozen=True)
 class Settings:
+    # HTTP 服务监听端口，同时用于本机 Origin 白名单
     port: int
+    # 部署入口的允许来源，加载时移除末尾斜杠
     origin: str
+    # FunASR WebSocket 接口地址
     asr_url: str
+    # 共享表单协议的 TTS HTTP 服务地址
     tts_url: str
+    # 提交给 TTS 的 spk_id
     tts_speaker: str
+    # 返回裸 PCM 的实际采样率，决定字节时长和音频轨节拍
     tts_sample_rate: int
+    # 外部渲染接口地址，空值选择内置循环视频
     render_url: str
+    # OpenAI 兼容 API 根地址
     llm_url: str
+    # 发送给 LLM 接口的模型标识
     llm_model: str
+    # 从 qwen_api_key 密钥文件加载的 API 凭据
     llm_key: str
+    # 浏览器连接中继的 TURN 地址
     turn_url: str
+    # 用于签发短期 TURN 凭据的共享密钥
     turn_secret: str
+    # 轮次日志和 RTC 抓包的根目录
     data_dir: Path
+    # 服务端 TURN 覆盖值：None 复用浏览器地址，空字符串禁用
     server_turn_url: str | None = None
+    # 浏览器是否仅使用 relay 候选
     browser_ice_relay_only: bool = False
+    # 合成结果缓存条数，0 禁用缓存
     tts_cache_size: int = 0
+    # 接收音频的最大秒数，限制上游异常输出
     tts_max_audio_seconds: int = 15
+    # 按 LLM 增量中的标点分句并流水合成
     tts_sentence_streaming: bool = False
+    # 是否写入会话 RTC 信令与明文抓包
+    rtc_diagnostics: bool = False
+    # 是否安装 Opus 带内 FEC 收发策略
+    opus_fec: bool = False
+    # 启用 FEC 时给编码器的预期丢包百分比
+    opus_packet_loss: int = 10
+    # 是否安装 PCMA 接收波形丢包隐藏
+    pcma_plc: bool = True
 
+    # 读取环境变量和密钥文件，校验范围后一次性创建运行配置
     @classmethod
     def load(cls):
         secrets = Path(os.getenv("STUDIO_SECRETS_DIR", "/run/studio-secrets"))
 
+        # 读取挂载密钥并去掉首尾空白；文件不存在时返回空字符串
         def secret(name):
             file = secrets / name
             return file.read_text(encoding="utf-8").strip() if file.exists() else ""
@@ -52,6 +83,9 @@ class Settings:
         max_audio_seconds = int(os.getenv("STUDIO_TTS_MAX_AUDIO_SECONDS", "15"))
         if not 1 <= max_audio_seconds <= 60:
             raise ValueError("STUDIO_TTS_MAX_AUDIO_SECONDS must be between 1 and 60")
+        opus_packet_loss = int(os.getenv("STUDIO_OPUS_PACKET_LOSS", "10"))
+        if not 1 <= opus_packet_loss <= 100:
+            raise ValueError("STUDIO_OPUS_PACKET_LOSS must be between 1 and 100")
         rate = int(os.getenv("TTS_SAMPLE_RATE", "22050"))
         if rate not in (16000, 22050, 24000, 32000, 44100, 48000):
             raise ValueError("Unsupported TTS_SAMPLE_RATE")
@@ -78,8 +112,13 @@ class Settings:
             tts_cache_size=cache_size,
             tts_max_audio_seconds=max_audio_seconds,
             tts_sentence_streaming=os.getenv("STUDIO_TTS_SENTENCE_STREAMING") == "1",
+            rtc_diagnostics=os.getenv("STUDIO_RTC_DIAGNOSTICS") == "1",
+            opus_fec=os.getenv("STUDIO_OPUS_FEC") == "1",
+            opus_packet_loss=opus_packet_loss,
+            pcma_plc=os.getenv("STUDIO_PCMA_PLC", "1") == "1",
         )
 
+    # 按浏览器或服务端用途选择 TURN 地址，并签发一小时有效的临时凭据
     def ice_servers(self, session_id, *, server=False):
         # 未设置服务端地址时复用浏览器的 TURN 地址，显式空值关闭服务端 TURN。
         url = self.turn_url

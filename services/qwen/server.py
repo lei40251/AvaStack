@@ -1,3 +1,5 @@
+# 本地 Qwen 的 OpenAI 兼容 SSE 接口，仅提供演示需要的流式生成
+# 模型从挂载目录加载且不启用远程代码；非阻塞锁限制同时推理一个请求，生成线程与 HTTP 输出协作
 """OpenAI-compatible streaming endpoint for the Compose demo."""
 
 import json
@@ -22,6 +24,7 @@ lock = Lock()
 class Handler(BaseHTTPRequestHandler):
     """为本机 Demo 提供 OpenAI 兼容的流式回复端点。"""
 
+    # 序列化 JSON 并设置长度和类型，再写入 HTTP 响应
     def write_json(self, code, value):
         payload = json.dumps(value).encode()
         self.send_response(code)
@@ -30,16 +33,19 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(payload)
 
+    # 处理健康检查路由，对其他路径返回未找到
     def do_GET(self):
         if self.path == "/healthz":
             return self.write_json(200, {"model": MODEL_NAME, "ready": True})
         self.write_json(404, {"error": "not_found"})
 
+    # 按 SSE 的 data 行和空行分隔写出事件，并立即刷新输出缓冲
     def event(self, value):
         line = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
         self.wfile.write(("data: " + line + "\n\n").encode())
         self.wfile.flush()
 
+    # 校验推理请求及资源限制，获取工作锁后处理并确保释放
     def do_POST(self):
         if self.path != "/v1/chat/completions":
             return self.write_json(404, {"error": "not_found"})
@@ -66,6 +72,7 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             lock.release()
 
+    # 应用聊天模板并启动生成线程，将模型增量转换为兼容的 SSE 事件
     def respond(self, messages, tokens):
         messages = [dict(row) for row in messages]
         if messages[0]["role"] == "system":
@@ -76,6 +83,7 @@ class Handler(BaseHTTPRequestHandler):
         streamer = TextIteratorStreamer(tokenizer, skip_prompt=True, skip_special_tokens=True, timeout=35)
         errors = []
 
+        # 在推理模式下执行模型生成，异常时记录错误并结束 streamer
         def generate():
             try:
                 with torch.inference_mode():

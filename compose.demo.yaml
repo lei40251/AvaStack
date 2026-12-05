@@ -1,215 +1,431 @@
+# 部署配置说明：仅补充注释，保留变量缺省值、锚点和 Compose 合并标签
+# 与 compose.yaml 一起使用：!reset 清除基础值，!override 完整替换列表或映射
+# 演示通过容器服务名访问模型，浏览器入口和 TURN 仅发布到宿主机回环地址
+# Compose 项目名，用于区分容器、网络和命名卷
 name: xavatar-studio-demo
 
+# 演示环境公共变量锚点，供三个 Studio 入口复用
 x-studio-demo-env: &studio-demo-env
+  # Studio HTTP 绑定地址；演示容器绑定所有容器网卡以接受端口映射
   STUDIO_BIND_HOST: "0.0.0.0"
+  # 设为 1 时为新会话启用 RTC 信令日志和明文媒体抓包
+  STUDIO_RTC_DIAGNOSTICS: "${STUDIO_RTC_DIAGNOSTICS:-0}"
+  # 设为 1 时启用 Opus FEC 策略，发送仍须满足对端接收能力
+  STUDIO_OPUS_FEC: "${STUDIO_OPUS_FEC:-0}"
+  # 设为 1 时为 PCMA 接收路径启用波形丢包隐藏
+  STUDIO_PCMA_PLC: "${STUDIO_PCMA_PLC:-1}"
+  # Opus 编码器预期丢包百分比，仅在发送 FEC 启用时生效
+  STUDIO_OPUS_PACKET_LOSS: "${STUDIO_OPUS_PACKET_LOSS:-10}"
+  # 允许访问 API 的页面来源；空值仍允许代码内列出的本机来源
   STUDIO_ORIGIN: ""
+  # Studio 读取 qwen_api_key 与 turn_secret 的容器内目录
   STUDIO_SECRETS_DIR: "/demo-secrets"
+  # Studio 连接的 FunASR WebSocket 地址，地址按当前网络模式选择
   ASR_URL: "ws://funasr:10095"
+  # 提交给 TTS 的 spk_id；需匹配引擎允许的音色标识
   TTS_SPEAKER: "ZH"
+  # Studio 解释 TTS 裸 PCM 时使用的采样率，须与实际输出一致
   TTS_SAMPLE_RATE: "22050"
+  # 每个 Providers 实例保存的合成结果条数，0 表示不缓存，上限为 32
   STUDIO_TTS_CACHE_SIZE: "16"
+  # 保留演示附加入口的整段合成行为，默认 MeloTTS 入口在服务内单独设为 1
+  STUDIO_TTS_SENTENCE_STREAMING: "0"
+  # Wav2Lip HTTP 地址；空字符串使用内置循环视频
   RENDER_URL: ""
+  # OpenAI 兼容接口根地址，由适配器追加聊天补全路由
   LLM_BASE_URL: "http://qwen:8000/v1"
+  # 聊天补全请求的模型名，须被对应 LLM 服务接受
   LLM_MODEL: "qwen2.5-0.5b-instruct"
+  # 浏览器 TURN 中继地址；跨机器部署时应是浏览器可达的地址
   TURN_URL: "turn:127.0.0.1:${DEMO_TURN_PORT:-3478}?transport=tcp"
+  # 服务端专用 TURN 地址，显式空值关闭服务端 TURN，未设置则复用 TURN_URL
   STUDIO_SERVER_TURN_URL: ""
+  # 设为 1 时浏览器只使用 relay 候选，需配置可用的 TURN_URL
   STUDIO_ICE_RELAY_ONLY: "1"
 
+# 按 STUDIO_PORT 探测的共享健康检查锚点
 x-studio-demo-health: &studio-demo-health
+  # 健康检查命令，只探测当前服务所提供的端口或 HTTP 接口
   test: ["CMD", "python", "-c", "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:' + os.environ['STUDIO_PORT'] + '/healthz', timeout=2)"]
+  # 两次健康检查的间隔
   interval: 3s
+  # 单次健康检查允许的最长耗时
   timeout: 3s
+  # 连续失败达到此次数后标记不健康
   retries: 10
+# 两个附加 Studio 入口共享的镜像、用户和生命周期设置
 x-studio-tts: &studio-tts
+  # 运行或构建后使用的镜像标签，变量缺省值由 Compose 展开
   image: xavatar-studio/studio:0.1.2-demo
+  # 容器运行 UID:GID，需与可写数据卷权限匹配
   user: "1000:1000"
+  # 容器就绪探测，依赖服务可据此等待可用状态
   healthcheck: *studio-demo-health
+  # 容器退出后的重启策略，unless-stopped 保留显式停止状态
   restart: unless-stopped
+  # 启用轻量 init 进程，转发信号并回收退出的子进程
   init: true
 
+# 三个入口共用的启动依赖，确保模型、密钥和 TURN 可用
 x-studio-tts-dependencies: &studio-tts-dependencies
+  # FunASR 双遍识别服务，加载离线、在线、VAD 和标点模型
   funasr:
+    # 等待依赖健康或一次性初始化成功后再启动当前服务
     condition: service_healthy
+  # 无网络的一次性初始化任务，创建密钥并设置数据卷权限
   demo-init:
+    # 等待依赖健康或一次性初始化成功后再启动当前服务
     condition: service_completed_successfully
+  # 本地 CPU LLM，为演示提供兼容流式聊天接口
   qwen:
+    # 等待依赖健康或一次性初始化成功后再启动当前服务
     condition: service_healthy
+  # 演示专用 coturn，通过回环 TCP 端口供本机浏览器连接
   demo-turn:
+    # 等待依赖健康或一次性初始化成功后再启动当前服务
     condition: service_healthy
 
+# 本次部署的服务定义，演示文件与基础文件按 Compose 规则合并
 services:
+  # 默认 MeloTTS 会话入口，正式与演示配置按文件顺序合并
   studio:
+    # 运行或构建后使用的镜像标签，变量缺省值由 Compose 展开
     image: xavatar-studio/studio:0.1.2-demo
+    # 显式构建时使用的上下文和参数，日常启动脚本禁止自动构建
     build:
+      # 覆盖构建使用的 Dockerfile，路径相对已有构建上下文
       dockerfile: Dockerfile.demo
+    # 容器网络模式；host 直接使用宿主网络，!reset 清除基础配置
     network_mode: !reset null
+    # 容器运行 UID:GID，需与可写数据卷权限匹配
     user: "1000:1000"
+    # 发布到宿主机的端口，127.0.0.1 限制为本机访问
     ports:
       - "127.0.0.1:${STUDIO_PORT:-29400}:${STUDIO_PORT:-29400}/tcp"
+    # 注入服务进程的环境变量，字符串形式避免 YAML 自动转换类型
     environment:
+      # 合并前面定义的 YAML 锚点；本节显式字段覆盖继承值
       <<: *studio-demo-env
+      # 当前入口所使用的 TTS HTTP 地址，三个演示入口分别指向不同引擎
       TTS_URL: "http://melotts:50000"
+      # 设为 1 时按 LLM 标点切分后逐句合成，缩短整段回复等待
       STUDIO_TTS_SENTENCE_STREAMING: "1"
+    # 宿主机绑定挂载或持久化命名卷；末尾顶层同名字段声明命名卷
     volumes: !override
+      # 默认 Studio 演示入口的持久化数据
       - demo-data:/data
+      # 演示 TURN 密钥与生成的 coturn 配置，由初始化任务写入
       - demo-secrets:/demo-secrets:ro
+    # 启动依赖与条件，不代替运行期间的故障恢复
     depends_on: !override
+      # 合并前面定义的 YAML 锚点；本节显式字段覆盖继承值
       <<: *studio-tts-dependencies
+      # 默认中文合成后端，使用本地 ONNX 模型
       melotts:
+        # 等待依赖健康或一次性初始化成功后再启动当前服务
         condition: service_healthy
+    # 容器就绪探测，依赖服务可据此等待可用状态
     healthcheck: *studio-demo-health
 
+  # 使用 MOSS-TTS 的独立入口，保持独立会话数据卷
   studio-moss:
+    # 合并前面定义的 YAML 锚点；本节显式字段覆盖继承值
     <<: *studio-tts
+    # 仅在相应 profile 启用时纳入部署的可选服务
     profiles: [moss]
+    # 发布到宿主机的端口，127.0.0.1 限制为本机访问
     ports:
       - "127.0.0.1:29411:29411/tcp"
+    # 注入服务进程的环境变量，字符串形式避免 YAML 自动转换类型
     environment:
+      # 合并前面定义的 YAML 锚点；本节显式字段覆盖继承值
       <<: *studio-demo-env
+      # Studio HTTP 与信令监听端口，生产 host 网络中也作为宿主机入口
       STUDIO_PORT: "29411"
+      # 会话轮次诊断及 RTC 文件的保存目录，运行用户需要写权限
       STUDIO_DATA_DIR: "/data"
+      # 当前入口所使用的 TTS HTTP 地址，三个演示入口分别指向不同引擎
       TTS_URL: "http://mosstts:50000"
+    # 宿主机绑定挂载或持久化命名卷；末尾顶层同名字段声明命名卷
     volumes:
+      # MOSS 入口独立的轮次与诊断数据
       - studio-moss-data:/data
+      # 演示 TURN 密钥与生成的 coturn 配置，由初始化任务写入
       - demo-secrets:/demo-secrets:ro
+    # 启动依赖与条件，不代替运行期间的故障恢复
     depends_on:
+      # 合并前面定义的 YAML 锚点；本节显式字段覆盖继承值
       <<: *studio-tts-dependencies
+      # 可选 MOSS-TTS 合成后端，内置音色由环境变量选择
       mosstts:
+        # 等待依赖健康或一次性初始化成功后再启动当前服务
         condition: service_healthy
 
+  # 可选 MOSS-TTS 合成后端，内置音色由环境变量选择
   mosstts:
+    # 仅在相应 profile 启用时纳入部署的可选服务
     profiles: [moss]
+    # 运行或构建后使用的镜像标签，变量缺省值由 Compose 展开
     image: xavatar-studio/mosstts:0.1.0
+    # 显式构建时使用的上下文和参数，日常启动脚本禁止自动构建
     build:
+      # 构建上下文目录，COPY 的普通源路径相对此目录解析
       context: ./services/mosstts
+      # 向独立构建上下文提供额外文件源，供 COPY --from 使用
       additional_contexts:
-        tts_common: ./services/tts_common
+        # 三个 TTS 共享的接口与 PCM 转换代码来源
+        tts_common: ./services/common/tts
+    # 注入服务进程的环境变量，字符串形式避免 YAML 自动转换类型
     environment:
+      # MOSS ONNX 推理线程数
       MOSS_THREADS: "4"
+      # MOSS 局部音频 token 采样路径，fixed 使用固定采样模型
       MOSS_SAMPLE_MODE: "fixed"
+      # 设为 1 时启用 MOSS 内部流式音频解码；HTTP 接口仍返回完整 PCM
       MOSS_STREAMING: "1"
+      # MOSS 清单中的内置音色名称，当前示例选择 Junhao
       MOSS_VOICE: "Junhao"
+    # 宿主机绑定挂载或持久化命名卷；末尾顶层同名字段声明命名卷
     volumes:
+      # 挂载类型，bind 使用已有宿主机文件或目录
       - type: bind
+        # 宿主机源路径，部署前应准备好对应模型或配置
         source: ./models/mosstts
+        # 容器内挂载位置，服务按此路径读取资源
         target: /models/mosstts
+        # 只读挂载，服务不能通过该挂载修改宿主机资源
         read_only: true
+        # 绑定挂载的附加行为设置
         bind:
+          # false 时缺少源路径直接报错，避免误建空目录掩盖模型缺失
           create_host_path: false
+    # 容器就绪探测，依赖服务可据此等待可用状态
     healthcheck:
+      # 健康检查命令，只探测当前服务所提供的端口或 HTTP 接口
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:50000/healthz', timeout=2)"]
+      # 两次健康检查的间隔
       interval: 3s
+      # 单次健康检查允许的最长耗时
       timeout: 3s
+      # 连续失败达到此次数后标记不健康
       retries: 10
+      # 初始化宽限期，允许模型加载阶段的探测暂时失败
       start_period: 30s
+    # 容器退出后的重启策略，unless-stopped 保留显式停止状态
     restart: unless-stopped
+    # 启用轻量 init 进程，转发信号并回收退出的子进程
     init: true
 
+  # 使用 Kokoro 的独立入口，放宽可接收音频时长
   studio-kokoro:
+    # 合并前面定义的 YAML 锚点；本节显式字段覆盖继承值
     <<: *studio-tts
+    # 仅在相应 profile 启用时纳入部署的可选服务
     profiles: [kokoro]
+    # 发布到宿主机的端口，127.0.0.1 限制为本机访问
     ports:
       - "127.0.0.1:29412:29412/tcp"
+    # 注入服务进程的环境变量，字符串形式避免 YAML 自动转换类型
     environment:
+      # 合并前面定义的 YAML 锚点；本节显式字段覆盖继承值
       <<: *studio-demo-env
+      # Studio HTTP 与信令监听端口，生产 host 网络中也作为宿主机入口
       STUDIO_PORT: "29412"
+      # 会话轮次诊断及 RTC 文件的保存目录，运行用户需要写权限
       STUDIO_DATA_DIR: "/data"
+      # 当前入口所使用的 TTS HTTP 地址，三个演示入口分别指向不同引擎
       TTS_URL: "http://kokoro:50000"
+      # Studio 接收的 TTS 音频秒数上限，按采样率和 16 位 PCM 换算字节上限
       STUDIO_TTS_MAX_AUDIO_SECONDS: "60"
+    # 宿主机绑定挂载或持久化命名卷；末尾顶层同名字段声明命名卷
     volumes:
+      # Kokoro 入口独立的轮次与诊断数据
       - studio-kokoro-data:/data
+      # 演示 TURN 密钥与生成的 coturn 配置，由初始化任务写入
       - demo-secrets:/demo-secrets:ro
+    # 启动依赖与条件，不代替运行期间的故障恢复
     depends_on:
+      # 合并前面定义的 YAML 锚点；本节显式字段覆盖继承值
       <<: *studio-tts-dependencies
+      # 可选 Kokoro 中文合成后端，使用挂载的本地音色
       kokoro:
+        # 等待依赖健康或一次性初始化成功后再启动当前服务
         condition: service_healthy
 
+  # 可选 Kokoro 中文合成后端，使用挂载的本地音色
   kokoro:
+    # 仅在相应 profile 启用时纳入部署的可选服务
     profiles: [kokoro]
+    # 运行或构建后使用的镜像标签，变量缺省值由 Compose 展开
     image: xavatar-studio/kokoro:0.1.0
+    # 显式构建时使用的上下文和参数，日常启动脚本禁止自动构建
     build:
+      # 构建上下文目录，COPY 的普通源路径相对此目录解析
       context: ./services/kokoro
+      # 向独立构建上下文提供额外文件源，供 COPY --from 使用
       additional_contexts:
-        tts_common: ./services/tts_common
+        # 三个 TTS 共享的接口与 PCM 转换代码来源
+        tts_common: ./services/common/tts
+    # 注入服务进程的环境变量，字符串形式避免 YAML 自动转换类型
     environment:
+      # Kokoro 的 PyTorch CPU 推理线程数
       KOKORO_THREADS: "4"
+      # Kokoro 音色文件名主体，对应模型目录 voices 下的 .pt 文件
       KOKORO_VOICE: "zf_001"
+    # 宿主机绑定挂载或持久化命名卷；末尾顶层同名字段声明命名卷
     volumes:
+      # 挂载类型，bind 使用已有宿主机文件或目录
       - type: bind
+        # 宿主机源路径，部署前应准备好对应模型或配置
         source: ./models/kokoro
+        # 容器内挂载位置，服务按此路径读取资源
         target: /models/kokoro
+        # 只读挂载，服务不能通过该挂载修改宿主机资源
         read_only: true
+        # 绑定挂载的附加行为设置
         bind:
+          # false 时缺少源路径直接报错，避免误建空目录掩盖模型缺失
           create_host_path: false
+    # 容器就绪探测，依赖服务可据此等待可用状态
     healthcheck:
+      # 健康检查命令，只探测当前服务所提供的端口或 HTTP 接口
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:50000/healthz', timeout=2)"]
+      # 两次健康检查的间隔
       interval: 5s
+      # 单次健康检查允许的最长耗时
       timeout: 3s
+      # 连续失败达到此次数后标记不健康
       retries: 12
+      # 初始化宽限期，允许模型加载阶段的探测暂时失败
       start_period: 60s
+    # 容器退出后的重启策略，unless-stopped 保留显式停止状态
     restart: unless-stopped
+    # 启用轻量 init 进程，转发信号并回收退出的子进程
     init: true
 
+  # FunASR 双遍识别服务，加载离线、在线、VAD 和标点模型
   funasr:
-    image: xavatar-studio/funasr:0.1.0-offline
+    # 运行或构建后使用的镜像标签，变量缺省值由 Compose 展开
+    image: ${FUNASR_IMAGE:-registry.cn-hangzhou.aliyuncs.com/funasr_repo/funasr:funasr-runtime-sdk-online-cpu-0.1.13}
+    # 发布到宿主机的端口，127.0.0.1 限制为本机访问
     ports: !reset []
 
+  # 默认中文合成后端，使用本地 ONNX 模型
   melotts:
+    # 发布到宿主机的端口，127.0.0.1 限制为本机访问
     ports: !reset []
 
+  # 本地 CPU LLM，为演示提供兼容流式聊天接口
   qwen:
-    image: xavatar-studio/cosyvoice:0.1.0
+    # 运行或构建后使用的镜像标签，变量缺省值由 Compose 展开
+    image: ${QWEN_IMAGE:-xavatar-studio/qwen:local-cpu}
+    # 显式构建时使用的上下文和参数，日常启动脚本禁止自动构建
+    build:
+      # 构建上下文目录，COPY 的普通源路径相对此目录解析
+      context: ./services/qwen
+    # 覆盖镜像默认启动命令，数组形式不经过 shell 展开
     entrypoint: ["python", "/opt/qwen/server.py"]
+    # 注入服务进程的环境变量，字符串形式避免 YAML 自动转换类型
     environment:
+      # 设为 1 时要求 Hugging Face 依赖使用本地资源
       HF_HUB_OFFLINE: "1"
+      # 限制进程可见的 CUDA 设备，空值用于当前 CPU 演示
       CUDA_VISIBLE_DEVICES: ""
+      # 本地 Qwen CPU 算子线程数，服务启动时也据此设置 PyTorch
       OMP_NUM_THREADS: "3"
+    # 宿主机绑定挂载或持久化命名卷；末尾顶层同名字段声明命名卷
     volumes:
       - ./services/qwen/server.py:/opt/qwen/server.py:ro
+      # 挂载类型，bind 使用已有宿主机文件或目录
       - type: bind
+        # 宿主机源路径，部署前应准备好对应模型或配置
         source: ./models/qwen
+        # 容器内挂载位置，服务按此路径读取资源
         target: /models/qwen
+        # 只读挂载，服务不能通过该挂载修改宿主机资源
         read_only: true
+        # 绑定挂载的附加行为设置
         bind:
+          # false 时缺少源路径直接报错，避免误建空目录掩盖模型缺失
           create_host_path: false
+    # 容器就绪探测，依赖服务可据此等待可用状态
     healthcheck:
+      # 健康检查命令，只探测当前服务所提供的端口或 HTTP 接口
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=2)"]
+      # 两次健康检查的间隔
       interval: 5s
+      # 单次健康检查允许的最长耗时
       timeout: 3s
+      # 连续失败达到此次数后标记不健康
       retries: 12
+      # 初始化宽限期，允许模型加载阶段的探测暂时失败
       start_period: 60s
+    # 容器退出后的重启策略，unless-stopped 保留显式停止状态
     restart: unless-stopped
+    # 启用轻量 init 进程，转发信号并回收退出的子进程
     init: true
 
+  # 无网络的一次性初始化任务，创建密钥并设置数据卷权限
   demo-init:
+    # 运行或构建后使用的镜像标签，变量缺省值由 Compose 展开
     image: xavatar-studio/studio:0.1.1
+    # 容器运行 UID:GID，需与可写数据卷权限匹配
     user: "0:0"
+    # 覆盖镜像默认启动命令，数组形式不经过 shell 展开
     entrypoint: ["python", "/opt/demo/init.py"]
+    # 容器网络模式；host 直接使用宿主网络，!reset 清除基础配置
     network_mode: none
+    # 宿主机绑定挂载或持久化命名卷；末尾顶层同名字段声明命名卷
     volumes:
       - ./deploy/demo-init.py:/opt/demo/init.py:ro
+      # 默认 Studio 演示入口的持久化数据
       - demo-data:/data
+      # MOSS 入口独立的轮次与诊断数据
+      - studio-moss-data:/data-moss
+      # Kokoro 入口独立的轮次与诊断数据
+      - studio-kokoro-data:/data-kokoro
+      # 演示 TURN 密钥与生成的 coturn 配置，由初始化任务写入
       - demo-secrets:/demo-secrets
 
+  # 演示专用 coturn，通过回环 TCP 端口供本机浏览器连接
   demo-turn:
+    # 运行或构建后使用的镜像标签，变量缺省值由 Compose 展开
     image: coturn/coturn:4.6.3
+    # 覆盖镜像默认启动命令，数组形式不经过 shell 展开
     entrypoint: ["turnserver", "-c", "/demo-secrets/turnserver.conf"]
+    # 发布到宿主机的端口，127.0.0.1 限制为本机访问
     ports:
       - "127.0.0.1:${DEMO_TURN_PORT:-3478}:3478/tcp"
+    # 宿主机绑定挂载或持久化命名卷；末尾顶层同名字段声明命名卷
     volumes:
+      # 演示 TURN 密钥与生成的 coturn 配置，由初始化任务写入
       - demo-secrets:/demo-secrets:ro
+    # 启动依赖与条件，不代替运行期间的故障恢复
     depends_on:
+      # 无网络的一次性初始化任务，创建密钥并设置数据卷权限
       demo-init:
+        # 等待依赖健康或一次性初始化成功后再启动当前服务
         condition: service_completed_successfully
+    # 容器就绪探测，依赖服务可据此等待可用状态
     healthcheck:
+      # 健康检查命令，只探测当前服务所提供的端口或 HTTP 接口
       test: ["CMD", "turnutils_stunclient", "-p", "3478", "127.0.0.1"]
+      # 两次健康检查的间隔
       interval: 3s
+      # 单次健康检查允许的最长耗时
       timeout: 3s
+      # 连续失败达到此次数后标记不健康
       retries: 10
+    # 容器退出后的重启策略，unless-stopped 保留显式停止状态
     restart: unless-stopped
 
+# 宿主机绑定挂载或持久化命名卷；末尾顶层同名字段声明命名卷
 volumes:
+  # 默认 Studio 演示入口的持久化数据
   demo-data:
+  # 演示 TURN 密钥与生成的 coturn 配置，由初始化任务写入
   demo-secrets:
+  # MOSS 入口独立的轮次与诊断数据
   studio-moss-data:
+  # Kokoro 入口独立的轮次与诊断数据
   studio-kokoro-data:

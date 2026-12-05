@@ -1,7 +1,10 @@
+# 从环境变量读取站点域名，Caddy 按该站点配置 HTTPS 入口
 {$STUDIO_HOSTNAME} {
+    # 为站点启用 HTTP Basic Auth，密码字段必须使用 Caddy 可识别的哈希
     basic_auth {
         {$STUDIO_USERNAME} {$STUDIO_PASSWORD_HASH}
     }
 
+    # 将通过认证的请求转发到本机 Studio，代理同时承载 HTTP 与信令请求
     reverse_proxy 127.0.0.1:{$STUDIO_PORT}
 }

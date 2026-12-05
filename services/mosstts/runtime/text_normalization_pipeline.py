@@ -1,3 +1,5 @@
+# TTS 文本规范化编排：鲁棒清洗、可选 WeText 语义处理及最终清洗
+# 保留各阶段与语言信息，WeText 由后台线程预加载；中文连字符先保护，避免错误读成减号
 from __future__ import annotations
 
 import logging
@@ -13,6 +15,7 @@ CUSTOM_ZH_WETEXT_CACHE_DIR = Path(__file__).resolve().parent / ".cache" / "wetex
 _ZH_WETEXT_KEEP_HYPHEN = "___KEEP_HYPHEN_BEFORE_ZH_WETEXT___"
 
 
+# 不可变的规范化加载状态，向调用方暴露就绪与失败信息
 @dataclass(frozen=True)
 class TextNormalizationSnapshot:
     state: str
@@ -21,11 +24,13 @@ class TextNormalizationSnapshot:
     ready: bool = False
     available: bool = False
 
+    # 将规范化状态转换为便于调用端判断的失败标志
     @property
     def failed(self) -> bool:
         return self.state == "failed"
 
 
+# 以状态锁和处理锁分离预加载管理与实际文本规范化
 class WeTextProcessingManager:
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -38,6 +43,7 @@ class WeTextProcessingManager:
         self._available = True
         self._normalizers: dict[str, object] | None = None
 
+    # 在状态锁保护下返回规范化加载状态的不可变快照
     def snapshot(self) -> TextNormalizationSnapshot:
         with self._lock:
             return TextNormalizationSnapshot(
@@ -48,12 +54,14 @@ class WeTextProcessingManager:
                 available=self._available,
             )
 
+    # 在锁内原子更新预加载阶段、说明与异常信息
     def _set_state(self, *, state: str, message: str, error: str | None = None) -> None:
         with self._lock:
             self._state = state
             self._message = message
             self._error = error
 
+    # 在状态锁内确保只启动一次后台预加载线程
     def start(self) -> None:
         with self._lock:
             if self._started:
@@ -62,6 +70,7 @@ class WeTextProcessingManager:
             self._thread = threading.Thread(target=self._run, name="wetext-preload", daemon=True)
             self._thread.start()
 
+    # 按需启动预加载线程，等待其结束后返回最终状态
     def ensure_ready(self) -> TextNormalizationSnapshot:
         with self._lock:
             if not self._started:
@@ -73,9 +82,11 @@ class WeTextProcessingManager:
             thread.join()
         return self.snapshot()
 
+    # 保留管理器关闭接口；当前实现没有额外清理动作
     def close(self) -> None:
         return
 
+    # 执行预加载并记录 running、ready 或 failed 状态，保留异常供请求端使用
     def _run(self) -> None:
         if not self._available:
             self._set_state(
@@ -92,6 +103,7 @@ class WeTextProcessingManager:
             logging.exception("WeTextProcessing preload failed")
             self._set_state(state="failed", message="WeTextProcessing preload failed.", error=str(exc))
 
+    # 延迟创建中英文 WeText 规则对象，复用已有实例与缓存
     def _ensure_normalizers_loaded(self) -> dict[str, object]:
         with self._lock:
             if self._normalizers is not None:
@@ -113,6 +125,7 @@ class WeTextProcessingManager:
             }
             return self._normalizers
 
+    # 在单独的规范化锁内处理正文和提示，避免并发调用共享规则对象
     def normalize(self, *, text: str, prompt_text: str, language: str) -> tuple[str, str]:
         snapshot = self.ensure_ready()
         if not snapshot.ready:
@@ -128,6 +141,7 @@ class WeTextProcessingManager:
             return normalized_text, normalized_prompt_text
 
 
+# 优先按汉字和拉丁字母判断语言，没有文字线索时回退到音色语言
 def resolve_text_normalization_language(*, text: str, voice: str) -> str:
     if re.search(r"[\u3400-\u9fff]", text):
         return "zh"
@@ -190,6 +204,7 @@ def _rewrite_hyphens_before_zh_wetext(text: str) -> str:
     return rewritten.replace(_ZH_WETEXT_KEEP_HYPHEN, "-")
 
 
+# 按开关编排鲁棒预清洗、WeText 和后清洗，并返回每阶段的处理元数据
 def prepare_tts_request_texts(
     *,
     text: str,

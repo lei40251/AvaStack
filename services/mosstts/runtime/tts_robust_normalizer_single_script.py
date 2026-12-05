@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+# 轻量文本清洗与回归样例
+# 先保护 URL、版本和文件名等高风险片段，再整理标点、空白和 Markdown，最后恢复原片段
 
 """
 TTS 输入鲁棒性正则化器（非语义 TN）
@@ -117,6 +119,7 @@ def normalize_tts_text(text: str) -> str:
 # 具体规则
 # ---------------------------
 
+# 统一 Unicode 和不可见字符等基础输入形式
 def _base_cleanup(text: str) -> str:
     text = text.replace("\r\n", "\n").replace("\r", "\n").replace("\u3000", " ")
     text = _ZERO_WIDTH_RE.sub("", text)
@@ -129,6 +132,7 @@ def _base_cleanup(text: str) -> str:
     return "".join(cleaned)
 
 
+# 清理 Markdown 前缀与链接结构，将换行转换为可朗读的边界
 def _normalize_markdown_and_lines(text: str) -> str:
     # Markdown 链接：[text](url) -> text url
     text = re.sub(r"\[([^\[\]]+?)\]\((https?://[^)\s]+)\)", r"\1 \2", text)
@@ -156,6 +160,7 @@ def _normalize_markdown_and_lines(text: str) -> str:
     return "".join(merged)
 
 
+# 把高风险片段替换为占位符，保存原文供后续恢复
 def _protect_spans(text: str) -> tuple[str, list[str]]:
     protected: list[str] = []
 
@@ -178,12 +183,14 @@ def _protect_spans(text: str) -> tuple[str, list[str]]:
     return text, protected
 
 
+# 按保护记录还原占位符，防止路径、URL 和版本字符串被普通规则损坏
 def _restore_spans(text: str, protected: list[str]) -> str:
     for idx, original in enumerate(protected):
         text = text.replace(f"___PROT{idx}___", original)
     return text
 
 
+# 把未受保护的普通文本下划线整理为空格
 def _normalize_visible_underscores(text: str) -> str:
     parts = re.split(rf"({_PROT})", text)
     return "".join(
@@ -192,6 +199,7 @@ def _normalize_visible_underscores(text: str) -> str:
     )
 
 
+# 将流程箭头转换为朗读停顿或衔接符号
 def _normalize_flow_arrows(text: str) -> str:
     return re.sub(
         r"\s*(?:<[-=]+>|[-=]+>|<[-=]+|[→←↔⇒⇐⇔⟶⟵⟷⟹⟸⟺↦↤↪↩])\s*",
@@ -200,6 +208,7 @@ def _normalize_flow_arrows(text: str) -> str:
     )
 
 
+# 按中西文脚本和保护片段处理空格，避免破坏英文单词边界
 def _normalize_spaces(text: str) -> str:
     # 统一空白
     text = re.sub(r"[ \t\r\f\v]+", " ", text)
@@ -229,6 +238,7 @@ def _normalize_spaces(text: str) -> str:
     return re.sub(r" {2,}", " ", text).strip()
 
 
+# 整理括号、引号、标题和破折号等结构符号，保留内容与停顿语义
 def _normalize_structural_punctuation(text: str) -> str:
     # 各类结构性括号：统一转成双引号包裹内容
     text = re.sub(r"\[\s*([^\[\]]+?)\s*\]", r'"\1"', text)
@@ -252,6 +262,7 @@ def _normalize_structural_punctuation(text: str) -> str:
     return text
 
 
+# 压缩连续同类标点，保留问号与叹号混用时的语气
 def _normalize_repeated_punctuation(text: str) -> str:
     # 省略号 / 连续句点
     text = re.sub(r"(?:\.{3,}|…{2,}|……+)", "。", text)
@@ -275,6 +286,7 @@ def _normalize_repeated_punctuation(text: str) -> str:
     return text
 
 
+# 在需要时补充句末标点，并保留末尾闭合符号的位置
 def _ensure_terminal_punctuation(text: str) -> str:
     if not text:
         return text
@@ -290,6 +302,7 @@ def _ensure_terminal_punctuation(text: str) -> str:
     return text + "。"
 
 
+# 逐行处理句末标点，避免多行内容连成缺少停顿的一段
 def _ensure_terminal_punctuation_by_line(text: str) -> str:
     if not text:
         return text
@@ -375,6 +388,7 @@ TEST_CASES = [
 ]
 
 
+# 执行脚本内置清洗样例，逐项对比预期文本并汇总失败
 def run_tests(verbose: bool = True) -> None:
     failed = []
 

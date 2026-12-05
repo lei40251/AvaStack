@@ -1,15 +1,8 @@
 #!/usr/bin/env bash
-# 启动保留的三个 TTS 演示入口，兼容原有的 a 参数。
+# 三个入口共用同一套检查、构建和启停命令
+# 启用严格 shell 错误处理，入口自身只负责定位与转交命令
 set -euo pipefail
-
+# 以脚本位置确定项目根目录，避免调用位置影响资源查找
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
-compose=(docker compose -p xavatar-studio-demo
-         -f compose.yaml -f compose.demo.yaml --profile moss --profile kokoro)
-
-if [[ $# -gt 1 || "${1:-a}" != a ]]; then
-    echo "Usage: $0 [a]" >&2
-    exit 1
-fi
-
-"${compose[@]}" up -d --build --pull never --wait --wait-timeout 300 studio studio-moss studio-kokoro
-printf 'http://127.0.0.1:%s/\n' 29400 29411 29412
+# 用统一 Python CLI 替换 shell 进程，参数与退出码直接传递
+exec python3 deploy/demo.py "$@"

@@ -1,9 +1,20 @@
+# 部署配置说明：仅补充注释，保留变量缺省值、锚点和 Compose 合并标签
+# 作为 compose.yaml 的覆盖文件使用，仅为可选 renderer 服务申请 GPU
+# 本次部署的服务定义，演示文件与基础文件按 Compose 规则合并
 services:
+  # 可选口型渲染服务，需要已有授权运行时、权重与形象素材
   renderer:
+    # 容器资源需求的部署声明，此覆盖文件仅增加渲染 GPU 申请
     deploy:
+      # 服务的资源限制或预留定义
       resources:
+        # 向运行环境声明所需资源
         reservations:
+          # 申请给渲染服务使用的设备列表
           devices:
+            # 设备提供驱动，此处使用 NVIDIA 容器运行支持
             - driver: nvidia
+              # 选择宿主机 GPU 编号，可通过 RENDER_GPU 覆盖
               device_ids: ["${RENDER_GPU:-0}"]
+              # 声明需要 GPU 能力
               capabilities: [gpu]

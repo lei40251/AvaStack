@@ -1,3 +1,5 @@
+# 正式部署的启动前检查，输入是 docker compose config 输出的 JSON
+# 按实际启用的服务校验模型、密钥、可写目录和本地镜像，发现问题时以非零状态退出
 """根据合并后的 Compose 配置检查交付依赖，供 bin/studio 启动前调用。"""
 
 import json

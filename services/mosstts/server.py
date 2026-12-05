@@ -1,3 +1,5 @@
+# MOSS-TTS Nano ONNX 服务，使用内置音色生成临时 WAV
+# 模型调用由锁保护；请求无论成功或失败都会清理对应 WAV，HTTP 返回统一格式的裸 PCM
 import os
 import sys
 import uuid
@@ -24,6 +26,7 @@ TEMP_DIR = Path(os.getenv("MOSS_TEMP_DIR", "/tmp/moss-tts"))
 SPEAKERS = {"ZH", VOICE}
 
 
+# 从当前服务配置的本地目录初始化模型，供后续请求复用
 def load_model():
     if not MODEL_ROOT.exists():
         raise RuntimeError(f"MOSS model directory not found: {MODEL_ROOT}")
@@ -38,6 +41,7 @@ def load_model():
     )
 
 
+# 检查 WAV 位深和声道，混合为单声道并限制转换后的输出时长
 def pcm_from_wav(path: Path) -> bytes:
     with wave.open(str(path), "rb") as source:
         channels = source.getnchannels()
@@ -60,6 +64,7 @@ def create_app(runtime):
     generate_lock = Lock()
     TEMP_DIR.mkdir(parents=True, exist_ok=True)
 
+    # 在引擎锁内生成音频，并按服务约定校验和转换输出
     def synthesize(text):
         output = TEMP_DIR / f"{uuid.uuid4().hex}.wav"
         try:

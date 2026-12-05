@@ -1,2 +1,8 @@
+# Python 依赖版本保持原值；包含 --hash 的清单用于离线安装时的完整性校验
+# 异步 HTTP/WebSocket 客户端与 Studio Web 服务
 aiohttp==3.14.3
+# Python WebRTC 协商、RTP/RTCP 和媒体传输；RTC 扩展依赖此固定版本
 aiortc==1.15.0
+# cryptography 51.0.1 stalls the aiortc DTLS handshake
+# DTLS/SRTP 所需加密基础；保留当前版本以避开已有握手兼容问题
+cryptography==50.0.0

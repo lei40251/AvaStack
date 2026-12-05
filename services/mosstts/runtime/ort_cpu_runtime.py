@@ -1,3 +1,5 @@
+# MOSS ONNX 底层运行时：会话加载、张量布局、采样和自回归生成
+# 全局模型维护文本与音频帧上下文，局部解码器生成各量化通道 token，音频 codec 将 token 还原成波形
 from __future__ import annotations
 
 import json
@@ -27,10 +29,12 @@ MODEL_DIR_ALIAS_MAP = {
 }
 
 
+# 返回最大分数对应的索引，供确定性选择路径使用
 def _argmax(values: np.ndarray) -> int:
     return int(np.argmax(values))
 
 
+# 规范化执行设备选项，并拒绝不受支持的值
 def _normalize_execution_provider(raw_execution_provider: str | None) -> str:
     normalized = str(raw_execution_provider or EXECUTION_PROVIDER_CPU).strip().lower()
     if normalized in {EXECUTION_PROVIDER_CPU, "CPUExecutionProvider".lower()}:
@@ -40,6 +44,7 @@ def _normalize_execution_provider(raw_execution_provider: str | None) -> str:
     raise ValueError("execution_provider must be one of: cpu, cuda")
 
 
+# 结合运行设备和可用 ORT provider 确定会话执行后端
 def _resolve_ort_providers(execution_provider: str) -> list[Any]:
     normalized = _normalize_execution_provider(execution_provider)
     if normalized == EXECUTION_PROVIDER_CPU:
@@ -58,6 +63,7 @@ def _resolve_ort_providers(execution_provider: str) -> list[Any]:
     return ["CUDAExecutionProvider", "CPUExecutionProvider"]
 
 
+# 将三维整数数据转换为 ONNX 输入需要的 int32 数组布局
 def _flatten3d_int32(nested: list[list[list[int]]]) -> tuple[np.ndarray, list[int]]:
     dim0 = len(nested)
     dim1 = len(nested[0])
@@ -72,6 +78,7 @@ def _flatten3d_int32(nested: list[list[list[int]]]) -> tuple[np.ndarray, list[in
     return data, [dim0, dim1, dim2]
 
 
+# 将二维整数数据转换为 ONNX 输入需要的 int32 数组布局
 def _flatten2d_int32(nested: list[list[int]]) -> tuple[np.ndarray, list[int]]:
     dim0 = len(nested)
     dim1 = len(nested[0])
@@ -84,6 +91,7 @@ def _flatten2d_int32(nested: list[list[int]]) -> tuple[np.ndarray, list[int]]:
     return data, [dim0, dim1]
 
 
+# 按通道优先布局截取有效波形区间
 def _slice_channel_major_audio(audio: np.ndarray, start_sample: int = 0, end_sample: int | None = None) -> list[np.ndarray]:
     if audio.ndim != 3 or audio.shape[0] != 1:
         raise ValueError(f"Unexpected audio tensor shape: {audio.shape}")
@@ -94,6 +102,7 @@ def _slice_channel_major_audio(audio: np.ndarray, start_sample: int = 0, end_sam
     return [audio[0, channel_index, start:end].astype(np.float32, copy=False) for channel_index in range(channels)]
 
 
+# 抽取最后时间步的隐藏状态，供下一步局部音频解码使用
 def _extract_last_hidden(hidden_states: np.ndarray) -> np.ndarray:
     if hidden_states.ndim == 2:
         return hidden_states.astype(np.float32, copy=False)
@@ -102,6 +111,7 @@ def _extract_last_hidden(hidden_states: np.ndarray) -> np.ndarray:
     return hidden_states[:, -1, :].astype(np.float32, copy=False)
 
 
+# 按历史 token 调整正负 logits，抑制已出现 token 的重复采样
 def _apply_repetition_penalty(values: np.ndarray, previous_token_ids: list[int], repetition_penalty: float) -> np.ndarray:
     if not previous_token_ids or repetition_penalty == 1.0:
         return values
@@ -113,6 +123,7 @@ def _apply_repetition_penalty(values: np.ndarray, previous_token_ids: list[int],
     return result
 
 
+# 先应用重复惩罚，再选择分数最高的 token
 def _argmax_with_repetition_penalty(values: np.ndarray, previous_token_set: set[int], repetition_penalty: float) -> int:
     best_index = 0
     best_value = float("-inf")
@@ -127,6 +138,7 @@ def _argmax_with_repetition_penalty(values: np.ndarray, previous_token_set: set[
     return int(best_index)
 
 
+# 对分数做稳定归一化，生成采样概率分布
 def _softmax(values: np.ndarray) -> np.ndarray:
     max_value = float(np.max(values))
     shifted = np.asarray(values - max_value, dtype=np.float64)
@@ -134,6 +146,7 @@ def _softmax(values: np.ndarray) -> np.ndarray:
     return exps / np.sum(exps, dtype=np.float64)
 
 
+# 结合温度和候选截断参数采样，处理确定性选择与无效概率边界
 def _sample_from_scores(
     values: np.ndarray,
     *,
@@ -179,6 +192,7 @@ def _sample_from_scores(
     return _argmax(scores)
 
 
+# 根据生成配置选择助手文本槽 token，决定是否继续输出音频帧
 def _sample_assistant_text_token(
     text_logits: np.ndarray,
     manifest: dict[str, Any],
@@ -204,6 +218,7 @@ def _sample_assistant_text_token(
     return int(candidate_ids[sampled_index])
 
 
+# 按当前通道的历史与采样设置选择下一音频 token
 def _sample_audio_token(
     audio_logits: np.ndarray,
     previous_token_ids: list[int],
@@ -225,6 +240,7 @@ def _sample_audio_token(
     )
 
 
+# 规范化 fixed、full、greedy 采样模式并校验取值
 def _normalize_sample_mode(raw_sample_mode: str | None, raw_do_sample: bool = True) -> str:
     normalized = str(raw_sample_mode or "").strip()
     if normalized in {SAMPLE_MODE_GREEDY, SAMPLE_MODE_FIXED, SAMPLE_MODE_FULL}:
@@ -234,6 +250,7 @@ def _normalize_sample_mode(raw_sample_mode: str | None, raw_do_sample: bool = Tr
     return SAMPLE_MODE_GREEDY if not raw_do_sample else SAMPLE_MODE_FIXED
 
 
+# 估算已生成波形相对实时播放的提前量，用于限制解码缓冲
 def _compute_stream_lead_seconds(emitted_samples_total: int, sample_rate: int, first_audio_emitted_at_seconds: float | None) -> float:
     if not first_audio_emitted_at_seconds or sample_rate <= 0:
         return 0.0
@@ -242,6 +259,7 @@ def _compute_stream_lead_seconds(emitted_samples_total: int, sample_rate: int, f
     return emitted_seconds - elapsed_seconds
 
 
+# 根据已有波形与运行时长选择本次流式解码的帧预算
 def _resolve_stream_decode_frame_budget(
     emitted_samples_total: int,
     sample_rate: int,
@@ -257,17 +275,20 @@ def _resolve_stream_decode_frame_budget(
     return 8
 
 
+# 保存单次音频流的 codec 缓存，支持新增帧的连续解码
 @dataclass
 class CodecStreamingDecodeSession:
     codec_meta: dict[str, Any]
     session: ort.InferenceSession
 
+    # 创建流式 codec 的初始状态，使后续帧可以在同一解码上下文中推进
     def __post_init__(self) -> None:
         self.transformer_specs = list(self.codec_meta.get("streaming_decode", {}).get("transformer_offsets", []))
         self.attention_specs = list(self.codec_meta.get("streaming_decode", {}).get("attention_caches", []))
         self.state_feeds: dict[str, np.ndarray] = {}
         self.reset()
 
+    # 按模型元数据重建空缓存和有效长度，开始新的流式音频序列
     def reset(self) -> None:
         self.state_feeds = {}
         for spec in self.transformer_specs:
@@ -279,6 +300,7 @@ class CodecStreamingDecodeSession:
             positions = np.full(tuple(spec["positions_shape"]), -1, dtype=np.int32)
             self.state_feeds[str(spec["cached_positions_input_name"])] = positions
 
+    # 把新增量化帧送入流式 codec，同时更新缓存并返回对应波形
     def run_frames(self, frame_rows: list[list[int]]) -> tuple[np.ndarray, int] | None:
         if not frame_rows:
             return None
@@ -309,6 +331,7 @@ class CodecStreamingDecodeSession:
         )
 
 
+# 持有模型清单、ONNX 会话与生成参数，执行自回归音频 token 推理
 class OrtCpuRuntime:
     def __init__(
         self,
@@ -349,6 +372,7 @@ class OrtCpuRuntime:
             session=self.sessions["codec_decode_step"],
         )
 
+    # 检查模型根目录下的候选清单，缺失时给出定位信息
     @staticmethod
     def _resolve_manifest_path(model_dir: Path) -> Path:
         tried_paths: list[Path] = []
@@ -360,6 +384,7 @@ class OrtCpuRuntime:
         joined = ", ".join(str(path_value) for path_value in tried_paths)
         raise FileNotFoundError(f"browser_poc_manifest.json not found. tried: {joined}")
 
+    # 优先按清单目录解析资源，并兼容模型根目录下的路径布局
     def resolve_manifest_relative_path(self, relative_path: str | Path) -> Path:
         relative = Path(relative_path)
         resolved = (self.manifest_dir / relative).resolve()
@@ -376,6 +401,7 @@ class OrtCpuRuntime:
                 return rewritten
         return resolved
 
+    # 按运行参数创建 ONNX 会话，统一线程和执行 provider 配置
     def _session(self, path_value: Path) -> ort.InferenceSession:
         options = ort.SessionOptions()
         options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
@@ -389,6 +415,7 @@ class OrtCpuRuntime:
             )
         return session
 
+    # 根据模型清单加载所需全局、局部及音频 codec 子模型
     def _create_sessions(self) -> dict[str, ort.InferenceSession]:
         tts_dir = self.tts_meta_path.parent
         codec_dir = self.codec_meta_path.parent
@@ -416,12 +443,15 @@ class OrtCpuRuntime:
             "codec_decode_step": self._session(codec_dir / self.codec_meta["files"]["decode_step"]),
         }
 
+    # 返回清单中可直接使用的内置音色信息
     def list_builtin_voices(self) -> list[dict[str, Any]]:
         return list(self.manifest["builtin_voices"])
 
+    # 返回清单附带的文本样例，供调用端展示或调试
     def list_text_samples(self) -> list[dict[str, Any]]:
         return list(self.manifest["text_samples"])
 
+    # 运行预热输入，提前完成会话和计算路径初始化
     def warmup(self) -> None:
         voice = self.list_builtin_voices()[0]
         text_sample = self.list_text_samples()[0]
@@ -468,6 +498,7 @@ class OrtCpuRuntime:
         self.codec_streaming_session.run_frames(empty_frames)
         self.codec_streaming_session.reset()
 
+    # 将文本 token 放入多通道行结构，其余音频槽填充 pad token
     def build_text_rows(self, token_ids: list[int]) -> list[list[int]]:
         rows: list[list[int]] = []
         row_width = int(self.manifest["tts_config"]["n_vq"]) + 1
@@ -477,6 +508,7 @@ class OrtCpuRuntime:
             rows.append(row)
         return rows
 
+    # 把提示音频码组织为模型约定的多通道前缀行
     def build_audio_prefix_rows(self, prompt_audio_codes: list[list[int]], slot_token_id: int | None = None) -> list[list[int]]:
         rows: list[list[int]] = []
         row_width = int(self.manifest["tts_config"]["n_vq"]) + 1
@@ -491,6 +523,7 @@ class OrtCpuRuntime:
             rows.append(row)
         return rows
 
+    # 组合角色、提示音频与目标文本行，构造全局模型的预填充输入
     def build_voice_clone_request_rows(self, prompt_audio_codes: list[list[int]], text_token_ids: list[int]) -> dict[str, list[list[int]]]:
         prefix_text_token_ids = [
             *self.manifest["prompt_templates"]["user_prompt_prefix_token_ids"],
@@ -513,6 +546,7 @@ class OrtCpuRuntime:
             "attentionMask": [[1 for _ in rows]],
         }
 
+    # 执行局部解码器，返回当前文本槽及音频通道的 logits
     def run_local_decoder(self, global_hidden: np.ndarray, text_token_id: int, frame_prefix: list[int]) -> tuple[np.ndarray, np.ndarray]:
         n_vq = int(self.manifest["tts_config"]["n_vq"])
         audio_pad = int(self.manifest["tts_config"]["audio_pad_token_id"])
@@ -531,6 +565,7 @@ class OrtCpuRuntime:
         named_outputs = dict(zip(output_names, outputs, strict=True))
         return named_outputs["text_logits"].reshape(-1), named_outputs["audio_logits"]
 
+    # 按局部模型元数据创建空 past 缓存张量
     def create_empty_local_cached_past(self) -> dict[str, np.ndarray]:
         local_layers = int(self.tts_meta["model_config"]["local_layers"])
         local_heads = int(self.tts_meta["model_config"]["local_heads"])
@@ -541,6 +576,7 @@ class OrtCpuRuntime:
             for name in (f"local_past_key_{layer_index}", f"local_past_value_{layer_index}")
         }
 
+    # 携带 past 状态执行局部单步解码，并返回更新后的缓存
     def run_local_cached_step(
         self,
         global_hidden: np.ndarray,
@@ -572,6 +608,7 @@ class OrtCpuRuntime:
         }
         return named_outputs["text_logits"].reshape(-1), named_outputs["audio_logits"], next_local_past
 
+    # 调用贪心局部路径生成一帧音频码，减少逐通道采样开销
     def run_local_greedy_frame(
         self,
         global_hidden: np.ndarray,
@@ -600,6 +637,7 @@ class OrtCpuRuntime:
         frame_token_ids = np.asarray(named_outputs["frame_token_ids"]).reshape(-1).astype(np.int32, copy=False).tolist()
         return should_continue, [int(item) for item in frame_token_ids]
 
+    # 执行固定采样图并传入所需采样参数，返回一帧音频码
     def run_local_fixed_sampled_frame(
         self,
         global_hidden: np.ndarray,
@@ -633,6 +671,7 @@ class OrtCpuRuntime:
         should_continue = bool(int(np.asarray(named_outputs["should_continue"]).reshape(-1)[0]))
         return should_continue, [int(item) for item in frame_token_ids]
 
+    # 从模型输出中提取指定量化通道的候选分数
     def slice_audio_channel_logits(self, audio_logits: np.ndarray, channel_index: int) -> np.ndarray:
         per_channel = int(audio_logits.shape[-1])
         flat = audio_logits.reshape(-1)
@@ -640,6 +679,7 @@ class OrtCpuRuntime:
         end = start + per_channel
         return flat[start:end]
 
+    # 把完整量化帧矩阵转换为 codec 输入并还原波形与有效长度
     def decode_full_audio(self, generated_frames: list[list[int]]) -> tuple[list[np.ndarray], int]:
         if not generated_frames:
             return [], 0
@@ -656,6 +696,7 @@ class OrtCpuRuntime:
         audio_length = int(named_outputs["audio_lengths"].reshape(-1)[0])
         return _slice_channel_major_audio(named_outputs["audio"], 0, audio_length), audio_length
 
+    # 预填充文本和音色前缀后自回归生成，维护全局 KV 缓存与逐通道历史
     def generate_audio_frames(
         self,
         request_rows: dict[str, list[list[int]]],

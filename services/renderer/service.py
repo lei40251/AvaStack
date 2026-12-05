@@ -1,3 +1,5 @@
+# 已授权 Wav2Lip 运行时的 HTTP 适配服务
+# 检查 WAV 格式和请求大小，以单任务锁限制推理；每次渲染隔离临时目录，超时后终止整个子进程组
 """HTTP front end for an authorized Wav2Lip runtime."""
 
 import json
@@ -21,15 +23,19 @@ CHECKPOINT = Path(os.environ.get("WAV2LIP_CHECKPOINT", "/models/model.pth"))
 FACE = Path(os.environ.get("WAV2LIP_FACE", "/assets/avatar.png"))
 
 
+# 确认脚本、模型、形象素材和 ffmpeg 均可用
 def ready():
     return all(path.is_file() for path in (SCRIPT, CHECKPOINT, FACE)) and bool(shutil.which("ffmpeg"))
 
 
+# 以独立请求线程处理 HTTP，实际渲染并发另由全局工作锁限制
 class RenderServer(ThreadingMixIn, HTTPServer):
     daemon_threads = True
 
 
+# 处理服务专用 HTTP 路由，并统一封装请求校验与响应写入
 class Handler(BaseHTTPRequestHandler):
+    # 以统一 JSON 格式返回渲染服务的状态或错误
     def finish_json(self, code, value):
         body = json.dumps(value).encode()
         self.send_response(code)
@@ -38,12 +44,14 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    # 处理健康检查路由，对其他路径返回未找到
     def do_GET(self):
         if self.path != "/healthz":
             return self.finish_json(404, {"error": "not_found"})
         available = ready()
         self.finish_json(200 if available else 503, {"ready": available})
 
+    # 校验推理请求及资源限制，获取工作锁后处理并确保释放
     def do_POST(self):
         self.connection.settimeout(10)
         if self.path != "/render":
@@ -65,6 +73,7 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             WORKER.release()
 
+    # 校验收到的 WAV，在隔离目录运行 Wav2Lip，并将结果 MP4 写回响应
     def render(self, data):
         # 每个请求用独立的临时目录，退出时一并清理 WAV 和 MP4。
         with tempfile.TemporaryDirectory(prefix="studio-render-") as folder:

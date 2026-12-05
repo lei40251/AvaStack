@@ -1,3 +1,5 @@
+# Kokoro 中文 TTS 服务：从挂载目录离线加载模型和音色
+# 用进程内锁串行推理，合并句段、检查时长与有限值，并归一化后转换为共享 PCM 格式
 import os
 from pathlib import Path
 from threading import Lock
@@ -18,6 +20,7 @@ THREADS = int(os.getenv("KOKORO_THREADS", "4"))
 SPEAKERS = {"ZH", VOICE}
 
 
+# 从当前服务配置的本地目录初始化模型，供后续请求复用
 def load_model():
     os.environ["HF_HUB_OFFLINE"] = "1"
     torch.set_num_threads(THREADS)
@@ -30,6 +33,7 @@ def load_model():
     )
 
 
+# 校验 Kokoro 波形，做峰值归一化后转成共享采样率的 PCM
 def resample(audio):
     samples = np.asarray(audio, dtype=np.float32)
     if samples.ndim != 1 or not samples.size or not np.isfinite(samples).all():
@@ -44,6 +48,7 @@ def create_app(pipeline):
     """合并 Kokoro 生成的句段，再统一重采样为 Studio 使用的 PCM。"""
     generate_lock = Lock()
 
+    # 在引擎锁内生成音频，并按服务约定校验和转换输出
     def synthesize(text):
         chunks = []
         sample_count = 0

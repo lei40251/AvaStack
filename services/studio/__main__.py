@@ -1,8 +1,13 @@
+# Studio 的 HTTP 与 WebRTC 入口，负责创建、查询及回收会话
+# 先协商原生编解码器，再安装实例级媒体修复与诊断包装；诊断下载仅打包允许的文件
 import asyncio
 import json
 import logging
 import os
 import re
+import tempfile
+import zipfile
+import weakref
 from pathlib import Path
 
 import aiohttp
@@ -10,6 +15,11 @@ from aiohttp import web
 from aiortc import RTCConfiguration, RTCIceServer, RTCPeerConnection, RTCRtpSender, RTCSessionDescription
 
 from .config import Settings
+from .rtc.codec_policy import configure_audio_senders
+from .rtc.opus_receive import configure_audio_receivers
+from .rtc.uplink_loss import UplinkLoss, configure_uplink_loss
+from .rtc.video_resilience import configure_video_resilience
+from .rtc.extended_media import ExtendedMedia, RepairOptions
 from .media import StudioTrack
 from .providers import Providers
 from .session import Session
@@ -20,7 +30,9 @@ STATIC = Path(__file__).parent / "web"
 def create_app(settings):
     """绑定网页、WebRTC 信令和诊断接口，管理活动会话。"""
     sessions = {}
+    capture_writers = weakref.WeakValueDictionary()
 
+    # 校验 API 请求的 Origin，并将 API 响应标记为禁止缓存
     @web.middleware
     async def protect(request, handler):
         if request.path.startswith("/api/"):
@@ -35,6 +47,7 @@ def create_app(settings):
 
     application = web.Application(middlewares=[protect], client_max_size=128 * 1024)
 
+    # 在应用生命周期内共享 HTTP 连接池，退出时先回收活动会话
     async def lifespan(app):
         settings.data_dir.mkdir(parents=True, exist_ok=True)
         # 所有会话共用 HTTP 连接池，退出时先关闭会话，再关闭连接池。
@@ -44,6 +57,7 @@ def create_app(settings):
             await asyncio.gather(*(session.close() for session in list(sessions.values())),
                                  return_exceptions=True)
 
+    # 按路由中的会话标识查找对象，已回收的会话转换为 HTTP 404
     def find(request):
         identifier = request.match_info["session"]
         try:
@@ -51,17 +65,29 @@ def create_app(settings):
         except KeyError:
             raise web.HTTPNotFound(text="会话已结束") from None
 
+    # 校验 SDP 与扩展参数，创建受并发数限制的连接并完成媒体策略安装和 Answer
     async def offer(request):
         body = await request.json()
         if not isinstance(body, dict) or body.get("type") != "offer" or not isinstance(body.get("sdp"), str):
             raise web.HTTPBadRequest(text="SDP offer 无效")
+        try:
+            uplink_loss = UplinkLoss.parse(body.get("uplink_loss"))
+            repair_options = RepairOptions.parse(body.get("rtp_repair"))
+        except ValueError as error:
+            raise web.HTTPBadRequest(text=str(error)) from None
         if len(sessions) >= 4:
             raise web.HTTPServiceUnavailable(text="并发会话已满")
         ice = [RTCIceServer(**item) for item in settings.ice_servers("server", server=True)]
         pc = RTCPeerConnection(RTCConfiguration(iceServers=ice))
         session = Session(pc, request.app["providers"], settings, auto=body.get("auto") is True)
         sessions[session.id] = session
+        rtc = session.rtc
+        if rtc:
+            capture_writers[session.id] = rtc
+            rtc.event("offer.received", type=body["type"])
+            rtc.sdp("offer", body["sdp"])
 
+        # 等待一小时租期结束后回收会话，防止未主动断开的浏览器长期占用资源
         async def expire():
             # 浏览器未主动断开时，租期到达后也会回收会话。
             await asyncio.sleep(3600)
@@ -71,11 +97,13 @@ def create_app(settings):
 
         lease = asyncio.create_task(expire())
 
+        # 仅将浏览器的音频轨接入录音流程，其他类型不作为语音输入
         @pc.on("track")
         def on_track(track):
             if track.kind == "audio":
                 session.attach(track)
 
+        # 连接失败或关闭时移除会话，取消租期任务并释放资源
         @pc.on("connectionstatechange")
         async def on_connection():
             if pc.connectionState in ("failed", "closed"):
@@ -86,7 +114,11 @@ def create_app(settings):
                     await current.close()
 
         try:
+            if rtc:
+                rtc.event("setRemoteDescription.start")
             await pc.setRemoteDescription(RTCSessionDescription(body["sdp"], body["type"]))
+            if rtc:
+                rtc.event("setRemoteDescription.success")
             offered = {item.kind for item in pc.getTransceivers()}
             if not {"audio", "video"} <= offered:
                 raise web.HTTPBadRequest(text="需要音频和视频轨")
@@ -96,9 +128,28 @@ def create_app(settings):
             video = next(item for item in pc.getTransceivers() if item.kind == "video")
             video.setCodecPreferences([codec for name in ("H264", "VP8", "rtx")
                                        for codec in codecs if codec.name == name])
+            configure_audio_senders(pc, body["sdp"], settings, session.id, rtc)
+            configure_audio_receivers(pc, settings, rtc)
+            configure_video_resilience(pc, body["sdp"], rtc)
+            extended = ExtendedMedia(pc, body["sdp"], repair_options, rtc)
+            configure_uplink_loss(pc, uplink_loss, rtc)
+            extended.install_receive()
+            if rtc:
+                rtc.attach(pc)
+            extended.install_send()
+            answer = extended.answer(await pc.createAnswer())
+            if rtc:
+                rtc.event("answer.created")
+                rtc.event("setLocalDescription.start")
             async with asyncio.timeout(20):
-                await pc.setLocalDescription(await pc.createAnswer())
-        except BaseException:
+                await pc.setLocalDescription(answer)
+            if rtc:
+                rtc.sdp("answer", pc.localDescription.sdp)
+                rtc.event("setLocalDescription.success")
+                rtc.event("answer.response_prepared")
+        except BaseException as error:
+            if rtc:
+                rtc.event("negotiation.error", error=type(error).__name__, detail=str(error))
             sessions.pop(session.id, None)
             lease.cancel()
             await session.close()
@@ -106,6 +157,7 @@ def create_app(settings):
         return web.json_response({"session": session.id, "type": "answer",
                                   "sdp": pc.localDescription.sdp})
 
+    # 开始一轮手动录音，将不允许开始的状态转换为 HTTP 409
     async def start(request):
         try:
             return web.json_response(find(request).begin())
@@ -119,6 +171,7 @@ def create_app(settings):
         session.turn.end()
         return web.json_response(session.turn.trace.snapshot())
 
+    # 返回当前轮次快照与会话状态，供前端轮询处理进度
     async def trace(request):
         session = find(request)
         turn = session.turn
@@ -127,12 +180,14 @@ def create_app(settings):
                                   "capture_ended": session.capture_ended, "saved_turn": session.last_saved_turn})
 
     # 已落盘的诊断在 WebRTC 会话结束后仍可下载。
+    # 只接受固定长度的十六进制会话 ID，再构造诊断目录路径
     def diagnostic_directory(request):
         identifier = request.match_info["session"]
         if not re.fullmatch("[0-9a-f]{32}", identifier):
             raise web.HTTPNotFound()
         return settings.data_dir / identifier
 
+    # 在线程中读取最近保存的轮次摘要，避免文件操作阻塞事件循环
     async def turn_list(request):
         directory = diagnostic_directory(request)
 
@@ -146,6 +201,7 @@ def create_app(settings):
 
         return web.json_response(await asyncio.to_thread(read))
 
+    # 校验轮次标识并以附件返回已保存的单轮诊断 JSON
     async def export_turn(request):
         directory = diagnostic_directory(request)
         turn = request.match_info["turn"]
@@ -156,24 +212,103 @@ def create_app(settings):
             raise web.HTTPNotFound()
         return web.FileResponse(path, headers={"Content-Disposition": f'attachment; filename="{turn}.json"'})
 
+    # 以白名单收集 RTC 文件及合法轮次 JSON，跳过符号链接
+    def session_files(directory):
+        files = []
+        for name in ("media.pcapng", "offer.sdp", "answer.sdp", "signaling.jsonl", "manifest.json"):
+            path = directory / "rtc" / name
+            if path.is_file() and not path.is_symlink():
+                files.append((path, "rtc/" + name))
+        for path in sorted(directory.glob("*.json")):
+            if re.fullmatch("[0-9a-f]{32}", path.stem) and path.is_file() and not path.is_symlink():
+                files.append((path, "turns/" + path.name))
+        return files
+
+    # 区分连接活跃、后台写入未完成和可下载状态
+    async def capture_status(request):
+        directory = diagnostic_directory(request)
+        current = sessions.get(request.match_info["session"])
+        active = current is not None and not current.closed
+        writer = capture_writers.get(request.match_info["session"])
+        pending = bool(writer and writer.thread.is_alive())
+        files = await asyncio.to_thread(session_files, directory)
+        return web.json_response({"active": active, "pending": pending,
+                                  "available": bool(files) and not active and not pending,
+                                  "capture": any(name == "rtc/media.pcapng" for _, name in files)})
+
+    # 确认会话与写入线程均已结束后，在线程中打包并分块发送诊断 ZIP
+    async def export_session(request):
+        directory = diagnostic_directory(request)
+        identifier = request.match_info["session"]
+        current = sessions.get(identifier)
+        writer = capture_writers.get(identifier)
+        if (current and not current.closed) or (writer and writer.thread.is_alive()):
+            raise web.HTTPConflict(text="请先断开会话，等待诊断保存完成后下载")
+
+        # 将白名单内的文件写入临时 ZIP，失败时立即关闭临时文件
+        def pack():
+            files = session_files(directory)
+            if not files:
+                raise web.HTTPNotFound(text="该会话暂无已保存的诊断文件")
+            archive = tempfile.TemporaryFile()
+            try:
+                with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as bundle:
+                    for path, name in files:
+                        bundle.write(path, name)
+                length = archive.tell()
+                archive.seek(0)
+                return archive, length
+            except BaseException:
+                archive.close()
+                raise
+
+        # Shield packing so cancellation cannot leak the temporary file returned by the worker
+        packing = asyncio.create_task(asyncio.to_thread(pack))
+        try:
+            archive, length = await asyncio.shield(packing)
+        except asyncio.CancelledError:
+            # 打包等待被取消时，回收后台任务随后返回的临时归档文件
+            def cleanup(task):
+                if not task.cancelled() and task.exception() is None:
+                    task.result()[0].close()
+            packing.add_done_callback(cleanup)
+            raise
+        try:
+            response = web.StreamResponse(headers={
+                "Content-Type": "application/zip", "Content-Length": str(length),
+                "Content-Disposition": f'attachment; filename="studio-{identifier}.zip"',
+                "Cache-Control": "no-store",
+            })
+            await response.prepare(request)
+            while chunk := await asyncio.to_thread(archive.read, 256 * 1024):
+                await response.write(chunk)
+            await response.write_eof()
+            return response
+        finally:
+            archive.close()
+
     async def close(request):
         session = sessions.get(request.match_info["session"])
         if session:
             await session.close()
         return web.json_response({"closed": True})
 
+    # 提供浏览器 ICE 配置，按运行开关决定是否仅允许中继候选
     async def ice(_):
         ice_config = {"iceServers": settings.ice_servers("browser")}
         if settings.browser_ice_relay_only:
             ice_config["iceTransportPolicy"] = "relay"
         return web.json_response(ice_config)
 
+    # 返回当前 HTTP 服务的就绪信息，供容器健康检查使用
     async def health(_):
         return web.json_response({"ready": True})
 
+    # 返回静态页面文件，由浏览器加载交互界面
     async def index(_):
         return web.FileResponse(STATIC / "index.html")
 
+    # 返回前端脚本文件，交互逻辑不内嵌到页面模板中
     async def client(_):
         return web.FileResponse(STATIC / "client.js")
 
@@ -184,6 +319,8 @@ def create_app(settings):
         web.post("/api/sessions/{session}/start", start),
         web.post("/api/sessions/{session}/stop", stop),
         web.get("/api/sessions/{session}/trace", trace),
+        web.get("/api/sessions/{session}/capture", capture_status),
+        web.get("/api/sessions/{session}/capture.zip", export_session),
         web.get("/api/sessions/{session}/turns", turn_list),
         web.get("/api/sessions/{session}/turns/{turn}", export_turn),
         web.delete("/api/sessions/{session}", close),

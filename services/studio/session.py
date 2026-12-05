@@ -1,3 +1,5 @@
+# 单连接的对话状态机：录音、识别、生成、合成、播放和清理
+# 输入转成 16 kHz 单声道 PCM，自动模式按能量与静音时长分轮；同一会话串行处理回复
 import asyncio
 import logging
 import time
@@ -10,10 +12,14 @@ from av import AudioResampler
 from .diagnostics import Trace
 from .media import Playback
 from .providers import ProviderError
+from .rtc.rtc_diagnostics import RtcDiagnostics
 
 LOG = logging.getLogger(__name__)
+# 16 kHz × 2 字节 × 15 秒，限制单轮输入 PCM 总量
 INPUT_LIMIT = 16000 * 2 * 15
+# 队列帧数上限之外另留终止标记位置，避免积压时无法结束消费
 BUFFERED_FRAMES = 100
+# 自动分轮的能量门槛；下方持续语音和静音时长单位均为毫秒
 VAD_RMS = 350
 VAD_START_MS = 60
 VAD_END_MS = 650
@@ -32,6 +38,7 @@ class Turn:
         self.last_voice_ms = None
         self.timer = asyncio.get_running_loop().call_later(15, self.end, "duration_limit")
 
+    # 将输入 PCM 放入有界录音队列，达到容量或时长限制时终止本轮录音
     def push(self, data, input_rate):
         if not self.recording:
             return
@@ -47,6 +54,7 @@ class Turn:
         if self.total >= INPUT_LIMIT:
             self.end("duration_limit")
 
+    # 结束当前录音并投递终止标记，使 ASR 消费端能够退出等待
     def end(self, reason="user"):
         if self.recording:
             self.recording = False
@@ -64,6 +72,13 @@ class Session:
     def __init__(self, pc, providers, settings, *, auto=False):
         self.id = uuid.uuid4().hex
         self.pc = pc
+        self.rtc = None
+        if settings.rtc_diagnostics:
+            try:
+                self.rtc = RtcDiagnostics(settings.data_dir, self.id)
+                self.rtc.watch(pc)
+            except OSError:
+                LOG.exception("Unable to enable RTC diagnostics for %s", self.id)
         self.providers = providers
         self.settings = settings
         self.auto = auto
@@ -80,15 +95,18 @@ class Session:
         self.demo_video = None
         self.last_saved_turn = None
 
+    # 根据当前轮次及处理任务判断会话是否仍在工作
     @property
     def busy(self):
         return self.job is not None and not self.job.done()
 
+    # 保存麦克风轨并启动接收任务，后续帧由 receive 持续消费
     def attach(self, track):
         if self.capture is None or self.capture.done():
             self.capture_ended = False
             self.capture = asyncio.create_task(self.receive(track))
 
+    # 持续读取浏览器音频帧，重采样后交给输入处理流程
     async def receive(self, track):
         try:
             while True:
@@ -111,6 +129,7 @@ class Session:
         finally:
             self.capture_ended = True
 
+    # 累计音量与静音时长，在自动模式下触发开始录音或句尾结束
     def process_input(self, data, sample_rate):
         if not data:
             return
@@ -143,12 +162,14 @@ class Session:
             if self.silence_samples >= VAD_END_MS * 16:
                 turn.end("vad_silence")
 
+    # 创建本轮状态与诊断，并记录开始时的 RTP 计数基线
     def open_turn(self):
         self.silence_samples = 0
         self.turn = Turn(self.id)
         self.job = asyncio.create_task(self.process(self.turn))
         return self.turn
 
+    # 校验当前连接和录音状态，开始手动轮次并返回快照
     def begin(self):
         if self.pc.connectionState != "connected" or self.capture is None or self.capture.done():
             raise ValueError("请等待麦克风和 WebRTC 连接")
@@ -156,12 +177,14 @@ class Session:
             raise ValueError("上一轮还在处理")
         return self.open_turn().trace.snapshot()
 
+    # 提取连接当前的 RTP 计数，供诊断计算本轮变化量
     async def rtp_snapshot(self):
         fields = ("type", "kind", "ssrc", "packetsSent", "packetsReceived", "packetsLost", "jitter")
         reports = await self.pc.getStats()
         return [{key: getattr(row, key) for key in fields if hasattr(row, key)}
                 for row in reports.values() if row.type.endswith("rtp")]
 
+    # 为已结束的录音安排异步处理任务，并维护任务引用以便清理
     def schedule(self, trace, video, pcm, *, finished=True):
         self.playback = Playback(
             starts=asyncio.get_running_loop().time() + 0.04,
@@ -199,6 +222,7 @@ class Session:
                     trace.mark("render.end", frames=len(self.demo_video.frames))
                     pending = bytearray()
 
+                    # 把 TTS 接收中的 PCM 加入播放缓冲，允许尚未接收完就开始回传
                     def receive_pcm(data):
                         # 播放轨读取同一个缓冲区，后续 PCM 可以边合成边追加。
                         pending.extend(data)
@@ -270,6 +294,7 @@ class Session:
             await trace.save(self.settings.data_dir)
             self.last_saved_turn = trace.identifier
 
+    # 幂等关闭会话，停止录音与任务、关闭连接并完成诊断清理
     async def close(self):
         if self.closed:
             return
@@ -289,4 +314,8 @@ class Session:
                 trace.mark("cancelled", at="media")
             await trace.save(self.settings.data_dir)
             self.last_saved_turn = trace.identifier
-        await self.pc.close()
+        try:
+            await self.pc.close()
+        finally:
+            if self.rtc:
+                await self.rtc.close()

@@ -1,3 +1,7 @@
+# Python 依赖版本保持原值；包含 --hash 的清单用于离线安装时的完整性校验
+# MeloTTS 离线 ONNX 语音推理接口
 sherpa-onnx==2.0.3 --hash=sha256:e45a7d3b1e664b8ef684f86d85ef36e33bda75f3649428151d6fb896a75117d7
+# 波形数组、张量与数值处理
 numpy==2.2.6 --hash=sha256:fd83c01228a688733f1ded5201c678f0c53ecc1006ffbc404db9f7a899ac6249
+# sherpa-onnx 底层运行库，与上层接口版本配套
 sherpa-onnx-core==2.0.3 --hash=sha256:3c4e54ed9ac03ef8cc9b7340dc18a1203017bdd0e4ecc9923562560006d881e0

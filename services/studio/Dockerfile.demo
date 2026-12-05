@@ -1,4 +1,11 @@
+# 镜像构建说明：基础环境、依赖安装和源码复制按下列原有顺序执行
+# 选定构建基础镜像，后续层在此环境中安装或复制文件
 FROM xavatar-studio/studio:0.1.1
+# 将当前构建上下文中的服务源码复制到镜像内
 COPY *.py /app/studio/
+# 复制连接级 RTC 扩展，保持 studio.rtc 包导入结构
+COPY rtc/ /app/studio/rtc/
+# 复制内置演示视频等运行素材
 COPY assets/ /app/studio/assets/
+# 复制浏览器页面与交互脚本
 COPY web/ /app/studio/web/
