@@ -41,3 +41,7 @@ docker run --rm --network host -e PYTHONPATH=/app -v "$PWD/tests:/tests:ro" -v "
 ## 浏览器弱网测试
 
 浏览器测试保留 `.local/weaknet/browser-input.wav` 和 `speech.pcm` 作为输入，旧会话和结果可清理，验证脚本读取本轮重新生成的抓包
+
+## 接口文档与真实交互核对
+
+[2026-12-06联调记录](../docs/media-integration.md) 区分现有正式入口验证与一次性当前源码Studio观察实例，覆盖三种TTS、自动/手动分轮及诊断导出。原始结果在本机 .local/media-audit/full-media-verification.json；不表示Renderer、公网TURN或真实扬声器延迟已验证。
