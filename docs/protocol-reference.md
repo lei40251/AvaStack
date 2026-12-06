@@ -308,6 +308,8 @@ StudioTrack 音频内部 s16 PCM 会被 aiortc 编成协商编码，不能把其
 
 ### RED 字段与项目限制
 
+实现、触发顺序及第3/195包的逐字段识别见 [音频弱网恢复与抓包识别](audio-resilience.md)。该文另含PLC本地补偿和真实NACK/RTX验证，避免将冗余、重传与补偿混为一类。
+
 | 字段 | 类型/范围 | 来源与含义 |
 | --- | --- | --- |
 | primary_pt / primary payload | PT 0–127、bytes | 当前主媒体编码包；red_pack 最后写入主块 |

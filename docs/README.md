@@ -4,14 +4,18 @@
 
 | 文档 | 包含内容 |
 | --- | --- |
+| [项目术语表](glossary.md) | ASR/TTS、媒体格式、连接协议、RED/FEC/PLC、NACK/RTX及抓包统计的通俗解释 |
 | [外部对接接口与参数](external-api.md) | 每个HTTP路由的功能、调用时机、路径/请求体/参数来源、响应、错误、后续动作；连接时序和调用示例 |
 | [轮次与诊断字段字典](trace-schema.md) | trace/start/stop/下载JSON的差异、全部嵌套字段、阶段状态、耗时公式、轮次事件、RTP统计、ZIP文件与manifest |
 | [网络协议与字段字典](protocol-reference.md) | rtc选项、ASR每条WS消息及每个字段、LLM JSON/SSE、TTS表单/PCM、Renderer WAV/MP4、SDP/ICE/TURN/DTLS、RTP/RTCP/RED/FEC/TWCC |
 | [模块间接口与参数](module-interfaces.md) | 模块时序、内部方法功能、每个参数的对象/类型/来源/范围、返回值与副作用、错误、配置项、RTC/解码/缓存/共享TTS适配 |
+| [音频弱网恢复与抓包识别](audio-resilience.md) | RED、Opus FEC、PLC的实现与触发，Wireshark字段识别，原抓包及NACK/RTX实际证据 |
 
 - [完整媒体联调记录（2026-12-06）](media-integration.md)：实测场景、交互证据和未覆盖边界
 
 ## 按问题查找
+
+- “项目里的缩写和术语分别是什么意思”：[项目术语表](glossary.md)
 
 - “trace 是做什么的、session 从哪里来、怎么传、响应怎么看”：外部文档第2.6节的 GET trace 专项说明，再查诊断字典
 - “start 和 rtc 是否创建同一个东西”：rtc 创建连接并返回session；start在已有session内创建一轮并返回turn
@@ -20,6 +24,8 @@
 - “进程内调用收到的是Session对象还是ID”：模块文档第1.2和第7节
 - “耗时能否相加、哪个字段表示首声音”：诊断字典第3节
 - “纠错选项等于真的恢复吗、PT/SSRC从哪里取”：网络协议字典第6–7节
+
+- “RED/FEC/PLC怎么实现、如何在Wireshark辨认、为什么没有RTX”：[音频弱网专项说明](audio-resilience.md)
 
 ## 范围与阅读约定
 
