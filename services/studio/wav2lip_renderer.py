@@ -1,0 +1,244 @@
+"""原声直驱的 OpenVINO Wav2Lip Renderer，独立于 Studio 进程运行。"""
+
+import argparse
+import asyncio
+import io
+import pickle
+import wave
+from functools import lru_cache, partial
+from math import gcd
+from pathlib import Path
+
+import av
+import cv2
+import numpy as np
+import openvino as ov
+from aiohttp import WSMsgType, web
+from librosa.filters import mel as mel_filters
+from scipy import fft, signal
+
+from .direct import MAX_MESSAGE, PAIR_HEADER, PCM_CHUNK, RATE
+
+LEFT = 3
+RIGHT = 8
+BATCH_CHUNKS = 4
+WINDOW_CHUNKS = LEFT + BATCH_CHUNKS + RIGHT
+MEL_STARTS = (4, 8)
+
+
+class Coordinates(pickle.Unpickler):
+    def find_class(self, module, name):
+        if module == "numpy" and name == "dtype":
+            return np.dtype
+        if module in ("numpy.core.multiarray", "numpy._core.multiarray") and name == "scalar":
+            return np._core.multiarray.scalar
+        raise pickle.UnpicklingError(f"Unexpected coordinate type: {module}.{name}")
+
+
+class Avatar:
+    def __init__(self, directory):
+        with (directory / "coords.pkl").open("rb") as source:
+            self.boxes = Coordinates(source).load()
+        self.frames = self.image_paths(directory / "full_imgs")
+        self.faces = self.image_paths(directory / "face_imgs")
+        if not self.boxes or self.frames.keys() != self.faces.keys() or len(self.boxes) != len(self.frames):
+            raise ValueError("Avatar frames, crops and coordinates must match")
+        self.indices = sorted(self.frames)
+
+    @staticmethod
+    def image_paths(directory):
+        return {int(path.stem): path for path in directory.iterdir()
+                if path.suffix.lower() in (".jpg", ".jpeg", ".png")}
+
+    @lru_cache(maxsize=16)
+    def frame(self, index):
+        key = self.indices[index]
+        full = cv2.imdecode(np.frombuffer(self.frames[key].read_bytes(), np.uint8), cv2.IMREAD_COLOR)
+        face = cv2.imdecode(np.frombuffer(self.faces[key].read_bytes(), np.uint8), cv2.IMREAD_COLOR)
+        if full is None or face is None or face.shape != (256, 256, 3):
+            raise ValueError(f"Invalid avatar frame or 256×256 crop at {key}")
+        y1, y2, x1, x2 = map(int, self.boxes[index])
+        if not (0 <= y1 < y2 <= full.shape[0] and 0 <= x1 < x2 <= full.shape[1]):
+            raise ValueError(f"Invalid avatar crop coordinates at {key}")
+        masked = face.copy()
+        masked[128:] = 0
+        inputs = np.concatenate((masked, face), axis=2).transpose(2, 0, 1).astype(np.float32) / 255
+        return full, (y1, y2, x1, x2), inputs
+
+    def frame_index(self, sequence):
+        turn, offset = divmod(sequence, len(self.indices))
+        return len(self.indices) - 1 - offset if turn % 2 else offset
+
+
+class Mel:
+    def __init__(self):
+        self.basis = mel_filters(sr=RATE, n_fft=800, n_mels=80, fmin=55, fmax=7600)
+        self.window = signal.windows.hann(800, sym=False).astype(np.float32)
+
+    def __call__(self, pcm):
+        waveform = np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768
+        waveform = signal.lfilter(np.array([1, -0.97], np.float32), [np.float32(1)], waveform)
+        windows = np.lib.stride_tricks.sliding_window_view(np.pad(waveform, (400, 400)), 800)[::200]
+        spectrum = np.abs(fft.rfft(windows * self.window)).T
+        db = 20 * np.log10(np.maximum(self.basis @ spectrum, 1e-5)) - 20
+        normalized = np.clip(8 * (db + 100) / 100 - 4, -4, 4)
+        return np.ascontiguousarray([normalized[:, start:start + 16] for start in MEL_STARTS])[:, None]
+
+
+class Renderer:
+    def __init__(self, model_path, avatar_path):
+        self.avatar = Avatar(avatar_path)
+        self.mel = Mel()
+        original = self.avatar.frame(0)[0]
+        height, width = original.shape[:2]
+        self.reply_size = width // 4 * 2, height // 4 * 2
+        idle = cv2.resize(original, self.reply_size, interpolation=cv2.INTER_AREA)
+        success, jpeg = cv2.imencode(".jpg", idle)
+        if not success:
+            raise ValueError("Cannot encode idle avatar")
+        self.idle_jpeg = jpeg.tobytes()
+        core = ov.Core()
+        model = core.read_model(model_path)
+        if [tuple(port.shape) for port in model.inputs] != [(2, 1, 80, 16), (2, 6, 256, 256)]:
+            raise ValueError("Expected xavatar Wav2Lip inputs with batch size 2 and 256×256 crops")
+        self.model = core.compile_model(model, "GPU", {
+            "PERFORMANCE_HINT": "LATENCY", "INFERENCE_PRECISION_HINT": ov.Type.f16,
+        })
+        self.render(self.model.create_infer_request(), self.prepare(0), bytes(WINDOW_CHUNKS * PCM_CHUNK))
+
+    def prepare(self, sequence):
+        frames = [self.avatar.frame(self.avatar.frame_index(sequence + i)) for i in range(2)]
+        return frames, np.stack([frame[2] for frame in frames])
+
+    def compose(self, request, batch, pcm):
+        frames, inputs = batch
+        output = request.infer([self.mel(pcm), inputs], share_inputs=True)[0]
+        images = np.clip(output.transpose(0, 2, 3, 1) * 255, 0, 255).astype(np.uint8)
+        for image, (full, (y1, y2, x1, x2), _) in zip(images, frames, strict=True):
+            canvas = full.copy()
+            canvas[y1:y2, x1:x2] = cv2.resize(image, (x2 - x1, y2 - y1))
+            yield canvas
+
+    def render(self, request, batch, pcm, *, size=None):
+        pictures = []
+        for canvas in self.compose(request, batch, pcm):
+            if size is not None:
+                canvas = cv2.resize(canvas, size, interpolation=cv2.INTER_AREA)
+            success, encoded = cv2.imencode(".jpg", canvas, [cv2.IMWRITE_JPEG_QUALITY, 85])
+            if not success or encoded.nbytes + PAIR_HEADER.size + 2 * PCM_CHUNK >= MAX_MESSAGE:
+                raise ValueError("Avatar frame exceeds the Renderer JPEG message limit")
+            pictures.append(encoded.tobytes())
+        return pictures
+
+    def render_wav(self, data):
+        with wave.open(io.BytesIO(data), "rb") as source:
+            rate = source.getframerate()
+            samples = source.getnframes()
+            if (source.getnchannels() != 1 or source.getsampwidth() != 2 or not 8000 <= rate <= 48000
+                    or not 0 < samples <= rate * 15):
+                raise ValueError("Expected up to 15 seconds of mono 16-bit PCM")
+            audio = np.frombuffer(source.readframes(samples), dtype="<i2")
+            if len(audio) != samples:
+                raise ValueError("Incomplete WAV data")
+        if rate != RATE:
+            divisor = gcd(rate, RATE)
+            audio = signal.resample_poly(audio.astype(np.float32), RATE // divisor, rate // divisor)
+        pcm = np.rint(audio).clip(-32768, 32767).astype("<i2").tobytes()
+        frame_bytes = 2 * PCM_CHUNK
+        frames = (len(pcm) + frame_bytes - 1) // frame_bytes
+        pcm = bytes(LEFT * PCM_CHUNK) + pcm + bytes(WINDOW_CHUNKS * PCM_CHUNK)
+        inference = self.model.create_infer_request()
+        output = io.BytesIO()
+        with av.open(output, "w", format="mp4") as video:
+            stream = video.add_stream("libx264", rate=25, options={"preset": "ultrafast"})
+            stream.width, stream.height = self.reply_size
+            stream.pix_fmt = "yuv420p"
+            for index in range(0, frames, 2):
+                start = index * frame_bytes
+                window = pcm[start:start + WINDOW_CHUNKS * PCM_CHUNK]
+                for offset, picture in enumerate(self.compose(inference, self.prepare(index), window)):
+                    if index + offset >= frames:
+                        break
+                    resized = cv2.resize(picture, (stream.width, stream.height), interpolation=cv2.INTER_AREA)
+                    frame = av.VideoFrame.from_ndarray(resized, format="bgr24")
+                    for packet in stream.encode(frame):
+                        video.mux(packet)
+            for packet in stream.encode():
+                video.mux(packet)
+        return output.getvalue()
+
+    async def batch(self, request):
+        data = await request.read()
+        try:
+            result = await asyncio.to_thread(self.render_wav, data)
+        except (EOFError, ValueError, wave.Error) as error:
+            raise web.HTTPBadRequest(text=str(error)) from None
+        return web.Response(body=result, content_type="video/mp4")
+
+    async def idle(self, request):
+        return web.Response(body=self.idle_jpeg, content_type="image/jpeg")
+
+    async def stream(self, request):
+        ws = web.WebSocketResponse(max_msg_size=PCM_CHUNK + 1, heartbeat=15)
+        await ws.prepare(request)
+        inference = self.model.create_infer_request()
+        chunks = [bytes(PCM_CHUNK)] * LEFT
+        sequence = 0
+        prepared = asyncio.Queue(maxsize=4)
+        render = partial(self.render, size=self.reply_size) if request.query.get("reply") == "1" else self.render
+
+        async def emit(count):
+            nonlocal sequence
+            batch = await prepared.get()
+            window = b"".join(chunks).ljust(WINDOW_CHUNKS * PCM_CHUNK, b"\0")
+            pictures = await asyncio.to_thread(render, inference, batch, window)
+            for offset, picture in enumerate(pictures[:count]):
+                pcm = b"".join(chunks[LEFT + 2 * offset:LEFT + 2 * offset + 2])
+                await ws.send_bytes(PAIR_HEADER.pack(sequence) + pcm + picture)
+                sequence += 1
+            del chunks[:BATCH_CHUNKS]
+
+        async def prefetch():
+            index = 0
+            while True:
+                batch = await asyncio.to_thread(self.prepare, index)
+                await prepared.put(batch)
+                index += 2
+
+        async with asyncio.TaskGroup() as group:
+            task = group.create_task(prefetch())
+            try:
+                async for message in ws:
+                    if message.type == WSMsgType.TEXT and message.data == "end":
+                        while len(chunks) >= LEFT + 2:
+                            await emit(min(2, (len(chunks) - LEFT) // 2))
+                        await ws.send_str("done")
+                        break
+                    if message.type != WSMsgType.BINARY or len(message.data) != PCM_CHUNK:
+                        await ws.close(code=1003)
+                        break
+                    chunks.append(message.data)
+                    if len(chunks) != WINDOW_CHUNKS:
+                        continue
+                    await emit(2)
+            finally:
+                task.cancel()
+        return ws
+
+
+def create_app(renderer):
+    app = web.Application(client_max_size=1536 * 1024)
+    app.router.add_get("/stream", renderer.stream)
+    app.router.add_post("/render", renderer.batch)
+    app.router.add_get("/idle", renderer.idle)
+    return app
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("model", type=Path, help="OpenVINO INT8 XML")
+    parser.add_argument("avatar", type=Path, help="xavatar avatar directory")
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=29501)
+    args = parser.parse_args()
+    web.run_app(create_app(Renderer(args.model, args.avatar)), host=args.host, port=args.port)

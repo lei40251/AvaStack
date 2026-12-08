@@ -7,6 +7,8 @@ from fractions import Fraction
 from aiortc import MediaStreamTrack
 from av import AudioFrame, VideoFrame
 
+from .direct import PCM_CHUNK, VIDEO_CATCHUP_SLOTS
+
 
 @dataclass
 class Playback:
@@ -36,8 +38,13 @@ class StudioTrack(MediaStreamTrack):
         self.next_at = None
         self.last_turn = None
         self.audio_index = 0
+        self.direct_tick = 0
+        self.direct_last_video = None
+        self.output_stream = session.direct or getattr(session, "reply_stream", None)
 
     async def recv(self):
+        if self.output_stream is not None:
+            return await self.recv_direct()
         clock = asyncio.get_running_loop()
         now = clock.time()
         interval = self.step / self.rate
@@ -74,6 +81,8 @@ class StudioTrack(MediaStreamTrack):
             count = len(output.video.frames)
             index = index % count if output.video.loop else min(index, count - 1)
             frame = output.video.frames[index]
+        elif self.session.idle_video is not None:
+            frame = self.session.idle_video
         else:
             frame = VideoFrame(480, 270, "yuv420p")
             for plane, fill in zip(frame.planes, (16, 128, 128)):
@@ -81,4 +90,51 @@ class StudioTrack(MediaStreamTrack):
         frame.pts = self.pts
         frame.time_base = Fraction(1, self.rate)
         self.pts += self.step
+        return frame
+
+    async def recv_direct(self):
+        clock = asyncio.get_running_loop()
+        stream = self.output_stream
+        now = clock.time()
+        if stream.origin is None:
+            stream.origin = now
+        interval = self.step / self.rate
+        audio = self.kind == "audio"
+        # 只移动视频发送时刻，音视频仍使用相同的媒体时隙。
+        phase = stream.origin + (0 if audio else stream.video_delay)
+        catchup = 0 if audio else VIDEO_CATCHUP_SLOTS
+        tick = max(self.direct_tick, int((now - phase) / interval) - catchup)
+        await asyncio.sleep(max(0, phase + tick * interval - now))
+        pair = stream.pairs.get(tick // 2 if audio else tick)
+        trace = getattr(stream, "trace", None)
+        if pair and trace and self.last_turn != trace.identifier:
+            self.last_turn = trace.identifier
+            trace.mark(f"media.{self.kind}_first_frame")
+        if pair and trace and stream.voiced_slot is not None:
+            voiced_tick = stream.voiced_slot * 2 + stream.voiced_half if audio else stream.voiced_slot
+            if tick == voiced_tick:
+                trace.mark(f"media.{self.kind}_first_voiced_pair")
+        if audio:
+            frame = AudioFrame(format="s16", layout="mono", samples=self.step)
+            frame.sample_rate = self.rate
+            offset = tick % 2 * PCM_CHUNK
+            pcm = pair[0][offset:offset + PCM_CHUNK] if pair else b""
+            frame.planes[0].update(pcm.ljust(frame.planes[0].buffer_size, b"\0"))
+        elif pair:
+            frame = pair[1]
+            self.direct_last_video = frame
+        elif self.direct_last_video is not None and (self.session.direct is not None or trace is not None):
+            # 仍按当前时隙发帧，Renderer 恢复后直接播放新配对。
+            frame = self.direct_last_video
+            stream.held_video_frames += 1
+        elif getattr(self.session, "idle_video", None) is not None:
+            self.direct_last_video = None
+            frame = self.session.idle_video
+        else:
+            frame = VideoFrame(320, 180, "yuv420p")
+            for plane, fill in zip(frame.planes, (16, 128, 128)):
+                plane.update(bytes([fill]) * plane.buffer_size)
+        frame.pts = tick * self.step
+        frame.time_base = Fraction(1, self.rate)
+        self.direct_tick = tick + 1
         return frame

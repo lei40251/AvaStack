@@ -56,6 +56,12 @@ class Settings:
     opus_packet_loss: int = 10
     # 是否安装 PCMA 接收波形丢包隐藏
     pcma_plc: bool = True
+    # 自动模式使用会话级 FunASR 连接及分段回包
+    asr_session_streaming: bool = False
+    direct_render_url: str = ""
+    direct_video_delay_ms: int = 55
+    demo_mode_picker: bool = False
+    render_reply_streaming: bool = False
 
     # 读取环境变量和密钥文件，校验范围后一次性创建运行配置
     @classmethod
@@ -86,6 +92,9 @@ class Settings:
         opus_packet_loss = int(os.getenv("STUDIO_OPUS_PACKET_LOSS", "10"))
         if not 1 <= opus_packet_loss <= 100:
             raise ValueError("STUDIO_OPUS_PACKET_LOSS must be between 1 and 100")
+        direct_video_delay_ms = int(os.getenv("STUDIO_DIRECT_VIDEO_DELAY_MS", "55"))
+        if not 0 <= direct_video_delay_ms <= 80:
+            raise ValueError("STUDIO_DIRECT_VIDEO_DELAY_MS must be between 0 and 80")
         rate = int(os.getenv("TTS_SAMPLE_RATE", "22050"))
         if rate not in (16000, 22050, 24000, 32000, 44100, 48000):
             raise ValueError("Unsupported TTS_SAMPLE_RATE")
@@ -116,6 +125,11 @@ class Settings:
             opus_fec=os.getenv("STUDIO_OPUS_FEC") == "1",
             opus_packet_loss=opus_packet_loss,
             pcma_plc=os.getenv("STUDIO_PCMA_PLC", "1") == "1",
+            asr_session_streaming=os.getenv("STUDIO_ASR_SESSION_STREAMING") == "1",
+            direct_render_url=os.getenv("STUDIO_DIRECT_RENDER_URL", "").strip(),
+            direct_video_delay_ms=direct_video_delay_ms,
+            demo_mode_picker=os.getenv("STUDIO_DEMO_MODE_PICKER") == "1",
+            render_reply_streaming=os.getenv("STUDIO_RENDER_REPLY_STREAMING") == "1",
         )
 
     # 按浏览器或服务端用途选择 TURN 地址，并签发一小时有效的临时凭据

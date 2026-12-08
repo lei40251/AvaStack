@@ -237,6 +237,7 @@ iceServers 为数组；未配置 TURN_URL 时为空。iceTransportPolicy 仅在 
 | --- | --- | --- | --- |
 | type | string | 必填 | 必须为 offer |
 | sdp | string | 必填 | 合法 SDP，必须含 audio 和 video transceiver；浏览器音频 sendrecv，视频 recvonly |
+| mode | string | 否，conversation | direct 启用服务端原声直驱，要求配置 STUDIO_DIRECT_RENDER_URL |
 | auto | boolean | 否，false | 仅 JSON true 开启自动分轮；手动模式调用 start/stop |
 | uplink_loss | object/null | 否，默认关闭 | 下表连接级模拟选项，未知键拒绝 |
 | rtp_repair | object/null | 否，使用默认选项 | 下表纠错选项，未知键拒绝 |
@@ -267,6 +268,18 @@ iceServers 为数组；未配置 TURN_URL 时为空。iceTransportPolicy 仅在 
 最多 4 个活动会话，每个最长一小时。信令接口等待完整 Answer；未提供单独 trickle ICE candidate 路由。客户端应等本地 ICE gathering 完成后提交 Offer，再 setRemoteDescription(answer)。媒体通过浏览器 track 事件接收；结束必须 DELETE 会话并关闭本地 PeerConnection/麦克风。
 
 调用顺序：获取 ICE → 创建音频上行与音视频下行 transceiver → gathering 完成 → POST Offer → 应用 Answer → 连接就绪 → 自动对话或 start/stop → trace 轮询 → 下载已保存轮次 → DELETE → 等 capture 可用 → 下载 ZIP。当前网页 trace 轮询间隔为 400 ms。
+
+#### 服务端原声直驱
+
+`docker compose -f compose.direct.yaml up -d --build` 启动独立的 Studio 和模拟 Renderer，HTTP 入口为 `127.0.0.1:29500`。用 `POST /api/rtc` 的 `mode: "direct"` 建立会话，连接后持续收音。查询 `/api/sessions/{session}/trace` 可查看 Renderer 状态、收到的配对数、缓冲与丢弃数。用 `DELETE /api/sessions/{session}` 结束会话；直驱模式下 start、stop 均返回 409。
+
+每个会话使用一条 Renderer WebSocket 连接。Studio 每条二进制消息发送 640 字节的 16 kHz 单声道 s16le PCM（20 ms）。Renderer 每条返回消息对应两块音频，依次为从 0 开始的 4 字节大端序号、原样回传的 1280 字节 PCM 和一张 JPEG。Studio 校验序号和 PCM，将两个音频块与视频帧排到同一个 40 ms 播放时隙。模拟 Renderer 的测试画面亮度随 PCM 峰值变化。
+
+真实 Renderer 使用 `python -m studio.wav2lip_renderer <INT8 XML> <头像目录>`。它监听本机 29501，使用 OpenVINO `GPU`，每批推理两帧。运行环境需要将 `services` 加入 `PYTHONPATH`，并安装 Studio 依赖及 `openvino`、`opencv-python-headless`、`librosa` 和 `scipy`。头像目录使用 xavatar 的 `full_imgs`、`face_imgs` 和 `coords.pkl`，脸部裁图须为 256×256。Studio 在同一主机原生运行时，将 `STUDIO_DIRECT_RENDER_URL` 指向 `ws://127.0.0.1:29501/stream`。
+
+真实 Renderer 为两个相邻视频帧分别提取 16 列 mel 特征，并等待 160 ms 的后续音频上下文，再按原序返回配对结果。实时验收可运行 `tests/integration/bench_wav2lip_direct.py <INT8 XML> <头像目录>`，它使用独立的临时 Studio、Renderer 与 WebRTC 客户端。
+
+直驱优先协商 H.264，也支持 VP8。Studio 把首组配对排入四个 40 ms 时隙之后，给后续 Renderer 回包留出余量。`STUDIO_DIRECT_VIDEO_DELAY_MS` 设置视频发送补偿，默认 55 ms，范围 0–80 ms。音频和视频的媒体时间戳仍来自同一个时隙。
 
 ### 2.4 状态、轮次与下载字段
 
@@ -365,7 +378,7 @@ curl -fS "$BASE/api/sessions/$SESSION/capture.zip" -o session.zip
 - **功能/时机**：用户按“开始录音”时调用；会创建 Turn 和后台处理任务，ASR 随录音并行接收
 - **请求**：路径参数如下；无 query、无需 Body，处理函数不读取 Body；不传 turn、不传 SDP、不在 HTTP 中传音频
 - **前置条件**：pc.connectionState=connected；音频采集任务存在且未结束；上一轮任务已完成
-- **模式**：建议仅在创建连接时 auto=false 使用；实现没有禁止 auto=true 时调用 start，混用会与自动分轮竞争业务意图
+- **模式**：创建连接时使用 auto=false 以便手动开轮。Demo 的 auto=true 长连接会话调用 start 或 stop 返回 HTTP 409。
 
 | 参数 | 位置/类型 | 必填、范围 | 含义与来源 |
 | --- | --- | --- | --- |

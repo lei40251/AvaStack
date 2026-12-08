@@ -165,6 +165,16 @@ bash bin/tts-groups start
 
 构建目标支持 `base`、`studio`、`melotts`、`mosstts`、`kokoro`、`qwen`，`build all` 显式重建全部目标。Studio 依赖变化时先 `build base`，再构建依赖它的 Studio、MeloTTS、MOSS 镜像。构建复用缓存，不自动拉取基础镜像；缺少基础镜像时先导入或显式拉取。MeloTTS、MOSS 需要各自的离线 wheels；其他依赖安装在无缓存时可能需要网络。镜像标签与构建路径以 Compose 和 Dockerfile 为准。
 
+Demo 默认使用从上游 `v1.4.29` 固定源码构建的 C++ 2pass 镜像 `xavatar-studio/funasr:1.4.29-2pass`。首次部署需要导入或构建该镜像，运行时挂载项目已有的 Paraformer、VAD 和标点模型。
+
+```bash
+docker compose -f compose.yaml -f compose.funasr-source.yaml build funasr
+```
+
+可用 `FUNASR_IMAGE` 覆盖 Demo 的 FunASR 镜像。
+
+Demo 自动模式在麦克风音轨接入时建立一条 FunASR WebSocket，持续发送 16 kHz PCM。`slice_type=2` 提交本轮，回复期间听到的分段不排队，麦克风音轨或会话关闭时才发送结束指令。手动会话仍按轮连接 FunASR。
+
 ## 媒体链路与接口
 
 浏览器只与 Studio 建立连接，模型服务由 Studio 调用。当前网页上传麦克风音频，视频轨为只接收，不上传摄像头画面。
@@ -300,7 +310,7 @@ FlexFEC 实现为 `flexfec-03` 单保护 SSRC，ULPFEC 为单层完整包保护�
 
 ```text
 最后一个有声帧
-→ 约 650 ms 静音确认
+→ FunASR 检测句尾并返回离线分段
 → ASR 结束后的最终识别等待
 → LLM 生成第一个可提交片段
 → 首片段 TTS 合成
@@ -310,7 +320,7 @@ FlexFEC 实现为 `flexfec-03` 单保护 SSRC，ULPFEC 为单层完整包保护�
 
 正式默认分句流水无需等完整回答或后续句子的合成；显式设置 `STUDIO_TTS_SENTENCE_STREAMING=0` 后，中间两步恢复为“完整 LLM 回复 → 整段文本 TTS 合成”。配置外部 Renderer 时同样等待整轮结果，并额外等待视频生成。实际收益取决于 LLM 首段生成、TTS 耗时和负载，下文记录了本机三轮实测，但不构成通用性能基准或固定毫秒收益承诺。
 
-当前自动分轮阈值 `VAD_END_MS=650` 写在 `session.py`，不是环境变量。普通播放路径在 PCM 达约 120 ms 音频量时安排播放；分句路径收到首句 PCM 即可安排，调度另加 40 ms。120 ms 是缓冲量门槛，并非必然额外等待 120 ms 墙钟时间；上游一次返回足量 PCM 时会立即跨过门槛。
+Studio 检测到 60 ms 连续有声时开启自动轮次，由 FunASR 判断句尾，每轮录音上限 15 秒。普通播放路径在 PCM 达约 120 ms 音频量时安排播放；分句路径收到首句 PCM 即可安排，调度另加 40 ms。120 ms 是缓冲量门槛，并非必然额外等待 120 ms 墙钟时间；上游一次返回足量 PCM 时会立即跨过门槛。
 
 ### Studio 中转的开销与架构取舍
 
@@ -326,7 +336,7 @@ FlexFEC 实现为 `flexfec-03` 单保护 SSRC，ULPFEC 为单层完整包保护�
 | 媒体回传 | Studio 统一提供 WebRTC 音视频与播放缓冲 | 仍需 WebRTC 发送端，TTS 音频通常还要送到 Studio 或拆出的媒体服务 |
 | 演进成本 | 可针对现有等待点逐项改进 | 需重新定义接口与生命周期，并验证诊断、并发和音视频同步行为 |
 
-直接串联不会自动消除约 650 ms 句尾静音确认、ASR 终稿、LLM 首片段生成或 TTS 首片段完整合成的等待。LLM token 也不能直接当作语音播放：分句、TTS 排队、音频顺序和取消仍需某个模块负责，只是职责位置发生变化。
+直接串联仍需等待 FunASR 判断句尾、ASR 收尾、LLM 首片段生成和 TTS 首片段合成。分句、TTS 排队、音频顺序和取消也需要相应模块处理。
 
 **当前决定：保留 Studio 中转架构，优先优化真实等待点。** 后续按以下顺序推进，均不表示本次文档更新已实现这些改动：
 

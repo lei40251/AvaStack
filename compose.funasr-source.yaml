@@ -1,0 +1,7 @@
+services:
+  funasr:
+    # 从 FunASR v1.4.29 的固定提交重建在线 CPU 2pass 服务。
+    image: xavatar-studio/funasr:1.4.29-2pass
+    build:
+      context: "https://github.com/modelscope/FunASR.git#ea49266c17efc980bd1b39aabae49967a02cc8b2"
+      dockerfile: runtime/dockerfile/Dockerfile.online.cpu

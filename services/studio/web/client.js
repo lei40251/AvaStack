@@ -1,6 +1,34 @@
 // 浏览器交互入口：维护一条当前 WebRTC 连接，并展示服务端轮次诊断与浏览器 RTP 统计
 // 所有新注释都独立成行，现有语句与响应字段保持原样
 const el = id => document.getElementById(id);
+const demo = await request("/api/demo").catch(() => ({}));
+const mode = el("demo-mode");
+let direct = Boolean(demo.mode_picker) || new URLSearchParams(location.search).get("mode") === "direct";
+mode.value = direct ? "direct" : "conversation";
+if (demo.mode_picker) el("demo-modes").hidden = false;
+
+function showMode() {
+    const avatar = direct || demo.mode_picker;
+    document.title = avatar ? "xavatar Studio 数字人 Demo" : "xavatar Studio 联调演示";
+    el("page-title").textContent = document.title;
+    el("mode-intro").textContent = direct ? "戴上耳机后连接麦克风，观察口型并听原声回传。"
+        : "连接麦克风后直接说话。停顿时页面自动提交这一句，回复播完后继续听。";
+    el("controls-title").textContent = direct ? "原声直驱" : "实时对话";
+    el("media-label").textContent = direct ? "Wav2Lip · 麦克风原声"
+        : avatar ? "Wav2Lip · 合成回复" : "默认循环视频 · 实时合成音频";
+    el("video").setAttribute("aria-label", avatar ? "头像与语音回传" : "默认循环视频");
+    el("video").toggleAttribute("data-direct", avatar);
+    el("video").controls = avatar;
+    el("video").muted = !avatar;
+    el("audio").hidden = avatar;
+    for (const section of document.querySelectorAll("[data-conversation]")) section.hidden = direct;
+}
+
+if (direct || demo.mode_picker) showMode();
+mode.addEventListener("change", () => {
+    direct = mode.value === "direct";
+    showMode();
+});
 const states = {waiting: "等待", running: "运行中", complete: "完成", failed: "失败", stopped: "已停止"};
 const turns = {recording: "正在听", processing: "正在处理", playing: "正在播放", complete: "完成",
     cancelled: "已取消", failed: "本轮失败"};
@@ -233,7 +261,10 @@ async function refresh() {
         latest = {...view, browser};
         show(view, browser);
         el("trace").textContent = JSON.stringify(latest, null, 2);
-        if (view.capture_ended) status("麦克风已停止，请重新连接");
+        if (direct && current.connectionState === "connected") {
+            if (view.state === "failed" || view.state === "closed") status("Renderer 已断开，请重新连接");
+            else status(view.pairs ? "原声直驱中" : "等待 Renderer 首帧");
+        } else if (view.capture_ended) status("麦克风已停止，请重新连接");
         else if (current.connectionState === "connected") {
             if (view.status === "failed") status("本轮失败，等待下一句。详情见诊断。");
             else if (view.busy && view.status === "recording") status("正在听");
@@ -282,6 +313,7 @@ async function disconnect() {
     microphone = undefined;
     el("audio").srcObject = el("video").srcObject = null;
     el("connect").disabled = false;
+    mode.disabled = false;
     el("disconnect").disabled = true;
     el("uplink-loss-controls").disabled = false
     showCaptureSessions()
@@ -296,6 +328,7 @@ async function disconnect() {
 // 新建连接会锁定弱网控件，本次参数随 Offer 一次提交，成功后每 400 ms 更新状态
 el("connect").addEventListener("click", async () => {
     el("connect").disabled = true;
+    mode.disabled = true;
     el("uplink-loss-controls").disabled = true
     el("trace").textContent = "";
     lastSavedTurn = undefined;
@@ -308,6 +341,7 @@ el("connect").addEventListener("click", async () => {
         });
         const config = await request("/api/ice");
         const current = new RTCPeerConnection(config);
+        const avatarMedia = direct || demo.mode_picker ? new MediaStream() : null;
         peer = current;
         current.addTrack(microphone.getAudioTracks()[0], microphone);
         const videoTransceiver = current.addTransceiver("video", {direction: "recvonly"})
@@ -322,7 +356,12 @@ el("connect").addEventListener("click", async () => {
                 c => c.mimeType === "video/" + videoCodec || ["video/rtx","video/red","video/ulpfec","video/flexfec-03"].includes(c.mimeType)))
         }
         current.addEventListener("track", ({track}) => {
-            el(track.kind).srcObject = new MediaStream([track]);
+            if (avatarMedia) {
+                avatarMedia.addTrack(track);
+                el("video").srcObject = avatarMedia;
+            } else {
+                el(track.kind).srcObject = new MediaStream([track]);
+            }
         });
         current.addEventListener("connectionstatechange", () => {
             if (current !== peer) return;
@@ -343,7 +382,8 @@ el("connect").addEventListener("click", async () => {
         }
         const repairMode = el("rtp-repair").value
         const rtpRepair = {video_fec: repairMode, audio_red: repairMode !== "off", twcc: repairMode !== "off"}
-        const answer = await request("/api/rtc", "POST", {type, sdp, auto: true, uplink_loss: uplinkLoss, rtp_repair: rtpRepair})
+        const answer = await request("/api/rtc", "POST", {type, sdp,
+            mode: direct ? "direct" : "conversation", auto: !direct, uplink_loss: uplinkLoss, rtp_repair: rtpRepair})
         session = answer.session;
         remember(session);
         showCaptureSessions()

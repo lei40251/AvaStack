@@ -22,6 +22,7 @@ x-studio-demo-env: &studio-demo-env
   STUDIO_SECRETS_DIR: "/demo-secrets"
   # Studio 连接的 FunASR WebSocket 地址，地址按当前网络模式选择
   ASR_URL: "ws://funasr:10095"
+  STUDIO_ASR_SESSION_STREAMING: "1"
   # 提交给 TTS 的 spk_id；需匹配引擎允许的音色标识
   TTS_SPEAKER: "ZH"
   # Studio 解释 TTS 裸 PCM 时使用的采样率，须与实际输出一致
@@ -306,7 +307,7 @@ services:
   # FunASR 双遍识别服务，加载离线、在线、VAD 和标点模型
   funasr:
     # 运行或构建后使用的镜像标签，变量缺省值由 Compose 展开
-    image: ${FUNASR_IMAGE:-registry.cn-hangzhou.aliyuncs.com/funasr_repo/funasr:funasr-runtime-sdk-online-cpu-0.1.13}
+    image: ${FUNASR_IMAGE:-xavatar-studio/funasr:1.4.29-2pass}
     # 发布到宿主机的端口，127.0.0.1 限制为本机访问
     ports: !reset []
 

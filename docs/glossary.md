@@ -9,7 +9,7 @@
 | 术语 | 含义 | 本项目中的用途 |
 | --- | --- | --- |
 | ASR（Automatic Speech Recognition） | 自动语音识别，声音转文字 | FunASR返回在线预览和离线终稿 |
-| VAD（Voice Activity Detection） | 语音活动检测，判断有声、静音和句尾 | Studio自动分轮使用能量/时长判断；FunASR也有自身VAD模型，两者不是同一个组件 |
+| VAD（Voice Activity Detection） | 语音活动检测，判断有声、静音和句尾 | Studio 按能量和时长判断开轮，FunASR 的 VAD 判断句尾 |
 | LLM（Large Language Model） | 大语言模型，根据输入文字生成回复 | 当前适配Qwen或兼容聊天接口 |
 | TTS（Text to Speech） | 文字转语音 | MeloTTS、MOSS、Kokoro通过统一表单接口返回PCM |
 | Renderer | 渲染服务 | 配置后根据整轮音频生成口型视频；不配置则播放内置循环视频 |

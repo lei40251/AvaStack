@@ -198,7 +198,7 @@ sequenceDiagram
 
 每轮最多 480000 字节（15 秒）；同时有 15 秒墙钟录音计时器。队列积压达到 100 项时终止，原因 asr_backpressure；若 recognize 正常返回，该轮随后以 asr_input_overload 失败；若 ASR 先异常则记录其实际错误。ASR 发送累计至少 1920 字节（60 ms）后发一条二进制消息，结束前发送剩余字节。
 
-自动分轮常量：RMS 门槛 350、持续有声 60 ms、句尾静音 650 ms；触发前最多回填 9 个 PCM 块。这些是代码常量，不是请求参数。前置回填用于减轻句首丢失风险，并不保证自动与手动模式得到相同识别文本，实测见 [联调记录](media-integration.md)。处理或播放期间不启动新轮次，当前没有打断回复流程。
+逐轮自动模式的开轮 RMS 门槛为 350，持续有声门槛为 60 ms，触发前最多回填 9 个 PCM 块。Demo 自动模式持续送音，以 FunASR 的分段序号和 `slice_type=2` 分轮。两种模式都限制单轮时长，处理或播放期间不启动新轮次。
 
 ## 3. 文本生成与 TTS 流水接口
 
@@ -220,7 +220,7 @@ Settings 的 TTS 缓存默认关闭，Compose 可覆盖；缓存键是完整文�
 
 | 方向 | 配置与请求 | 必须匹配的格式 |
 | --- | --- | --- |
-| Studio → FunASR | ASR_URL；每轮 WebSocket 2pass | 16000 Hz、mono、s16le；开始/结束 JSON，离线终稿 JSON |
+| Studio → FunASR | ASR_URL；逐轮 WebSocket 2pass，Demo 自动模式每会话一条连接 | 16000 Hz、mono、s16le；开始/结束 JSON，离线分段及终稿 JSON |
 | Studio → LLM | LLM_BASE_URL + /chat/completions | JSON messages；stream=true；SSE choices[0].delta.content |
 | Studio → TTS | TTS_URL + /inference_sft | tts_text/spk_id 表单；裸 PCM，与 TTS_SAMPLE_RATE 一致 |
 | Studio → Renderer | RENDER_URL + /render | 整轮 audio/wav → 完整 video/mp4 |

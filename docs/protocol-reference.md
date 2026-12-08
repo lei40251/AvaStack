@@ -45,7 +45,7 @@
 
 ### 用途、地址和连接生命周期
 
-**功能**：同一轮边录音边获取在线预览，并在输入结束后获取离线修正文稿。Studio 每轮通过 ASR_URL 创建新连接；没有浏览器直接访问 ASR 的流程。
+**功能**：Studio 通过 ASR_URL 获取在线预览和离线修正文稿。Demo 自动模式每个麦克风会话使用一条连接，其余模式逐轮连接。
 
 | 项目 | 当前约定/来源 |
 | --- | --- |
@@ -68,7 +68,7 @@
 | 字段 | 类型、Studio 实际值/必需性 | 含义与来源 | 范围及对接边界 |
 | --- | --- | --- | --- |
 | mode | string，固定 2pass | recognize 写死；启用在线识别并在句尾离线修正 | FunASR 还可有 offline/online，但 Studio 只按 2pass-online/offline 消费，不承诺改值可用 |
-| wav_name | string，当前 turn ID | trace.identifier，标记该轮音频；不是文件路径，不是 session | Studio 固定 32 位小写十六进制；FunASR 一般作为标识回显，无业务方可配长度范围 |
+| wav_name | string，当前 turn ID 或 session ID | 逐轮连接用 turn ID，Demo 自动长连接用 session ID | Studio 固定 32 位小写十六进制；FunASR 一般作为标识回显，无业务方可配长度范围 |
 | is_speaking | boolean，true | 表示开始/继续提供输入，由 recognize 生成 | 后续 false 是当前 C++ 服务端实际识别的输入结束条件 |
 | wav_format | string，固定 pcm | 表明 Body 为裸 PCM；配合 Session 已转换的音频 | 当前实时部署只接 PCM，不发送 wav/mp3/mp4，不用带 WAV 头的字节替代 |
 | audio_fs | integer，固定 16000，Hz | Session.receive 重采样目标，Providers 同步写 16000 | 镜像协议文档列 8000/16000；项目输入固定 16000，其他采样率不是暴露选项 |
@@ -121,7 +121,9 @@
 | timestamp | 可选 string，表示毫秒区间的 JSON 文本 | 模型具备时间戳时产生；Studio 当前忽略，不写入 trace 字幕时间轴 |
 | stamp_sents | 可选 array，失败时镜像也可能输出空字符串 | 可含 text_seg/punc/start/end/ts_list；Studio 当前忽略，不承诺结构由本项目规范化 |
 
-正常模式分段结果的 is_final 可为 false，结束消息触发的最终结果才为 true；不要把每个 2pass-offline 都当成全轮结束。最终判定实际为：
+Demo 自动长连接用 `index` 对应语音分段，收到有文本的 `slice_type=2` 时提交本轮。音轨或会话断开时发送 `is_speaking=false`，等待 `is_final=true` 后关闭连接。
+
+逐轮连接中，自动轮次收到带文本、`is_final=false` 的 `2pass-offline` 时结束输入，手动轮次则等手动结束或录音上限。发送结束指令后的最终判定为：
 
 ```text
 stopping 已设置

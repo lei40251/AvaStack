@@ -1,0 +1,23 @@
+name: xavatar-studio-direct
+
+services:
+  studio-direct:
+    image: xavatar-studio/studio:direct-local
+    build:
+      context: ./services/studio
+      dockerfile: Dockerfile.demo
+    environment:
+      STUDIO_BIND_HOST: 0.0.0.0
+      STUDIO_PORT: "29500"
+      STUDIO_DATA_DIR: /tmp/studio-direct
+      STUDIO_DIRECT_RENDER_URL: ${STUDIO_DIRECT_RENDER_URL:-ws://renderer-direct:29501/stream}
+      LLM_BASE_URL: http://127.0.0.1:9
+    ports:
+      - "127.0.0.1:29500:29500"
+    depends_on:
+      - renderer-direct
+
+  renderer-direct:
+    image: xavatar-studio/studio:direct-local
+    pull_policy: never
+    entrypoint: ["python", "-m", "studio.direct_renderer"]

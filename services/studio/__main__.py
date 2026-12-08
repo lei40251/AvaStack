@@ -11,17 +11,19 @@ import weakref
 from pathlib import Path
 
 import aiohttp
+import av
 from aiohttp import web
 from aiortc import RTCConfiguration, RTCIceServer, RTCPeerConnection, RTCRtpSender, RTCSessionDescription
 
 from .config import Settings
+from .direct import RATE
 from .rtc.codec_policy import configure_audio_senders
 from .rtc.opus_receive import configure_audio_receivers
 from .rtc.uplink_loss import UplinkLoss, configure_uplink_loss
 from .rtc.video_resilience import configure_video_resilience
 from .rtc.extended_media import ExtendedMedia, RepairOptions
 from .media import StudioTrack
-from .providers import Providers
+from .providers import ProviderError, Providers
 from .session import Session
 
 STATIC = Path(__file__).parent / "web"
@@ -70,6 +72,12 @@ def create_app(settings):
         body = await request.json()
         if not isinstance(body, dict) or body.get("type") != "offer" or not isinstance(body.get("sdp"), str):
             raise web.HTTPBadRequest(text="SDP offer 无效")
+        mode = body.get("mode", "conversation")
+        if mode not in ("conversation", "direct"):
+            raise web.HTTPBadRequest(text="会话模式无效")
+        direct = mode == "direct"
+        if direct and not settings.direct_render_url:
+            raise web.HTTPServiceUnavailable(text="原声直驱未配置")
         try:
             uplink_loss = UplinkLoss.parse(body.get("uplink_loss"))
             repair_options = RepairOptions.parse(body.get("rtp_repair"))
@@ -79,7 +87,7 @@ def create_app(settings):
             raise web.HTTPServiceUnavailable(text="并发会话已满")
         ice = [RTCIceServer(**item) for item in settings.ice_servers("server", server=True)]
         pc = RTCPeerConnection(RTCConfiguration(iceServers=ice))
-        session = Session(pc, request.app["providers"], settings, auto=body.get("auto") is True)
+        session = Session(pc, request.app["providers"], settings, auto=body.get("auto") is True, direct=direct)
         sessions[session.id] = session
         rtc = session.rtc
         if rtc:
@@ -114,20 +122,30 @@ def create_app(settings):
                     await current.close()
 
         try:
+            codecs = RTCRtpSender.getCapabilities("video").codecs
+            preferred = [codec for name in ("H264", "VP8", "rtx") for codec in codecs if codec.name == name]
+            if direct:
+                # aiortc 在解析 Offer 时决定发包顺序，直驱在协商前设置优先级。
+                video = pc.addTransceiver("video", direction="sendonly")
+                video.setCodecPreferences(preferred)
             if rtc:
                 rtc.event("setRemoteDescription.start")
             await pc.setRemoteDescription(RTCSessionDescription(body["sdp"], body["type"]))
             if rtc:
                 rtc.event("setRemoteDescription.success")
-            offered = {item.kind for item in pc.getTransceivers()}
+            offered = {item.kind for item in pc.getTransceivers() if item.mid is not None}
             if not {"audio", "video"} <= offered:
                 raise web.HTTPBadRequest(text="需要音频和视频轨")
-            pc.addTrack(StudioTrack(session, "audio", settings.tts_sample_rate))
+            if not direct and settings.demo_mode_picker and settings.render_url:
+                try:
+                    session.idle_video = await session.providers.idle_video()
+                except (aiohttp.ClientError, TimeoutError, av.FFmpegError, ProviderError) as error:
+                    logging.getLogger(__name__).warning("Idle avatar unavailable: %s", error)
+            pc.addTrack(StudioTrack(session, "audio", RATE if direct or session.reply_stream else settings.tts_sample_rate))
             pc.addTrack(StudioTrack(session, "video"))
-            codecs = RTCRtpSender.getCapabilities("video").codecs
-            video = next(item for item in pc.getTransceivers() if item.kind == "video")
-            video.setCodecPreferences([codec for name in ("H264", "VP8", "rtx")
-                                       for codec in codecs if codec.name == name])
+            if not direct:
+                video = next(item for item in pc.getTransceivers() if item.kind == "video")
+                video.setCodecPreferences(preferred)
             configure_audio_senders(pc, body["sdp"], settings, session.id, rtc)
             configure_audio_receivers(pc, settings, rtc)
             configure_video_resilience(pc, body["sdp"], rtc)
@@ -166,6 +184,10 @@ def create_app(settings):
 
     async def stop(request):
         session = find(request)
+        if session.direct is not None:
+            raise web.HTTPConflict(text="原声直驱会话持续收音")
+        if session.streaming_asr:
+            raise web.HTTPConflict(text="自动识别会话由 FunASR 分轮")
         if not session.turn:
             raise web.HTTPConflict(text="当前没有录音")
         session.turn.end()
@@ -174,6 +196,11 @@ def create_app(settings):
     # 返回当前轮次快照与会话状态，供前端轮询处理进度
     async def trace(request):
         session = find(request)
+        if session.direct is not None:
+            stream = session.direct
+            return web.json_response({"mode": "direct", "state": stream.state, "pairs": stream.received,
+                                      "buffered_pairs": len(stream.pairs), "dropped_pairs": stream.dropped,
+                                      "held_video_frames": stream.held_video_frames})
         turn = session.turn
         view = turn.trace.snapshot(live=True) if turn else {}
         return web.json_response({**view, "auto": session.auto, "busy": session.busy,
@@ -300,6 +327,10 @@ def create_app(settings):
             ice_config["iceTransportPolicy"] = "relay"
         return web.json_response(ice_config)
 
+    async def demo(_):
+        return web.json_response({"mode_picker": bool(settings.demo_mode_picker and settings.direct_render_url
+                                                      and settings.render_url)})
+
     # 返回当前 HTTP 服务的就绪信息，供容器健康检查使用
     async def health(_):
         return web.json_response({"ready": True})
@@ -315,6 +346,7 @@ def create_app(settings):
     application.cleanup_ctx.append(lifespan)
     application.add_routes([
         web.get("/", index), web.get("/client.js", client), web.get("/healthz", health),
+        web.get("/api/demo", demo),
         web.get("/api/ice", ice), web.post("/api/rtc", offer),
         web.post("/api/sessions/{session}/start", start),
         web.post("/api/sessions/{session}/stop", stop),
