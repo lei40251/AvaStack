@@ -1,11 +1,55 @@
 // 浏览器交互入口：维护一条当前 WebRTC 连接，并展示服务端轮次诊断与浏览器 RTP 统计
 // 所有新注释都独立成行，现有语句与响应字段保持原样
 const el = id => document.getElementById(id);
+const themeMode = el("theme-mode");
+const themeButtons = document.querySelectorAll("[data-theme-btn]");
+function applyTheme(value) {
+    const selected = value === "light" || value === "dark" ? value : "auto";
+    if (selected === "auto") delete document.documentElement.dataset.theme;
+    else document.documentElement.dataset.theme = selected;
+    if (themeMode) themeMode.value = selected;
+    for (const button of themeButtons) {
+        button.setAttribute("aria-pressed", String(button.dataset.themeBtn === selected));
+    }
+}
+try {
+    applyTheme(localStorage.getItem("studio.theme") || "auto");
+} catch {
+    applyTheme("auto");
+}
+function saveTheme(value) {
+    applyTheme(value);
+    try {
+        localStorage.setItem("studio.theme", value);
+    } catch {
+        // Ignore storage errors when browser storage is disabled.
+    }
+}
+themeMode?.addEventListener("change", () => saveTheme(themeMode.value));
+for (const button of themeButtons) {
+    button.addEventListener("click", () => saveTheme(button.dataset.themeBtn));
+}
+
 const demo = await request("/api/demo").catch(() => ({}));
 const mode = el("demo-mode");
+const modeButtons = document.querySelectorAll("[data-mode-btn]");
 let direct = Boolean(demo.mode_picker) || new URLSearchParams(location.search).get("mode") === "direct";
 mode.value = direct ? "direct" : "conversation";
 if (demo.mode_picker) el("demo-modes").hidden = false;
+
+function syncModeButtons() {
+    for (const button of modeButtons) {
+        button.setAttribute("aria-pressed", String(button.dataset.modeBtn === mode.value));
+        button.disabled = mode.disabled;
+    }
+}
+for (const button of modeButtons) {
+    button.addEventListener("click", () => {
+        if (mode.disabled || mode.value === button.dataset.modeBtn) return;
+        mode.value = button.dataset.modeBtn;
+        mode.dispatchEvent(new Event("change"));
+    });
+}
 
 function showMode() {
     const avatar = direct || demo.mode_picker;
@@ -22,7 +66,10 @@ function showMode() {
     el("video").muted = !avatar;
     el("audio").hidden = avatar;
     for (const section of document.querySelectorAll("[data-conversation]")) section.hidden = direct;
+    syncModeButtons();
 }
+
+syncModeButtons();
 
 if (direct || demo.mode_picker) showMode();
 mode.addEventListener("change", () => {
@@ -314,6 +361,7 @@ async function disconnect() {
     el("audio").srcObject = el("video").srcObject = null;
     el("connect").disabled = false;
     mode.disabled = false;
+    syncModeButtons();
     el("disconnect").disabled = true;
     el("uplink-loss-controls").disabled = false
     showCaptureSessions()
@@ -329,6 +377,7 @@ async function disconnect() {
 el("connect").addEventListener("click", async () => {
     el("connect").disabled = true;
     mode.disabled = true;
+    syncModeButtons();
     el("uplink-loss-controls").disabled = true
     el("trace").textContent = "";
     lastSavedTurn = undefined;

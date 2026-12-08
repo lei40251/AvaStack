@@ -3,130 +3,588 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <!-- 按设备宽度布局，配合媒体查询在窄屏下切换单列 -->
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>xavatar Studio 联调演示</title>
   <style>
-    /* 统一深色主题、字体和基础配色 */
-    :root { color-scheme: dark; font: 1rem/1.55 system-ui, sans-serif; color: #eaf1f8; background: #0d1620; }
+    /* 主题变量：默认跟随系统，支持手动切换浅色 / 深色 */
+    :root {
+      color-scheme: light dark;
+      --font-sans: "Inter", "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+      --font-mono: ui-monospace, "Cascadia Code", "JetBrains Mono", monospace;
+      --bg: #f1f5f9;
+      --bg-elevated: #ffffff;
+      --bg-subtle: #f8fafc;
+      --bg-media: #0f172a;
+      --border: #e2e8f0;
+      --border-strong: #cbd5e1;
+      --text: #0f172a;
+      --text-secondary: #475569;
+      --text-muted: #64748b;
+      --accent: #0d9488;
+      --accent-hover: #0f766e;
+      --accent-soft: rgba(13, 148, 136, 0.12);
+      --accent-ink: #ffffff;
+      --danger: #dc2626;
+      --danger-soft: rgba(220, 38, 38, 0.1);
+      --pill-bg: #f1f5f9;
+      --pill-active-bg: #ffffff;
+      --input-bg: #ffffff;
+      --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
+      font: 0.9375rem/1.5 var(--font-sans);
+      color: var(--text);
+      background: var(--bg);
+    }
+
+    :root[data-theme="light"] { color-scheme: light; }
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --bg: #070b14;
+      --bg-elevated: #0f172a;
+      --bg-subtle: #162033;
+      --bg-media: #060913;
+      --border: #1e293b;
+      --border-strong: #334155;
+      --text: #f1f5f9;
+      --text-secondary: #cbd5e1;
+      --text-muted: #94a3b8;
+      --accent: #2dd4bf;
+      --accent-hover: #5eead4;
+      --accent-soft: rgba(45, 212, 191, 0.14);
+      --accent-ink: #042f2e;
+      --danger: #f87171;
+      --danger-soft: rgba(248, 113, 113, 0.14);
+      --pill-bg: #0b1220;
+      --pill-active-bg: #1e293b;
+      --input-bg: #0b1220;
+      --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) {
+        --bg: #070b14;
+        --bg-elevated: #0f172a;
+        --bg-subtle: #162033;
+        --bg-media: #060913;
+        --border: #1e293b;
+        --border-strong: #334155;
+        --text: #f1f5f9;
+        --text-secondary: #cbd5e1;
+        --text-muted: #94a3b8;
+        --accent: #2dd4bf;
+        --accent-hover: #5eead4;
+        --accent-soft: rgba(45, 212, 191, 0.14);
+        --accent-ink: #042f2e;
+        --danger: #f87171;
+        --danger-soft: rgba(248, 113, 113, 0.14);
+        --pill-bg: #0b1220;
+        --pill-active-bg: #1e293b;
+        --input-bg: #0b1220;
+        --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+      }
+    }
+
     * { box-sizing: border-box; }
-    main { width: min(100% - 2rem, 64rem); margin: clamp(1.25rem, 5vw, 4rem) auto; }
-    h1 { margin: 0; font-size: clamp(1.8rem, 5vw, 2.75rem); line-height: 1.2; }
-    p { margin: .55rem 0 0; color: #b6c8db; }
-    /* 宽屏采用控制区与媒体区两列，minmax 防止长内容撑破布局 */
-    .layout { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 1rem; margin-top: 1.5rem; }
-    section, details { padding: 1.15rem; background: #152333; border: 1px solid #354b62; border-radius: .85rem; }
-    h2 { font-size: 1.05rem; margin: 0 0 .8rem; }
-    .media-label { margin-bottom: .65rem; }
-    video { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; border-radius: .5rem; background: #081018; }
-    video[data-direct] { width: min(100%, 38vh); aspect-ratio: 726 / 1280; margin-inline: auto; object-fit: contain; }
-    audio { display: block; width: 100%; margin-top: .85rem; }
-    audio[hidden] { display: none; }
-    .controls { display: flex; flex-wrap: wrap; gap: .55rem; }
-    button { border-radius: .45rem; border: 1px solid #7595b3; padding: .5rem .75rem; min-height: 2.75rem; background: #21374c; color: inherit; font: inherit; cursor: pointer; }
-    button:not(:disabled):hover { background: #2e4b66; }
-    #connect:not(:disabled) { background: #8be1dd; color: #0d1620; border-color: #8be1dd; }
-    fieldset { margin-top: 1rem; border: 1px solid #354b62; border-radius: .45rem; }
-    fieldset label { display: inline-block; margin: .3rem .5rem .3rem 0; }
-    fieldset input { width: 4rem; font: inherit; }
-    button:disabled { opacity: .55; cursor: default; }
-    /* 保留清晰键盘焦点，支持键盘操作控制与诊断入口 */
-    :focus-visible { outline: 3px solid #8be1dd; outline-offset: 3px; }
-    #status { min-height: 1.55em; margin-top: 1rem; color: #9cebe7; }
-    dl { margin: 1rem 0 0; border-top: 1px solid #354b62; }
-    dl div { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; padding: .6rem 0; border-bottom: 1px solid #354b62; }
-    dd { margin: 0; white-space: nowrap; font-variant-numeric: tabular-nums; }
-    details, .diagnostics { margin-top: 1rem; }
-    table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-    caption { text-align: left; margin: .85rem 0 .45rem; color: #b6c8db; }
-    th, td { padding: .45rem .35rem; border-bottom: 1px solid #354b62; text-align: left; }
-    select { max-width: 100%; padding: .45rem; font: inherit; border-radius: .35rem; }
-    a { color: #9cebe7; }
-    .diagnostics label { display: block; margin: 1rem 0 .25rem; }
-    .diagnostics a { display: inline-block; margin: .5rem 0; }
-    /* 确保没有可导出轮次时，下载链接遵循 hidden 状态 */
-    .diagnostics a[hidden] { display: none; }
-    #demo-modes[hidden] { display: none; }
-    .preview { overflow-wrap: anywhere; white-space: normal; text-align: right; }
-    .table-wrap { overflow-x: auto; }
-    summary { cursor: pointer; }
-    details button { margin-top: .8rem; }
-    pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 24rem; overflow: auto; }
-    /* 窄屏切换单列，使媒体与控制区依次排列 */
-    @media (max-width: 46rem) { .layout { grid-template-columns: 1fr; } }
+    [hidden] { display: none !important; }
+    .sr-only {
+      position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+      overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100dvh;
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* 顶部应用栏 */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: .75rem 1.25rem;
+      padding: .65rem clamp(1rem, 2vw, 1.75rem);
+      background: var(--bg-elevated);
+      border-bottom: 1px solid var(--border);
+      box-shadow: var(--shadow-sm);
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: .7rem;
+      min-width: 0;
+    }
+    .brand-icon {
+      width: 2rem;
+      height: 2rem;
+      border-radius: .55rem;
+      background: var(--accent-soft);
+      color: var(--accent);
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+    }
+    .brand-text h1 {
+      margin: 0;
+      font-size: 1rem;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      line-height: 1.25;
+    }
+    .brand-text p {
+      margin: 0;
+      font-size: .78rem;
+      color: var(--text-muted);
+      line-height: 1.3;
+    }
+
+    .topbar-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: .6rem;
+    }
+
+    .segmented {
+      display: inline-flex;
+      padding: .2rem;
+      background: var(--pill-bg);
+      border: 1px solid var(--border);
+      border-radius: .55rem;
+      gap: .15rem;
+    }
+    .segmented button {
+      border: 0;
+      background: transparent;
+      color: var(--text-muted);
+      padding: .3rem .68rem;
+      min-height: 1.85rem;
+      border-radius: .4rem;
+      font: inherit;
+      font-size: .8rem;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background-color .15s ease, color .15s ease, box-shadow .15s ease;
+    }
+    .segmented button:hover:not(:disabled) { color: var(--text); }
+    .segmented button[aria-pressed="true"] {
+      background: var(--pill-active-bg);
+      color: var(--text);
+      font-weight: 600;
+      box-shadow: var(--shadow-sm);
+    }
+    .segmented button:disabled { opacity: .45; cursor: not-allowed; }
+
+    /* 统一 Bento 网格：所有卡片在同一网格内对齐上下边缘 */
+    .bento {
+      flex: 1;
+      width: 100%;
+      max-width: 120rem;
+      margin: 0 auto;
+      padding: 1rem clamp(1rem, 2vw, 1.75rem) 1.5rem;
+      display: grid;
+      grid-template-columns: clamp(19rem, 22vw, 23rem) minmax(0, 1fr) minmax(0, 1fr);
+      gap: 1rem;
+      align-items: stretch;
+    }
+
+    .panel {
+      display: flex;
+      flex-direction: column;
+      padding: 1rem 1.1rem;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      border-radius: .85rem;
+      box-shadow: var(--shadow-sm);
+      min-width: 0;
+    }
+
+    /* 网格定位：桌面端严格对齐 3 列 2~3 行 */
+    .cell-video { grid-column: 1; grid-row: 1 / span 2; }
+    .cell-rtp { grid-column: 2; grid-row: 1; }
+    .cell-network { grid-column: 3; grid-row: 1; }
+    .cell-export { grid-column: 2; grid-row: 2; }
+    .cell-trace { grid-column: 3; grid-row: 2; }
+    .cell-transcript { grid-column: 1; grid-row: 3; }
+    .cell-stages { grid-column: 2 / -1; grid-row: 3; }
+
+    .panel-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: .45rem;
+      margin-bottom: .75rem;
+    }
+    .panel-title {
+      margin: 0 0 .75rem;
+      font-size: .88rem;
+      font-weight: 600;
+      color: var(--text-secondary);
+    }
+    .panel-head .panel-title { margin-bottom: 0; }
+
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: .35rem;
+      margin: 0;
+      padding: .2rem .55rem;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-size: .75rem;
+      font-weight: 600;
+    }
+    .status-dot {
+      width: .42rem;
+      height: .42rem;
+      border-radius: 50%;
+      background: currentColor;
+    }
+    .media-badge {
+      font-size: .75rem;
+      color: var(--text-muted);
+    }
+
+    /* 视频画框自适应填充 cell-video 剩余高度，底部控制栏始终贴底对齐 */
+    .media-frame {
+      flex: 1;
+      background: var(--bg-media);
+      border-radius: .6rem;
+      padding: .5rem;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      min-height: 14rem;
+    }
+    video {
+      display: block;
+      width: 100%;
+      max-height: 16rem;
+      height: auto;
+      aspect-ratio: 16 / 9;
+      border-radius: .4rem;
+      background: #020617;
+    }
+    video[data-direct] {
+      width: auto;
+      max-width: 100%;
+      height: min(46vh, 23rem);
+      aspect-ratio: 726 / 1280;
+      object-fit: contain;
+    }
+    audio {
+      display: block;
+      width: 100%;
+      margin-top: .65rem;
+    }
+
+    .dock-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: .55rem;
+      margin-top: .75rem;
+      padding-top: .75rem;
+      border-top: 1px solid var(--border);
+    }
+    .dock-title h2 {
+      margin: 0;
+      font-size: .9rem;
+      font-weight: 600;
+    }
+    .dock-title span {
+      display: block;
+      font-size: .74rem;
+      color: var(--text-muted);
+    }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: .45rem;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: .5rem;
+      border: 1px solid var(--border-strong);
+      padding: .42rem .82rem;
+      min-height: 2.25rem;
+      background: var(--bg-subtle);
+      color: var(--text);
+      font: inherit;
+      font-size: .82rem;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background-color .15s ease, border-color .15s ease;
+    }
+    .btn:hover:not(:disabled) { background: var(--border); }
+    .btn:disabled { opacity: .45; cursor: not-allowed; }
+    .btn-primary:not(:disabled) {
+      background: var(--accent);
+      color: var(--accent-ink);
+      border-color: var(--accent);
+      font-weight: 600;
+    }
+    .btn-primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
+    .btn-danger:not(:disabled) {
+      color: var(--danger);
+      border-color: var(--danger-soft);
+      background: var(--danger-soft);
+    }
+
+    /* 链路摘要条 + 表格 */
+    .kpi-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: .45rem;
+      margin-bottom: .75rem;
+    }
+    .kpi-pill {
+      margin: 0;
+      padding: .32rem .6rem;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border);
+      border-radius: .48rem;
+      font-size: .78rem;
+      color: var(--text-secondary);
+      font-family: var(--font-mono);
+    }
+    #first-audio:empty { display: none; }
+
+    .table-wrap { overflow-x: auto; flex: 1; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-variant-numeric: tabular-nums;
+      font-size: .84rem;
+    }
+    th, td {
+      padding: .46rem .25rem;
+      border-bottom: 1px solid var(--border);
+      text-align: left;
+    }
+    th { font-weight: 500; color: var(--text); }
+    td { color: var(--text-secondary); text-align: right; }
+    thead th { color: var(--text-muted); font-size: .76rem; font-weight: 600; }
+    thead th:not(:first-child) { text-align: right; }
+    tbody tr:last-child th, tbody tr:last-child td { border-bottom: 0; }
+
+    /* 编码与弱网表单 */
+    fieldset { margin: 0; padding: 0; border: 0; flex: 1; display: flex; flex-direction: column; justify-content: space-between; }
+    fieldset:disabled { opacity: .55; }
+    .form-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(7.8rem, 1fr));
+      gap: .6rem .7rem;
+    }
+    .form-grid label {
+      display: flex;
+      flex-direction: column;
+      gap: .25rem;
+      font-size: .78rem;
+      font-weight: 500;
+      color: var(--text-secondary);
+    }
+    select, input[type="number"] {
+      width: 100%;
+      padding: .38rem .5rem;
+      min-height: 2.1rem;
+      font: inherit;
+      font-size: .82rem;
+      color: var(--text);
+      background: var(--input-bg);
+      border: 1px solid var(--border-strong);
+      border-radius: .45rem;
+    }
+    .hint {
+      margin: .6rem 0 0;
+      font-size: .75rem;
+      color: var(--text-muted);
+      line-height: 1.4;
+    }
+
+    /* 导出与日志 */
+    .export-section { gap: .75rem; }
+    .export-block { display: flex; flex-direction: column; gap: .35rem; }
+    .export-block label { font-size: .78rem; font-weight: 600; color: var(--text-secondary); }
+    .export-row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+    .export-row select { flex: 1 1 10rem; }
+    .export-link {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 2.1rem;
+      padding: .32rem .75rem;
+      border: 1px solid var(--border-strong);
+      border-radius: .45rem;
+      text-decoration: none;
+      background: var(--bg-subtle);
+      color: var(--accent);
+      font-size: .8rem;
+      font-weight: 500;
+    }
+    .export-link:hover { background: var(--accent-soft); }
+
+    pre {
+      flex: 1;
+      margin: 0;
+      padding: .7rem;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border);
+      border-radius: .5rem;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      min-height: 6rem;
+      max-height: 14rem;
+      overflow: auto;
+      font-family: var(--font-mono);
+      font-size: .76rem;
+      color: var(--text-secondary);
+    }
+    pre:empty::before {
+      content: "连接后将在此实时显示诊断 JSON...";
+      color: var(--text-muted);
+    }
+
+    /* 实时对话字幕 */
+    .transcript-list {
+      display: grid;
+      gap: .65rem;
+      margin: 0;
+      flex: 1;
+    }
+    .transcript-item {
+      padding: .6rem .75rem;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border);
+      border-radius: .55rem;
+    }
+    .transcript-item dt {
+      font-size: .74rem;
+      font-weight: 600;
+      color: var(--text-muted);
+      margin-bottom: .2rem;
+    }
+    .transcript-item dd {
+      margin: 0;
+      font-size: .86rem;
+      color: var(--text);
+      overflow-wrap: anywhere;
+      white-space: normal;
+    }
+
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+    /* 中等屏幕：2 列对齐布局 */
+    @media (max-width: 78rem) {
+      .bento {
+        grid-template-columns: clamp(19rem, 34vw, 23rem) minmax(0, 1fr);
+      }
+      .cell-video { grid-column: 1; grid-row: 1 / span 2; }
+      .cell-rtp { grid-column: 2; grid-row: 1; }
+      .cell-network { grid-column: 2; grid-row: 2; }
+      .cell-export { grid-column: 1; grid-row: 3; }
+      .cell-trace { grid-column: 2; grid-row: 3; }
+      .cell-transcript { grid-column: 1; grid-row: 4; }
+      .cell-stages { grid-column: 2; grid-row: 4; }
+    }
+
+    /* 窄屏与手机端：单列对齐布局 */
+    @media (max-width: 54rem) {
+      .bento { grid-template-columns: 1fr; }
+      .cell-video, .cell-rtp, .cell-network, .cell-export, .cell-trace, .cell-transcript, .cell-stages {
+        grid-column: auto;
+        grid-row: auto;
+      }
+    }
   </style>
 </head>
 <body>
-  <main>
-    <header>
-      <h1 id="page-title">xavatar Studio 联调演示</h1>
-      <p id="demo-modes" hidden>
-        <label for="demo-mode">连接模式</label>
-        <select id="demo-mode">
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-icon" aria-hidden="true">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/>
+          <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+          <line x1="12" y1="19" x2="12" y2="22"/>
+        </svg>
+      </div>
+      <div class="brand-text">
+        <h1 id="page-title">xavatar Studio 联调演示</h1>
+        <p id="mode-intro">连接麦克风后直接说话。停顿时页面自动提交这一句，回复播完后继续听。</p>
+      </div>
+    </div>
+
+    <div class="topbar-controls">
+      <div id="demo-modes" hidden>
+        <select id="demo-mode" class="sr-only" aria-label="连接模式">
           <option value="direct">原声直驱 · Wav2Lip</option>
           <option value="conversation">对话 · ASR / TTS / Wav2Lip</option>
         </select>
-      </p>
-      <p id="mode-intro">连接麦克风后直接说话。停顿时页面自动提交这一句，回复播完后继续听。</p>
-    </header>
-    <div class="layout">
-      <section aria-labelledby="controls-title">
-        <h2 id="controls-title">实时对话</h2>
-        <div class="controls">
-          <button type="button" id="connect">连接麦克风</button>
-          <button type="button" id="disconnect" disabled>断开</button>
+        <div class="segmented" role="group" aria-label="连接模式">
+          <button type="button" data-mode-btn="direct" aria-pressed="false">原声直驱 · Wav2Lip</button>
+          <button type="button" data-mode-btn="conversation" aria-pressed="false">对话 · ASR / TTS / Wav2Lip</button>
         </div>
-        <!-- 编码和弱网参数在下一次连接时生效，连接期间由脚本禁用修改 -->
-        <fieldset id="uplink-loss-controls">
-          <legend>媒体编码和弱网模拟</legend>
-          <label>音频 <select id="audio-codec"><option value="auto">自动</option><option value="opus">Opus</option><option value="PCMA">PCMA</option></select></label>
-          <label>视频 <select id="video-codec"><option value="auto">自动</option><option value="VP8">VP8</option><option value="H264">H264</option></select></label>
-          <label>RTP 纠错 <select id="rtp-repair"><option value="auto">自动</option><option value="off">关闭扩展</option><option value="ulpfec">RED + ULPFEC</option><option value="flexfec">FlexFEC</option></select></label>
-          <label>模拟目标 <select id="loss-target"><option value="audio">上行音频</option><option value="video">下行视频</option><option value="all">音频和视频</option></select></label>
-          <label>模式 <select id="uplink-loss-mode">
-            <option value="off" selected>关闭</option>
-            <option value="random">随机丢包</option>
-            <option value="burst">连续丢包</option>
-          </select></label>
-          <label>丢包率 % <input id="uplink-loss-percent" type="number" min="1" max="50" value="10"></label>
-          <label>连续包数 <input id="uplink-loss-burst" type="number" min="1" max="6" value="2"></label>
-          <p>支持 Opus、PCMA、VP8、H264，默认不模拟丢包。下次连接生效。</p>
-        </fieldset>
-        <p id="status" role="status">等待连接</p>
-        <dl data-conversation>
-          <div><dt>识别</dt><dd id="asr-preview" class="preview">—</dd></div>
-          <div><dt>回复</dt><dd id="reply-preview" class="preview">—</dd></div>
-        </dl>
-      </section>
-      <section aria-labelledby="media-title">
-        <h2 id="media-title">WebRTC 回传</h2>
-        <p class="media-label" id="media-label">默认循环视频 · 实时合成音频</p>
+      </div>
+
+      <div>
+        <select id="theme-mode" class="sr-only" aria-label="主题">
+          <option value="auto" selected>跟随系统</option>
+          <option value="light">浅色</option>
+          <option value="dark">深色</option>
+        </select>
+        <div class="segmented" role="group" aria-label="深浅色主题">
+          <button type="button" data-theme-btn="auto" aria-pressed="true">跟随系统</button>
+          <button type="button" data-theme-btn="light" aria-pressed="false">浅色</button>
+          <button type="button" data-theme-btn="dark" aria-pressed="false">深色</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main class="bento">
+    <!-- 左侧跨两行：视频舞台 + 控制坞 -->
+    <section class="panel cell-video" aria-labelledby="media-title">
+      <div class="panel-head">
+        <p class="status-pill"><span class="status-dot" aria-hidden="true"></span><span id="status" role="status">等待连接</span></p>
+        <span class="media-badge" id="media-label">默认循环视频 · 实时合成音频</span>
+      </div>
+      <div class="media-frame">
         <!-- 视频静音避免重复音轨播放，合成语音由独立 audio 元素承载 -->
         <video id="video" width="480" height="270" autoplay playsinline muted aria-label="默认循环视频"></video>
-        <audio id="audio" controls autoplay aria-label="合成语音"></audio>
-      </section>
-    </div>
-    <!-- data-stage 和 data-rtp 是前端表格更新的绑定键，不作为可见业务文本 -->
-    <section class="diagnostics" aria-labelledby="diagnostics-title">
-      <h2 id="diagnostics-title">链路诊断</h2>
-      <div class="table-wrap" data-conversation>
-        <table>
-          <caption>本轮模块状态</caption>
-          <thead><tr><th scope="col">模块</th><th scope="col">状态</th><th scope="col">耗时</th></tr></thead>
-          <tbody>
-            <tr data-stage="asr"><th scope="row">FunASR · 语音识别</th><td>等待</td><td>—</td></tr>
-            <tr data-stage="llm"><th scope="row">Qwen · 回复生成</th><td>等待</td><td>—</td></tr>
-            <tr data-stage="tts"><th scope="row">TTS · 语音合成</th><td>等待</td><td>—</td></tr>
-            <tr data-stage="render"><th scope="row">默认视频</th><td>等待</td><td>—</td></tr>
-            <tr data-stage="media"><th scope="row">WebRTC · 回传</th><td>等待</td><td>—</td></tr>
-          </tbody>
-        </table>
       </div>
-      <p id="first-audio"></p>
-      <p id="transport">等待 WebRTC 连接</p>
+      <audio id="audio" controls autoplay aria-label="合成语音"></audio>
+      <div class="dock-bar">
+        <div class="dock-title">
+          <h2 id="controls-title">实时对话</h2>
+          <span id="media-title">WebRTC 回传</span>
+        </div>
+        <div class="controls">
+          <button type="button" id="connect" class="btn btn-primary">连接麦克风</button>
+          <button type="button" id="disconnect" class="btn btn-danger" disabled>断开</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 第 1 行中栏：链路状态 + RTP 统计 -->
+    <section class="panel cell-rtp" aria-labelledby="diagnostics-title">
+      <h2 id="diagnostics-title" class="panel-title">链路状态与 RTP 统计</h2>
+      <div class="kpi-bar">
+        <p id="transport" class="kpi-pill">等待 WebRTC 连接</p>
+        <p id="first-audio" class="kpi-pill"></p>
+      </div>
       <div class="table-wrap">
         <table>
-          <caption>WebRTC RTP 统计</caption>
           <thead><tr><th scope="col">方向</th><th scope="col">累计丢包</th><th scope="col">近期丢包率</th><th scope="col">抖动</th></tr></thead>
           <tbody>
             <tr data-rtp="mic"><th scope="row">麦克风上行</th><td>—</td><td>—</td><td>—</td></tr>
@@ -135,21 +593,86 @@
           </tbody>
         </table>
       </div>
-      <!-- 会话级 ZIP 包含允许导出的抓包、SDP 与日志，轮次级下载只导出选中 JSON -->
-      <label for="capture-sessions">会话抓包与日志</label>
-      <select id="capture-sessions" disabled><option value="">暂无会话</option></select>
-      <button type="button" id="capture-download" disabled>下载会话抓包和日志</button>
-      <p id="capture-status" role="status">断开后可下载 PCAPNG、SDP 和诊断日志</p>
-      <label for="turns" data-conversation>已保存的轮次</label>
-      <select id="turns" disabled data-conversation><option value="">暂无记录</option></select>
-      <a id="export" hidden download>下载所选轮次 JSON</a>
     </section>
-    <!-- 折叠展示完整实时诊断 JSON，便于对照页面汇总信息 -->
-    <details>
-      <summary>实时诊断 JSON</summary>
+
+    <!-- 第 1 行右栏：媒体编码与弱网模拟 -->
+    <section class="panel cell-network">
+      <h2 class="panel-title">媒体编码与弱网模拟</h2>
+      <fieldset id="uplink-loss-controls">
+        <div class="form-grid">
+          <label>音频编码 <select id="audio-codec"><option value="auto">自动</option><option value="opus">Opus</option><option value="PCMA">PCMA</option></select></label>
+          <label>视频编码 <select id="video-codec"><option value="auto">自动</option><option value="VP8">VP8</option><option value="H264">H264</option></select></label>
+          <label>RTP 纠错 <select id="rtp-repair"><option value="auto">自动</option><option value="off">关闭扩展</option><option value="ulpfec">RED + ULPFEC</option><option value="flexfec">FlexFEC</option></select></label>
+          <label>模拟目标 <select id="loss-target"><option value="audio">上行音频</option><option value="video">下行视频</option><option value="all">音频和视频</option></select></label>
+          <label>丢包模式 <select id="uplink-loss-mode">
+            <option value="off" selected>关闭</option>
+            <option value="random">随机丢包</option>
+            <option value="burst">连续丢包</option>
+          </select></label>
+          <label>丢包率 % <input id="uplink-loss-percent" type="number" min="1" max="50" value="10"></label>
+          <label>连续包数 <input id="uplink-loss-burst" type="number" min="1" max="6" value="2"></label>
+        </div>
+        <p class="hint">支持 Opus、PCMA、VP8、H264，默认不模拟丢包。修改后将在下次连接生效。</p>
+      </fieldset>
+    </section>
+
+    <!-- 第 2 行中栏：抓包与轮次导出 -->
+    <section class="panel cell-export export-section">
+      <h2 class="panel-title" style="margin-bottom: 0;">抓包与轮次导出</h2>
+      <div class="export-block">
+        <label for="capture-sessions">会话抓包与日志</label>
+        <div class="export-row">
+          <select id="capture-sessions" disabled><option value="">暂无会话</option></select>
+          <button type="button" id="capture-download" class="btn" disabled>下载抓包和日志</button>
+        </div>
+        <p id="capture-status" class="hint" style="margin-top: 0;" role="status">断开后可下载 PCAPNG、SDP 和诊断日志</p>
+      </div>
+
+      <div class="export-block" data-conversation>
+        <label for="turns">已保存的轮次</label>
+        <div class="export-row">
+          <select id="turns" disabled><option value="">暂无记录</option></select>
+          <a id="export" class="export-link" hidden download>下载 JSON</a>
+        </div>
+      </div>
+    </section>
+
+    <!-- 第 2 行右栏：实时诊断 JSON -->
+    <section class="panel cell-trace">
+      <h2 class="panel-title">实时诊断 JSON</h2>
       <pre id="trace"></pre>
-    </details>
+    </section>
+
+    <!-- 第 3 行（仅对话模式显示）：实时字幕 + 本轮模块状态 -->
+    <section class="panel cell-transcript" data-conversation>
+      <h2 class="panel-title">实时对话字幕</h2>
+      <dl class="transcript-list">
+        <div class="transcript-item">
+          <dt>识别 (ASR)</dt>
+          <dd id="asr-preview" class="preview">—</dd>
+        </div>
+        <div class="transcript-item">
+          <dt>回复 (LLM)</dt>
+          <dd id="reply-preview" class="preview">—</dd>
+        </div>
+      </dl>
+    </section>
+
+    <section class="panel cell-stages table-wrap" data-conversation>
+      <h2 class="panel-title">本轮模块状态</h2>
+      <table>
+        <thead><tr><th scope="col">模块</th><th scope="col">状态</th><th scope="col">耗时</th></tr></thead>
+        <tbody>
+          <tr data-stage="asr"><th scope="row">FunASR · 语音识别</th><td>等待</td><td>—</td></tr>
+          <tr data-stage="llm"><th scope="row">Qwen · 回复生成</th><td>等待</td><td>—</td></tr>
+          <tr data-stage="tts"><th scope="row">TTS · 语音合成</th><td>等待</td><td>—</td></tr>
+          <tr data-stage="render"><th scope="row">默认视频</th><td>等待</td><td>—</td></tr>
+          <tr data-stage="media"><th scope="row">WebRTC · 回传</th><td>等待</td><td>—</td></tr>
+        </tbody>
+      </table>
+    </section>
   </main>
+
   <!-- 以 ES 模块加载连接、轮询和资源回收逻辑 -->
   <script type="module" src="/client.js"></script>
 </body>
