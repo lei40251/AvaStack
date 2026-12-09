@@ -5,6 +5,7 @@ import asyncio
 import io
 import pickle
 import wave
+from audioop import rms
 from functools import lru_cache, partial
 from math import gcd
 from pathlib import Path
@@ -24,6 +25,7 @@ RIGHT = 8
 BATCH_CHUNKS = 4
 WINDOW_CHUNKS = LEFT + BATCH_CHUNKS + RIGHT
 MEL_STARTS = (4, 8)
+IDLE_RMS = 32
 
 
 class Coordinates(pickle.Unpickler):
@@ -50,7 +52,7 @@ class Avatar:
         return {int(path.stem): path for path in directory.iterdir()
                 if path.suffix.lower() in (".jpg", ".jpeg", ".png")}
 
-    @lru_cache(maxsize=16)
+    @lru_cache(maxsize=64)
     def frame(self, index):
         key = self.indices[index]
         full = cv2.imdecode(np.frombuffer(self.frames[key].read_bytes(), np.uint8), cv2.IMREAD_COLOR)
@@ -65,9 +67,9 @@ class Avatar:
         inputs = np.concatenate((masked, face), axis=2).transpose(2, 0, 1).astype(np.float32) / 255
         return full, (y1, y2, x1, x2), inputs
 
-    def frame_index(self, sequence):
-        turn, offset = divmod(sequence, len(self.indices))
-        return len(self.indices) - 1 - offset if turn % 2 else offset
+    def frame_index(self, sequence, first=0):
+        turn, offset = divmod(sequence, len(self.indices) - first)
+        return len(self.indices) - 1 - offset if turn % 2 else first + offset
 
 
 class Mel:
@@ -86,12 +88,20 @@ class Mel:
 
 
 class Renderer:
-    def __init__(self, model_path, avatar_path):
+    def __init__(self, model_path, avatar_path, *, direct_first_frame=0):
+        # 头像预取和推理已并行，避免 OpenCV 为单帧处理再创建大量线程。
+        cv2.setNumThreads(1)
         self.avatar = Avatar(avatar_path)
+        if not 0 <= direct_first_frame < len(self.avatar.indices):
+            raise ValueError("Direct motion start is outside the avatar frames")
+        self.direct_first_frame = direct_first_frame
         self.mel = Mel()
         original = self.avatar.frame(0)[0]
         height, width = original.shape[:2]
         self.reply_size = width // 4 * 2, height // 4 * 2
+        self.direct_size = None
+        if height > 960:
+            self.direct_size = max(2, width * 960 // (2 * height) * 2), 960
         idle = cv2.resize(original, self.reply_size, interpolation=cv2.INTER_AREA)
         success, jpeg = cv2.imencode(".jpg", idle)
         if not success:
@@ -102,12 +112,12 @@ class Renderer:
         if [tuple(port.shape) for port in model.inputs] != [(2, 1, 80, 16), (2, 6, 256, 256)]:
             raise ValueError("Expected xavatar Wav2Lip inputs with batch size 2 and 256×256 crops")
         self.model = core.compile_model(model, "GPU", {
-            "PERFORMANCE_HINT": "LATENCY", "INFERENCE_PRECISION_HINT": ov.Type.f16,
+            "PERFORMANCE_HINT": "LATENCY", "NUM_STREAMS": "2", "INFERENCE_PRECISION_HINT": ov.Type.f16,
         })
         self.render(self.model.create_infer_request(), self.prepare(0), bytes(WINDOW_CHUNKS * PCM_CHUNK))
 
-    def prepare(self, sequence):
-        frames = [self.avatar.frame(self.avatar.frame_index(sequence + i)) for i in range(2)]
+    def prepare(self, sequence, first=0):
+        frames = [self.avatar.frame(self.avatar.frame_index(sequence + i, first)) for i in range(2)]
         return frames, np.stack([frame[2] for frame in frames])
 
     def compose(self, request, batch, pcm):
@@ -124,7 +134,7 @@ class Renderer:
         if idle_frames:
             # 静音帧沿用同一头像序列，避免推理窗口残留的语音驱动待机口型。
             originals = [frame[0] for frame in batch[0]]
-            voiced = [any(pcm[start:start + 2 * PCM_CHUNK])
+            voiced = [rms(pcm[start:start + 2 * PCM_CHUNK], 2) >= IDLE_RMS
                       for start in (LEFT * PCM_CHUNK, (LEFT + 2) * PCM_CHUNK)]
             if any(voiced):
                 canvases = [rendered if use_lip else original for rendered, use_lip, original in
@@ -197,8 +207,10 @@ class Renderer:
         chunks = [bytes(PCM_CHUNK)] * LEFT
         sequence = 0
         prepared = asyncio.Queue(maxsize=4)
-        render = (partial(self.render, size=self.reply_size, idle_frames=True)
-                  if request.query.get("reply") == "1" else self.render)
+        reply = request.query.get("reply") == "1"
+        size = self.reply_size if reply else self.direct_size
+        first = 0 if reply else self.direct_first_frame
+        render = partial(self.render, size=size, idle_frames=True)
 
         async def emit(count):
             nonlocal sequence
@@ -214,7 +226,7 @@ class Renderer:
         async def prefetch():
             index = 0
             while True:
-                batch = await asyncio.to_thread(self.prepare, index)
+                batch = await asyncio.to_thread(self.prepare, index, first)
                 await prepared.put(batch)
                 index += 2
 
@@ -253,5 +265,7 @@ if __name__ == "__main__":
     parser.add_argument("avatar", type=Path, help="xavatar avatar directory")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=29501)
+    parser.add_argument("--direct-first-frame", type=int, default=0)
     args = parser.parse_args()
-    web.run_app(create_app(Renderer(args.model, args.avatar)), host=args.host, port=args.port)
+    renderer = Renderer(args.model, args.avatar, direct_first_frame=args.direct_first_frame)
+    web.run_app(create_app(renderer), host=args.host, port=args.port)

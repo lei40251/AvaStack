@@ -9,10 +9,10 @@ from types import SimpleNamespace
 import aiohttp
 from aiortc import RTCConfiguration, RTCPeerConnection, RTCSessionDescription
 from aiortc.mediastreams import MediaStreamError
-from av import VideoFrame
+from av import AudioFrame, VideoFrame
 
 from smoke_demo import Input
-from studio.direct import MAX_PLAYOUT_PAIRS, PCM_CHUNK, DirectStream
+from studio.direct import MAX_DIRECT_PAIRS, PCM_CHUNK, DirectStream
 from studio.media import StudioTrack
 
 logging.getLogger("aiortc.rtcdtlstransport").setLevel(logging.WARNING)
@@ -25,9 +25,11 @@ async def verify_playout():
     video = StudioTrack(session, "video")
     first, second = b"\x01\x00" * 320, b"\x02\x00" * 320
     picture = VideoFrame(320, 180)
-    stream.publish(first + second, picture)
-    audio.direct_tick = stream.first_slot * 2
-    video.direct_tick = stream.first_slot
+    slot = stream.publish_audio(first + second)
+    await stream.accept(first + second, picture, None, False, slot)
+    stream.publish_audio(first + second)
+    audio.direct_tick = slot * 2
+    video.direct_tick = slot
     frame_a, frame_v = await asyncio.gather(audio.recv(), video.recv())
     frame_b = await audio.recv()
     assert frame_v is picture and frame_v.time == frame_a.time
@@ -37,13 +39,18 @@ async def verify_playout():
     first_pts = frame_v.pts
     held = await video.recv()
     assert held is picture and held.pts - first_pts == 3600 and stream.held_video_frames == 1
+    assert bytes((await audio.recv()).planes[0])[:PCM_CHUNK] == first
+    late = VideoFrame(320, 180)
+    stream.pairs[video.direct_tick - 1] = (first + second, late)
+    assert await video.recv() is late
+    assert late.pts - first_pts == 7200 and stream.late_video_frames == 1
     recovered = VideoFrame(320, 180)
     stream.pairs[video.direct_tick] = (first + second, recovered)
     assert await video.recv() is recovered
-    assert recovered.pts - first_pts == 7200 and stream.held_video_frames == 1
-    for _ in range(MAX_PLAYOUT_PAIRS * 2):
-        stream.publish(first + second, picture)
-    assert len(stream.pairs) <= MAX_PLAYOUT_PAIRS and stream.dropped > 0
+    assert recovered.pts - first_pts == 10800 and stream.held_video_frames == 1
+    for _ in range(MAX_DIRECT_PAIRS * 2):
+        stream.publish_audio(first + second)
+    assert len(stream.pairs) == MAX_DIRECT_PAIRS
 
     late_picture = VideoFrame(320, 180)
     delayed = DirectStream(origin=asyncio.get_running_loop().time() - 0.085, video_delay=0.03)
@@ -53,8 +60,44 @@ async def verify_playout():
     assert late_picture.pts == 0
 
 
+async def verify_renderer_recovery():
+    stream = DirectStream()
+    restored = asyncio.Event()
+    attempts = []
+    pcm = b"\x01\x00" * 320
+
+    async def recv():
+        await asyncio.sleep(0.02)
+        frame = AudioFrame(format="s16", layout="mono", samples=320)
+        frame.planes[0].update(pcm)
+        return frame
+
+    async def exchange(_http, _url, chunks):
+        pair, _, _, slot = await anext(chunks)
+        attempts.append(slot)
+        if len(attempts) == 1:
+            raise ConnectionError("test Renderer restart")
+        await stream.accept(pair, VideoFrame(320, 180), None, False, slot)
+        restored.set()
+        await asyncio.Future()
+
+    stream.exchange = exchange
+    track = SimpleNamespace(recv=recv)
+    resampler = SimpleNamespace(resample=lambda frame: [frame])
+    task = asyncio.create_task(stream.run(None, None, track, resampler))
+    try:
+        await asyncio.wait_for(restored.wait(), 2)
+        assert attempts[1] > attempts[0] + 5
+        assert stream.pairs[attempts[1]][0] == pcm * 2
+        assert stream.pairs[attempts[1]][1] is not None
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
 async def main(base):
     await verify_playout()
+    await verify_renderer_recovery()
     pc = RTCPeerConnection(RTCConfiguration(iceServers=[]))
     source = Input(Path(__file__).parents[1] / "fixtures/smoke-input.wav")
     counts = {"audio": 0, "video": 0}

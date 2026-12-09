@@ -1,6 +1,7 @@
 """原声直驱的 Renderer 协议与共享播放时钟。"""
 
 import asyncio
+import logging
 import struct
 from collections import OrderedDict
 from dataclasses import dataclass, field
@@ -8,6 +9,7 @@ from dataclasses import dataclass, field
 from aiohttp import ClientWSTimeout, WSMsgType
 from av import AudioFrame, AudioResampler, CodecContext, Packet
 
+LOG = logging.getLogger(__name__)
 RATE = 16000
 PCM_CHUNK = RATE // 50 * 2
 PAIR_HEADER = struct.Struct("!I")
@@ -16,61 +18,94 @@ MAX_PLAYOUT_PAIRS = 10
 MAX_MESSAGE = 1024 * 1024
 VIDEO_CATCHUP_SLOTS = 1
 PLAYOUT_LEAD_SLOTS = 4
+# 渲染窗口需要 6 个时隙，另留 2 个时隙让输入和推理并行。
+DIRECT_PENDING = 8
+# 预留浏览器上行抖动及本机编码竞争的余量，音频和口型共用此延迟。
+DIRECT_LEAD_SLOTS = 12
+MAX_DIRECT_PAIRS = MAX_PLAYOUT_PAIRS + DIRECT_LEAD_SLOTS
 
 
 @dataclass
 class DirectStream:
+    pending_limit = DIRECT_PENDING
+
     origin: float | None = None
-    first_slot: int | None = None
+    next_slot: int = 0
     pairs: OrderedDict = field(default_factory=OrderedDict)
     received: int = 0
     dropped: int = 0
     held_video_frames: int = 0
+    longest_video_hold: int = 0
+    late_video_frames: int = 0
     state: str = "waiting"
     video_delay: float = 0
 
-    def publish(self, pcm, picture):
+    def publish_audio(self, pcm):
         now = asyncio.get_running_loop().time()
         if self.origin is None:
             self.origin = now
         current = int((now - self.origin) * 25)
-        if self.first_slot is None:
-            self.first_slot = current + PLAYOUT_LEAD_SLOTS
-        slot = self.first_slot + self.received
-        self.received += 1
-        if slot <= current:
-            self.dropped += 1
-            self.first_slot = current + PLAYOUT_LEAD_SLOTS - self.received
-            return
         retain_slots = 1 + VIDEO_CATCHUP_SLOTS + int(self.video_delay * 25)
         while self.pairs and next(iter(self.pairs)) < current - retain_slots:
             self.pairs.popitem(last=False)
-        if len(self.pairs) >= MAX_PLAYOUT_PAIRS:
-            oldest = next(iter(self.pairs))
-            if oldest >= current:
-                self.dropped += 1
-                return
-            self.pairs.popitem(last=False)
-        self.pairs[slot] = (pcm, picture)
+        if len(self.pairs) >= MAX_DIRECT_PAIRS:
+            return None
+        slot = self.next_slot if self.next_slot > current else current + DIRECT_LEAD_SLOTS
+        self.pairs[slot] = (pcm, None)
+        self.next_slot = slot + 1
+        return slot
 
     async def run(self, http, url, track, resampler):
-        async def microphone():
+        render_queue = asyncio.Queue(maxsize=2)
+
+        async def capture():
             pending = bytearray()
             while True:
                 for frame in resampler.resample(await track.recv()):
                     pending.extend(bytes(frame.planes[0])[:frame.samples * 2])
                     while len(pending) >= 2 * PCM_CHUNK:
-                        yield bytes(pending[:2 * PCM_CHUNK]), None, False
+                        pcm = bytes(pending[:2 * PCM_CHUNK])
                         del pending[:2 * PCM_CHUNK]
+                        slot = self.publish_audio(pcm)
+                        if slot is None:
+                            continue
+                        if render_queue.full():
+                            render_queue.get_nowait()
+                            self.dropped += 1
+                        render_queue.put_nowait((pcm, None, False, slot))
 
-        await self.exchange(http, url, microphone())
+        async def render_input():
+            while True:
+                yield await render_queue.get()
 
-    async def accept(self, pcm, picture, reply, ending):
-        self.publish(pcm, picture)
+        async def render():
+            while True:
+                try:
+                    await self.exchange(http, url, render_input())
+                except Exception as error:
+                    LOG.warning("Direct Renderer interrupted, reconnecting: %s", error)
+                self.state = "recovering"
+                await asyncio.sleep(0.5)
+
+        # 音频按输入时钟播放。推理跟不上时只舍弃过时的画面，保留原声。
+        task = asyncio.create_task(render())
+        try:
+            await capture()
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    async def accept(self, pcm, picture, reply, ending, slot):
+        self.received += 1
+        if slot in self.pairs:
+            self.pairs[slot] = (pcm, picture)
+        else:
+            self.dropped += 1
 
     async def exchange(self, http, url, audio):
-        pending = asyncio.Queue(maxsize=MAX_PENDING)
+        pending = asyncio.Queue(maxsize=self.pending_limit)
         decoder = CodecContext.create("mjpeg", "r")
+        decoder.thread_count = 1
         async with asyncio.timeout(5):
             ws = await http.ws_connect(url, heartbeat=15, max_msg_size=MAX_MESSAGE,
                                        timeout=ClientWSTimeout(ws_close=2))
@@ -78,9 +113,9 @@ class DirectStream:
             self.state = "streaming"
 
             async def send():
-                async for pcm, reply, ending in audio:
+                async for pcm, reply, ending, slot in audio:
                     async with asyncio.timeout(2):
-                        await pending.put((pcm, reply, ending))
+                        await pending.put((pcm, reply, ending, slot))
                     await ws.send_bytes(pcm[:PCM_CHUNK])
                     await ws.send_bytes(pcm[PCM_CHUNK:])
 
@@ -92,15 +127,15 @@ class DirectStream:
                         raise ValueError("Renderer stream closed or invalid message")
                     if pending.empty():
                         raise ValueError("Renderer returned a pair without matching input")
-                    pcm, reply, ending = pending.get_nowait()
+                    pcm, reply, ending, slot = pending.get_nowait()
                     sequence = PAIR_HEADER.pack(index)
                     prefix = sequence + pcm
                     if not message.data.startswith(prefix) or len(message.data) == len(prefix):
                         raise ValueError("Renderer audio or sequence mismatch")
-                    pictures = decoder.decode(Packet(message.data[len(prefix):]))
+                    pictures = await asyncio.to_thread(decoder.decode, Packet(message.data[len(prefix):]))
                     if len(pictures) != 1:
                         raise ValueError("Renderer must return one video frame per audio pair")
-                    await self.accept(pcm, pictures[0], reply, ending)
+                    await self.accept(pcm, pictures[0], reply, ending, slot)
                     index += 1
 
             tasks = [asyncio.create_task(send()), asyncio.create_task(receive())]
@@ -143,6 +178,8 @@ class RenderedReply:
 class ReplyStream(DirectStream):
     """保持待机画面和回复使用同一个 Renderer 会话与播放时钟。"""
 
+    pending_limit = MAX_PENDING
+
     reply: RenderedReply | None = None
     tail: int | None = None
 
@@ -157,12 +194,12 @@ class ReplyStream(DirectStream):
             if reply is not None and not reply.input_ended and not reply.pcm.empty():
                 pcm = reply.pcm.get_nowait()
                 if pcm is not None:
-                    yield pcm, reply, False
+                    yield pcm, reply, False, None
                     continue
                 reply.input_ended = True
-                yield silence, reply, True
+                yield silence, reply, True, None
                 continue
-            yield silence, None, False
+            yield silence, None, False, None
 
     def stop_reply(self, reply):
         if reply is not None and self.reply is reply:
@@ -170,7 +207,7 @@ class ReplyStream(DirectStream):
             for slot in [slot for slot, pair in self.pairs.items() if pair[2] is reply]:
                 del self.pairs[slot]
 
-    async def accept(self, pcm, picture, reply, ending):
+    async def accept(self, pcm, picture, reply, ending, _slot):
         clock = asyncio.get_running_loop()
         if self.origin is None:
             self.origin = clock.time()

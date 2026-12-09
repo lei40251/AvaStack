@@ -43,19 +43,6 @@ for (const input of ttsOptions.querySelectorAll("input")) {
 let direct = new URLSearchParams(location.search).get("mode") === "direct";
 mode.value = direct ? "direct" : "conversation";
 if (demo.mode_picker) el("demo-modes").hidden = false;
-const sidebar = document.querySelector(".demo-sidebar");
-const desktopLayout = matchMedia("(width > 54rem)");
-ttsOptions.hidden = availableTts.size < 2;
-let conversationHeight = desktopLayout.matches ? Math.ceil(sidebar.getBoundingClientRect().height) : 0;
-
-function syncVideoHeight() {
-    if (!desktopLayout.matches) return;
-    const sidebarHeight = Math.ceil(sidebar.getBoundingClientRect().height);
-    // 切到直驱时沿用对话模式的高度，右栏仍可自然显示完整内容。
-    if (!direct) conversationHeight = sidebarHeight;
-    sidebar.parentElement.style.setProperty("--sidebar-height", `${Math.max(sidebarHeight, conversationHeight)}px`);
-}
-
 function syncModeButtons() {
     for (const button of modeButtons) {
         button.setAttribute("aria-pressed", String(button.dataset.modeBtn === mode.value));
@@ -81,11 +68,7 @@ function showMode() {
 }
 
 showMode();
-syncVideoHeight();
-new ResizeObserver(syncVideoHeight).observe(sidebar);
-desktopLayout.addEventListener("change", syncVideoHeight);
 mode.addEventListener("change", () => {
-    syncVideoHeight();
     direct = mode.value === "direct";
     showMode();
 });
@@ -95,7 +78,11 @@ const rtpRows = document.querySelectorAll("[data-rtp]");
 // 按报告 ID 保存前次计数，用相邻快照差值计算近期丢包率
 const previousReports = new Map();
 
-let peer, microphone, session, timer;
+let peer, inputStream, sampleContext, session, timer;
+let nextSampleRound;
+let sampleEnded = false;
+const sampleRoundSeconds = 5;
+const sampleRoundCount = 3;
 // 保留最近八个格式合法的会话 ID，供抓包与日志下载使用
 let rememberedSessions = [];
 try {
@@ -279,16 +266,19 @@ async function refresh() {
         if (current !== peer) return;
         const browser = browserStats(current, reports);
         show(view, browser);
+        if (current.connectionState === "connected") nextSampleRound?.(view);
         if (direct && current.connectionState === "connected") {
             if (view.state === "failed" || view.state === "closed") status("Renderer 已断开，请重新连接");
+            else if (view.state === "recovering") status("正在恢复口型渲染");
+            else if (sampleEnded) status("示例录音输入结束");
             else status(view.pairs ? "原声直驱中" : "等待 Renderer 首帧");
-        } else if (view.capture_ended) status("麦克风已停止，请重新连接");
+        } else if (view.capture_ended) status(sampleContext ? "示例录音输入已停止" : "麦克风已停止，请重新连接");
         else if (current.connectionState === "connected") {
             if (view.status === "failed") status("本轮失败，等待下一句");
             else if (view.busy && view.status === "recording") status("正在听");
             else if (view.busy && view.status === "processing") status("正在处理");
             else if (view.busy && view.status === "playing") status("正在播放");
-            else status("等待说话");
+            else status(sampleContext ? (sampleEnded ? "示例录音输入结束" : "正在输入示例录音") : "等待说话");
         }
     } catch (error) {
         if (current === peer) status("状态更新失败 " + error.message);
@@ -315,7 +305,7 @@ async function gatherIce(connection) {
     });
 }
 
-// 先清空当前连接引用并释放麦克风，再通知服务端关闭会话和刷新诊断列表
+// 先释放音频输入，再通知服务端关闭会话和刷新诊断列表。
 async function disconnect() {
     const previous = session;
     session = undefined;
@@ -323,10 +313,16 @@ async function disconnect() {
     const old = peer;
     peer = undefined;
     old?.close();
-    microphone?.getTracks().forEach(track => track.stop());
-    microphone = undefined;
+    inputStream?.getTracks().forEach(track => track.stop());
+    inputStream = undefined;
+    const context = sampleContext;
+    sampleContext = undefined;
+    nextSampleRound = undefined;
+    sampleEnded = false;
     el("audio").srcObject = el("video").srcObject = null;
+    await context?.close();
     el("connect").disabled = false;
+    el("sample-input").disabled = false;
     mode.disabled = false;
     syncModeButtons();
     el("disconnect").disabled = true;
@@ -339,26 +335,73 @@ async function disconnect() {
     }
 }
 
-// 连接入口：申请麦克风、选择编码、收集 ICE、发送 Offer 并应用 Answer
-// 新建连接会锁定弱网控件，本次参数随 Offer 一次提交，成功后每 400 ms 更新状态
-el("connect").addEventListener("click", async () => {
+// 麦克风和示例录音共用同一个 WebRTC 信令和音轨入口。
+async function connect(sampleMode) {
     el("connect").disabled = true;
+    el("sample-input").disabled = true;
     mode.disabled = true;
     syncModeButtons();
     el("uplink-loss-controls").disabled = true
     ttsOptions.disabled = true;
     previousReports.clear();
     try {
-        if (!navigator.mediaDevices?.getUserMedia) throw new Error("请使用本机地址或 HTTPS 访问麦克风");
-        status("等待麦克风权限");
-        microphone = await navigator.mediaDevices.getUserMedia({
-            audio: {echoCancellation: true, noiseSuppression: true, autoGainControl: true}
-        });
+        let startSample;
+        if (sampleMode) {
+            status("正在加载示例录音");
+            const context = new AudioContext({sampleRate: 48000});
+            sampleContext = context;
+            await context.resume();
+            const response = await fetch(`/samples/${sampleMode}.mp3`);
+            if (!response.ok) throw new Error("无法加载示例录音");
+            const pcm = await context.decodeAudioData(await response.arrayBuffer());
+            const destination = context.createMediaStreamDestination();
+            inputStream = destination.stream;
+            // 录音结束后仍持续送静音，直到断开，给 FunASR 足够时间判定句尾。
+            const silence = context.createConstantSource();
+            silence.offset.value = 0;
+            silence.connect(destination);
+            silence.start();
+            let offset = 0;
+            const multiRound = sampleMode === "conversation"
+                && Math.abs(pcm.duration - sampleRoundSeconds * sampleRoundCount) < 0.04;
+            const play = (delay) => {
+                const source = context.createBufferSource();
+                source.buffer = pcm;
+                source.connect(destination);
+                const remaining = pcm.duration - offset;
+                // 对话 MP3 每五秒一段，段内留静音供 FunASR 提交。
+                const duration = multiRound && remaining > sampleRoundSeconds + 0.04 ? sampleRoundSeconds : remaining;
+                source.start(context.currentTime + delay, offset, duration);
+                offset += duration;
+                if (offset >= pcm.duration) {
+                    source.onended = () => {
+                        if (sampleContext === context) sampleEnded = true;
+                    };
+                }
+            };
+            startSample = () => {
+                play(1.5);
+                if (!multiRound) return;
+                let previousTurn;
+                nextSampleRound = (view) => {
+                    if (offset >= pcm.duration || view.busy || !view.turn || view.turn === previousTurn
+                        || !["complete", "failed"].includes(view.status)) return;
+                    previousTurn = view.turn;
+                    play(0.6);
+                };
+            };
+        } else {
+            if (!navigator.mediaDevices?.getUserMedia) throw new Error("请使用本机地址或 HTTPS 访问麦克风");
+            status("等待麦克风权限");
+            inputStream = await navigator.mediaDevices.getUserMedia({
+                audio: {echoCancellation: true, noiseSuppression: true, autoGainControl: true}
+            });
+        }
         const config = await request("/api/ice");
         const current = new RTCPeerConnection(config);
         const avatarMedia = direct || demo.mode_picker ? new MediaStream() : null;
         peer = current;
-        current.addTrack(microphone.getAudioTracks()[0], microphone);
+        current.addTrack(inputStream.getAudioTracks()[0], inputStream);
         const videoTransceiver = current.addTransceiver("video", {direction: "recvonly"})
         const audioCodec = el("audio-codec").value
         const videoCodec = el("video-codec").value
@@ -380,6 +423,10 @@ el("connect").addEventListener("click", async () => {
         });
         current.addEventListener("connectionstatechange", () => {
             if (current !== peer) return;
+            if (current.connectionState === "connected" && startSample) {
+                startSample();
+                startSample = undefined;
+            }
             if (["failed", "disconnected"].includes(current.connectionState)) {
                 status("WebRTC 连接中断，可断开后重试");
             }
@@ -413,7 +460,10 @@ el("connect").addEventListener("click", async () => {
         await disconnect().catch(() => {});
         status(error.message);
     }
-});
+}
+
+el("connect").addEventListener("click", () => connect());
+el("sample-input").addEventListener("click", () => connect(direct ? "direct" : "conversation"));
 
 el("disconnect").addEventListener("click", () => {
     disconnect().then(() => status("已断开")).catch(error => status(error.message));

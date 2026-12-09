@@ -156,7 +156,8 @@ def create_app(settings):
                     session.idle_video = await session.providers.idle_video()
                 except (aiohttp.ClientError, TimeoutError, av.FFmpegError, ProviderError) as error:
                     logging.getLogger(__name__).warning("Idle avatar unavailable: %s", error)
-            pc.addTrack(StudioTrack(session, "audio", RATE if direct or session.reply_stream else session.settings.tts_sample_rate))
+            audio_rate = RATE if direct or session.reply_stream else session.settings.tts_sample_rate
+            pc.addTrack(StudioTrack(session, "audio", audio_rate, gain=1.26 if settings.demo_mode_picker else 1.0))
             pc.addTrack(StudioTrack(session, "video"))
             if not direct:
                 video = next(item for item in pc.getTransceivers() if item.kind == "video")
@@ -215,7 +216,9 @@ def create_app(settings):
             stream = session.direct
             return web.json_response({"mode": "direct", "state": stream.state, "pairs": stream.received,
                                       "buffered_pairs": len(stream.pairs), "dropped_pairs": stream.dropped,
-                                      "held_video_frames": stream.held_video_frames})
+                                      "held_video_frames": stream.held_video_frames,
+                                      "longest_video_hold": stream.longest_video_hold,
+                                      "late_video_frames": stream.late_video_frames})
         turn = session.turn
         view = turn.trace.snapshot(live=True) if turn else {}
         if session.echo is not None:
@@ -361,9 +364,14 @@ def create_app(settings):
     async def client(_):
         return web.FileResponse(STATIC / "client.js")
 
+    async def audio_sample(request):
+        mode = request.match_info["mode"]
+        return web.FileResponse(STATIC.parent / "assets" / f"demo-{mode}.mp3")
+
     application.cleanup_ctx.append(lifespan)
     application.add_routes([
         web.get("/", index), web.get("/client.js", client), web.get("/healthz", health),
+        web.get(r"/samples/{mode:direct|conversation}.mp3", audio_sample),
         web.get("/api/demo", demo),
         web.get("/api/ice", ice), web.post("/api/rtc", offer),
         web.post("/api/sessions/{session}/start", start),
