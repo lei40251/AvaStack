@@ -112,6 +112,7 @@ input.last_voice 虽在 input.end 前才补入，ms 代表更早有声帧的时�
 | media.rtp | ice:string；streams:array | finally 中的最后统计，ice 来自 pc.iceConnectionState |
 | failure | at:string；error:string | at 为捕获异常时阶段 asr/llm/tts/render/media；error 为 ProviderError 原因或异常类型名 |
 | cancelled | at:string | 任务取消时当前阶段；close 补记时可为 media |
+| reply.interrupted | segment:int | 旧轮被新语音分段打断，记录触发打断的 FunASR 分段序号 |
 
 input.end.reason 当前来源包括 user、vad_silence、duration_limit、asr_backpressure、track_closed、capture_failed、failed、cancelled、session_closed；默认 user 是 stop 调用 Turn.end() 未传 reason 时使用。每轮只第一次 end 生效，后续原因不覆盖它。
 

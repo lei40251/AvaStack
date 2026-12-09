@@ -46,6 +46,8 @@ services:
       STUDIO_TTS_CACHE_SIZE: "${STUDIO_TTS_CACHE_SIZE:-0}"
       # Wav2Lip HTTP 地址；空字符串使用内置循环视频
       RENDER_URL: "${RENDER_URL:-}"
+      STUDIO_DIRECT_RENDER_URL: "${STUDIO_DIRECT_RENDER_URL:-}"
+      STUDIO_RENDER_REPLY_STREAMING: "${STUDIO_RENDER_REPLY_STREAMING:-1}"
       # OpenAI 兼容接口根地址，由适配器追加聊天补全路由
       LLM_BASE_URL: "${LLM_BASE_URL:-https://dashscope.aliyuncs.com/compatible-mode/v1}"
       # 聊天补全请求的模型名，须被对应 LLM 服务接受

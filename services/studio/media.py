@@ -29,6 +29,7 @@ class StudioTrack(MediaStreamTrack):
     def __init__(self, session, kind, sample_rate=22050):
         super().__init__()
         self.session = session
+        self.echo = getattr(session, "echo", None)
         self.kind = kind
         # 音频时间基使用实际采样率，视频使用标准 90 kHz RTP 时钟
         self.rate = sample_rate if kind == "audio" else 90000
@@ -40,6 +41,7 @@ class StudioTrack(MediaStreamTrack):
         self.audio_index = 0
         self.direct_tick = 0
         self.direct_last_video = None
+        self.direct_idle_video = None
         self.output_stream = session.direct or getattr(session, "reply_stream", None)
 
     async def recv(self):
@@ -75,7 +77,10 @@ class StudioTrack(MediaStreamTrack):
                 else:
                     # 缓冲暂时不足时补静音，保留尚未读取的 PCM。
                     output.underrun_frames += 1
-            frame.planes[0].update(data.ljust(frame.planes[0].buffer_size, b"\0"))
+            pcm = data.ljust(frame.samples * 2, b"\0")
+            if self.echo is not None:
+                self.echo.remember(pcm, self.rate)
+            frame.planes[0].update(pcm.ljust(frame.planes[0].buffer_size, b"\0"))
         elif active:
             index = int(elapsed * output.video.fps)
             count = len(output.video.frames)
@@ -106,12 +111,13 @@ class StudioTrack(MediaStreamTrack):
         tick = max(self.direct_tick, int((now - phase) / interval) - catchup)
         await asyncio.sleep(max(0, phase + tick * interval - now))
         pair = stream.pairs.get(tick // 2 if audio else tick)
-        trace = getattr(stream, "trace", None)
-        if pair and trace and self.last_turn != trace.identifier:
+        reply = pair[2] if pair and self.session.direct is None else None
+        trace = reply.trace if reply is not None else None
+        if trace and self.last_turn != trace.identifier:
             self.last_turn = trace.identifier
             trace.mark(f"media.{self.kind}_first_frame")
-        if pair and trace and stream.voiced_slot is not None:
-            voiced_tick = stream.voiced_slot * 2 + stream.voiced_half if audio else stream.voiced_slot
+        if reply is not None and reply.voiced_slot is not None:
+            voiced_tick = reply.voiced_slot * 2 + reply.voiced_half if audio else reply.voiced_slot
             if tick == voiced_tick:
                 trace.mark(f"media.{self.kind}_first_voiced_pair")
         if audio:
@@ -119,14 +125,23 @@ class StudioTrack(MediaStreamTrack):
             frame.sample_rate = self.rate
             offset = tick % 2 * PCM_CHUNK
             pcm = pair[0][offset:offset + PCM_CHUNK] if pair else b""
+            if self.echo is not None:
+                self.echo.remember(pcm or bytes(PCM_CHUNK), self.rate)
             frame.planes[0].update(pcm.ljust(frame.planes[0].buffer_size, b"\0"))
         elif pair:
             frame = pair[1]
             self.direct_last_video = frame
-        elif self.direct_last_video is not None and (self.session.direct is not None or trace is not None):
+            if reply is None and self.session.direct is None:
+                self.direct_idle_video = frame
+        elif self.direct_last_video is not None and (
+            self.session.direct is not None
+            or (stream.reply is not None and self.last_turn == stream.reply.trace.identifier)
+        ):
             # 仍按当前时隙发帧，Renderer 恢复后直接播放新配对。
             frame = self.direct_last_video
             stream.held_video_frames += 1
+        elif self.direct_idle_video is not None:
+            frame = self.direct_idle_video
         elif getattr(self.session, "idle_video", None) is not None:
             self.direct_last_video = None
             frame = self.session.idle_video

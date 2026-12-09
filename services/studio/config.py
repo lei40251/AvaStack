@@ -61,7 +61,9 @@ class Settings:
     direct_render_url: str = ""
     direct_video_delay_ms: int = 55
     demo_mode_picker: bool = False
-    render_reply_streaming: bool = False
+    render_reply_streaming: bool = True
+    tts_moss_url: str = ""
+    tts_kokoro_url: str = ""
 
     # 读取环境变量和密钥文件，校验范围后一次性创建运行配置
     @classmethod
@@ -129,7 +131,9 @@ class Settings:
             direct_render_url=os.getenv("STUDIO_DIRECT_RENDER_URL", "").strip(),
             direct_video_delay_ms=direct_video_delay_ms,
             demo_mode_picker=os.getenv("STUDIO_DEMO_MODE_PICKER") == "1",
-            render_reply_streaming=os.getenv("STUDIO_RENDER_REPLY_STREAMING") == "1",
+            render_reply_streaming=os.getenv("STUDIO_RENDER_REPLY_STREAMING", "1") == "1",
+            tts_moss_url=os.getenv("STUDIO_TTS_MOSS_URL", "").strip().rstrip("/"),
+            tts_kokoro_url=os.getenv("STUDIO_TTS_KOKORO_URL", "").strip().rstrip("/"),
         )
 
     # 按浏览器或服务端用途选择 TURN 地址，并签发一小时有效的临时凭据

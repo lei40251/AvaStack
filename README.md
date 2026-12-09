@@ -111,7 +111,7 @@ bash bin/studio start
 
 ## 本机 Demo
 
-在 WSL 的项目根目录执行，需要 Docker、Python 3，以及支持 `!reset` / `!override` 的 Docker Compose。Demo 入口合并 `compose.yaml` 和 `compose.demo.yaml`，同时启用 MOSS、Kokoro profiles。
+浏览器使用一个入口 [Studio Demo](http://127.0.0.1:29500/)。原生 Studio 和 GPU Renderer 在 Windows 运行；在 WSL 的项目根目录启动 Compose 模型服务，需要 Docker、Python 3 和支持 `!reset` / `!override` 的 Docker Compose。
 
 ```bash
 bash bin/tts-groups check
@@ -119,27 +119,16 @@ bash bin/tts-groups start
 bash bin/tts-groups status
 ```
 
-`check` 检查必需模型文件存在且非空，以及镜像是否已在本机；`start` 使用 `--no-build --pull never` 启动并等待健康检查，不下载模型或构建镜像。
+`check` 核对模型文件和本地镜像。`start` 使用 `--no-build --pull never` 启动模型服务及语音转发，等待健康检查。原生 Studio 继续使用现有的 FunASR、本地 Qwen 和默认 MeloTTS 配置。
 
-| 浏览器入口 | TTS | 音色 |
-| --- | --- | --- |
-| [默认入口](http://127.0.0.1:29400/) | MeloTTS | ZH |
-| [MOSS 入口](http://127.0.0.1:29411/) | MOSS-TTS-Nano ONNX | Junhao |
-| [Kokoro 入口](http://127.0.0.1:29412/) | Kokoro | zf_001 |
-
-三个入口共用 FunASR、本地 Qwen 和 TURN，会话数据各自独立。无需云端 LLM 密钥。Chrome 打开页面后连接麦克风并允许访问，说话后停顿提交一轮；回复播放结束后可继续对话，结束时点击断开。
-
-Demo 通过 Compose 网络访问模型服务，网页端口和 TURN TCP 端口发布到本机回环地址。默认网页端口可通过 `STUDIO_PORT` 调整，TURN 端口通过 `DEMO_TURN_PORT` 调整。
-
-上表是缺省入口，不保证等于当前 `.env` 的值。正式部署与 Demo 共用项目根目录的 `.env`；本机正式部署已设置 `STUDIO_PORT=29401`、`STUDIO_OPUS_FEC=1`，这些显式值也会影响之后的 Demo 启动。保留已有 Demo 的 29400 入口时，可执行 `STUDIO_PORT=29400 bash bin/tts-groups start`；FEC 如需保持演示缺省关闭，再显式传入 `STUDIO_OPUS_FEC=0`。同机并行部署应为两组服务使用不同入口端口，避免无意重建或抢占另一组。
+在「语音引擎」选择 MeloTTS、MOSS 或 Kokoro，下次连接麦克风时生效。MOSS 和 Kokoro 由 Compose 转发到本机回环地址。启动原生 Studio 时设置 `STUDIO_TTS_MOSS_URL=http://127.0.0.1:29608` 和 `STUDIO_TTS_KOKORO_URL=http://127.0.0.1:29609`。MeloTTS 使用现有 `TTS_URL`。
 
 ```bash
-bash bin/tts-groups logs studio funasr melotts qwen demo-turn
-bash bin/tts-groups logs studio-moss mosstts
+bash bin/tts-groups logs funasr melotts mosstts kokoro qwen demo-tts-relay
 bash bin/tts-groups stop
 ```
 
-`stop` 保留容器、镜像、模型与数据卷。HTTP 健康检查可用 `curl -fsS http://127.0.0.1:29400/healthz`；完整功能需通过网页对话或集成测试确认。
+`stop` 保留容器、镜像、模型与数据卷。访问 `http://127.0.0.1:29500/healthz` 检查原生页面服务。
 
 ### 模型与镜像准备
 
@@ -158,8 +147,8 @@ bash bin/tts-groups stop
 ```bash
 # 仅补齐缺少的自建镜像
 bash bin/tts-groups build
-# 修改 Studio 源码或网页后重建，并启动以应用新镜像
-bash bin/tts-groups build studio
+# 模型服务镜像变更后，显式重建对应镜像再启动
+bash bin/tts-groups build melotts
 bash bin/tts-groups start
 ```
 
@@ -173,7 +162,7 @@ docker compose -f compose.yaml -f compose.funasr-source.yaml build funasr
 
 可用 `FUNASR_IMAGE` 覆盖 Demo 的 FunASR 镜像。
 
-Demo 自动模式在麦克风音轨接入时建立一条 FunASR WebSocket，持续发送 16 kHz PCM。`slice_type=2` 提交本轮，回复期间听到的分段不排队，麦克风音轨或会话关闭时才发送结束指令。手动会话仍按轮连接 FunASR。
+Demo 自动模式在麦克风音轨接入时建立一条 FunASR WebSocket，持续发送 16 kHz PCM。播报时持续收音，匹配并减去回声；新语音分段可打断旧回复，收到 `slice_type=2` 再提交。麦克风音轨或会话关闭时发送结束指令。手动会话仍按轮连接 FunASR。
 
 ## 媒体链路与接口
 

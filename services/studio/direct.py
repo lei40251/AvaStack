@@ -55,16 +55,20 @@ class DirectStream:
 
     async def run(self, http, url, track, resampler):
         async def microphone():
+            pending = bytearray()
             while True:
                 for frame in resampler.resample(await track.recv()):
-                    yield bytes(frame.planes[0])[:frame.samples * 2]
+                    pending.extend(bytes(frame.planes[0])[:frame.samples * 2])
+                    while len(pending) >= 2 * PCM_CHUNK:
+                        yield bytes(pending[:2 * PCM_CHUNK]), None, False
+                        del pending[:2 * PCM_CHUNK]
 
         await self.exchange(http, url, microphone())
 
-    async def accept(self, pcm, picture):
+    async def accept(self, pcm, picture, reply, ending):
         self.publish(pcm, picture)
 
-    async def exchange(self, http, url, audio, *, finish=False):
+    async def exchange(self, http, url, audio):
         pending = asyncio.Queue(maxsize=MAX_PENDING)
         decoder = CodecContext.create("mjpeg", "r")
         async with asyncio.timeout(5):
@@ -74,42 +78,21 @@ class DirectStream:
             self.state = "streaming"
 
             async def send():
-                pcm = bytearray()
-                first = None
-                async for data in audio:
-                    pcm.extend(data)
-                    while len(pcm) >= PCM_CHUNK:
-                        chunk = bytes(pcm[:PCM_CHUNK])
-                        del pcm[:PCM_CHUNK]
-                        if first is None:
-                            first = chunk
-                        else:
-                            async with asyncio.timeout(2):
-                                await pending.put(first + chunk)
-                            first = None
-                        await ws.send_bytes(chunk)
-                if finish:
-                    if first is not None or pcm:
-                        last = (first or b"") + pcm
-                        pair = bytes(last).ljust(2 * PCM_CHUNK, b"\0")
-                        async with asyncio.timeout(2):
-                            await pending.put(pair)
-                        if first is None:
-                            await ws.send_bytes(pair[:PCM_CHUNK])
-                        await ws.send_bytes(pair[PCM_CHUNK:])
-                    await ws.send_str("end")
+                async for pcm, reply, ending in audio:
+                    async with asyncio.timeout(2):
+                        await pending.put((pcm, reply, ending))
+                    await ws.send_bytes(pcm[:PCM_CHUNK])
+                    await ws.send_bytes(pcm[PCM_CHUNK:])
 
             async def receive():
                 index = 0
                 while True:
                     message = await ws.receive()
-                    if finish and message.type == WSMsgType.TEXT and message.data == "done" and pending.empty():
-                        return
                     if message.type != WSMsgType.BINARY:
                         raise ValueError("Renderer stream closed or invalid message")
                     if pending.empty():
                         raise ValueError("Renderer returned a pair without matching input")
-                    pcm = pending.get_nowait()
+                    pcm, reply, ending = pending.get_nowait()
                     sequence = PAIR_HEADER.pack(index)
                     prefix = sequence + pcm
                     if not message.data.startswith(prefix) or len(message.data) == len(prefix):
@@ -117,14 +100,9 @@ class DirectStream:
                     pictures = decoder.decode(Packet(message.data[len(prefix):]))
                     if len(pictures) != 1:
                         raise ValueError("Renderer must return one video frame per audio pair")
-                    await self.accept(pcm, pictures[0])
+                    await self.accept(pcm, pictures[0], reply, ending)
                     index += 1
 
-            if finish:
-                async with asyncio.TaskGroup() as group:
-                    group.create_task(send())
-                    group.create_task(receive())
-                return
             tasks = [asyncio.create_task(send()), asyncio.create_task(receive())]
             try:
                 done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
@@ -138,19 +116,65 @@ class DirectStream:
 
 
 @dataclass
-class ReplyStream(DirectStream):
-    """对话不能跳过合成音频。来得太快时背压，晚到时从下一组时隙恢复。"""
-
-    trace: object = None
+class RenderedReply:
+    trace: object
+    pcm: asyncio.Queue = field(default_factory=lambda: asyncio.Queue(maxsize=4))
+    rendered: asyncio.Event = field(default_factory=asyncio.Event)
+    input_ended: bool = False
+    failed: bool = False
+    frames: int = 0
     tail: int | None = None
     voiced_slot: int | None = None
     voiced_half: int = 0
 
-    async def accept(self, pcm, picture):
+    async def enqueue(self, audio):
+        pending = bytearray()
+        async for chunk in audio:
+            pending.extend(chunk)
+            while len(pending) >= 2 * PCM_CHUNK:
+                await self.pcm.put(bytes(pending[:2 * PCM_CHUNK]))
+                del pending[:2 * PCM_CHUNK]
+        if pending:
+            await self.pcm.put(bytes(pending).ljust(2 * PCM_CHUNK, b"\0"))
+        await self.pcm.put(None)
+
+
+@dataclass
+class ReplyStream(DirectStream):
+    """保持待机画面和回复使用同一个 Renderer 会话与播放时钟。"""
+
+    reply: RenderedReply | None = None
+    tail: int | None = None
+
+    async def audio(self):
+        clock = asyncio.get_running_loop()
+        deadline = clock.time()
+        silence = bytes(2 * PCM_CHUNK)
+        while True:
+            await asyncio.sleep(max(0, deadline - clock.time()))
+            deadline = max(deadline + 0.04, clock.time() + 0.02)
+            reply = self.reply
+            if reply is not None and not reply.input_ended and not reply.pcm.empty():
+                pcm = reply.pcm.get_nowait()
+                if pcm is not None:
+                    yield pcm, reply, False
+                    continue
+                reply.input_ended = True
+                yield silence, reply, True
+                continue
+            yield silence, None, False
+
+    def stop_reply(self, reply):
+        if reply is not None and self.reply is reply:
+            self.reply = None
+            for slot in [slot for slot, pair in self.pairs.items() if pair[2] is reply]:
+                del self.pairs[slot]
+
+    async def accept(self, pcm, picture, reply, ending):
         clock = asyncio.get_running_loop()
         if self.origin is None:
             self.origin = clock.time()
-        while True:
+        while reply is None or self.reply is reply:
             current = int((clock.time() - self.origin) * 25)
             if self.tail is None:
                 slot = current + PLAYOUT_LEAD_SLOTS
@@ -161,26 +185,38 @@ class ReplyStream(DirectStream):
             if slot <= current + PLAYOUT_LEAD_SLOTS + 1 and len(self.pairs) < MAX_PLAYOUT_PAIRS:
                 break
             await asyncio.sleep(0.02)
-        if self.tail is None:
-            self.trace.mark("render.first_frame")
-            self.trace.mark("media.start")
-            self.trace.status = "playing"
+        else:
+            return
         self.tail = slot
-        if self.voiced_slot is None:
+        if ending:
+            reply.trace.mark("render.end", frames=reply.frames)
+            reply.rendered.set()
+            reply = None
+        if reply is not None and reply.tail is None:
+            reply.trace.mark("render.first_frame")
+            reply.trace.mark("media.start")
+            reply.trace.status = "playing"
+        if reply is not None and reply.voiced_slot is None:
             for half in range(2):
                 samples = memoryview(pcm[half * PCM_CHUNK:(half + 1) * PCM_CHUNK]).cast("h")
                 if max(map(abs, samples)) > 230:
-                    self.voiced_slot = slot
-                    self.voiced_half = half
+                    reply.voiced_slot = slot
+                    reply.voiced_half = half
                     break
-        self.pairs[slot] = (pcm, picture)
+        if reply is not None:
+            reply.tail = slot
+            reply.frames += 1
+        self.pairs[slot] = (pcm, picture, reply)
         self.received += 1
 
-    async def play_to_end(self):
-        if self.tail is None:
+    async def play_to_end(self, reply):
+        await reply.rendered.wait()
+        if reply.failed or reply.tail is None:
             raise ValueError("Renderer returned no reply frames")
-        end = self.origin + (self.tail + 1) / 25 + self.video_delay
+        end = self.origin + (reply.tail + 1) / 25 + self.video_delay
         await asyncio.sleep(max(0, end - asyncio.get_running_loop().time()))
+        if reply.failed:
+            raise ValueError("Renderer disconnected during playback")
 
 
 async def resample_reply(queue, rate):

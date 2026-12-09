@@ -33,6 +33,9 @@ x-studio-demo-env: &studio-demo-env
   STUDIO_TTS_SENTENCE_STREAMING: "0"
   # Wav2Lip HTTP 地址；空字符串使用内置循环视频
   RENDER_URL: ""
+  STUDIO_DIRECT_RENDER_URL: "${STUDIO_DIRECT_RENDER_URL:-}"
+  STUDIO_RENDER_REPLY_STREAMING: "${STUDIO_RENDER_REPLY_STREAMING:-1}"
+  STUDIO_DEMO_MODE_PICKER: "${STUDIO_DEMO_MODE_PICKER:-0}"
   # OpenAI 兼容接口根地址，由适配器追加聊天补全路由
   LLM_BASE_URL: "http://qwen:8000/v1"
   # 聊天补全请求的模型名，须被对应 LLM 服务接受
@@ -88,8 +91,26 @@ x-studio-tts-dependencies: &studio-tts-dependencies
 
 # 本次部署的服务定义，演示文件与基础文件按 Compose 规则合并
 services:
+  # 原生 29500 Demo 访问 Docker 内的 MOSS 和 Kokoro。
+  demo-tts-relay:
+    image: xavatar-studio/studio:0.1.2-demo
+    entrypoint: ["python", "/relay.py"]
+    restart: unless-stopped
+    init: true
+    ports:
+      - "127.0.0.1:29608:29608/tcp"
+      - "127.0.0.1:29609:29609/tcp"
+    volumes:
+      - ./deploy/demo_model_relay.py:/relay.py:ro
+    depends_on:
+      mosstts:
+        condition: service_healthy
+      kokoro:
+        condition: service_healthy
+
   # 默认 MeloTTS 会话入口，正式与演示配置按文件顺序合并
   studio:
+    profiles: [legacy-ui]
     # 运行或构建后使用的镜像标签，变量缺省值由 Compose 展开
     image: xavatar-studio/studio:0.1.2-demo
     # 显式构建时使用的上下文和参数，日常启动脚本禁止自动构建
@@ -133,7 +154,7 @@ services:
     # 合并前面定义的 YAML 锚点；本节显式字段覆盖继承值
     <<: *studio-tts
     # 仅在相应 profile 启用时纳入部署的可选服务
-    profiles: [moss]
+    profiles: [legacy-ui]
     # 发布到宿主机的端口，127.0.0.1 限制为本机访问
     ports:
       - "127.0.0.1:29411:29411/tcp"
@@ -164,8 +185,6 @@ services:
 
   # 可选 MOSS-TTS 合成后端，内置音色由环境变量选择
   mosstts:
-    # 仅在相应 profile 启用时纳入部署的可选服务
-    profiles: [moss]
     # 运行或构建后使用的镜像标签，变量缺省值由 Compose 展开
     image: xavatar-studio/mosstts:0.1.0
     # 显式构建时使用的上下文和参数，日常启动脚本禁止自动构建
@@ -222,7 +241,7 @@ services:
     # 合并前面定义的 YAML 锚点；本节显式字段覆盖继承值
     <<: *studio-tts
     # 仅在相应 profile 启用时纳入部署的可选服务
-    profiles: [kokoro]
+    profiles: [legacy-ui]
     # 发布到宿主机的端口，127.0.0.1 限制为本机访问
     ports:
       - "127.0.0.1:29412:29412/tcp"
@@ -255,8 +274,6 @@ services:
 
   # 可选 Kokoro 中文合成后端，使用挂载的本地音色
   kokoro:
-    # 仅在相应 profile 启用时纳入部署的可选服务
-    profiles: [kokoro]
     # 运行或构建后使用的镜像标签，变量缺省值由 Compose 展开
     image: xavatar-studio/kokoro:0.1.0
     # 显式构建时使用的上下文和参数，日常启动脚本禁止自动构建

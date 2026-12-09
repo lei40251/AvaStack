@@ -15,7 +15,7 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=services:tests/unit .venv/bin/python -m uni
 
 ## Demo 完整会话
 
-完整会话测试在现有 Demo 网络内运行，会调用模型并创建测试会话：
+以下 Compose 冒烟脚本使用 `legacy-ui` profile 下的独立入口。统一入口 `29500` 的验证使用 `integration/verify_continuous_reply.py`，可按会话选择语音引擎。
 
 ```bash
 docker run --rm --network xavatar-studio-demo_default -v "$PWD/tests:/tests:ro" --entrypoint python xavatar-studio/studio:0.1.2-demo /tests/integration/smoke_demo.py --service melo

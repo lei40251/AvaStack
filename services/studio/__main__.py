@@ -8,6 +8,7 @@ import re
 import tempfile
 import zipfile
 import weakref
+from dataclasses import replace
 from pathlib import Path
 
 import aiohttp
@@ -33,6 +34,14 @@ def create_app(settings):
     """绑定网页、WebRTC 信令和诊断接口，管理活动会话。"""
     sessions = {}
     capture_writers = weakref.WeakValueDictionary()
+    tts_providers = {}
+    tts_settings = {"melo": settings}
+    if settings.tts_moss_url:
+        tts_settings["moss"] = replace(settings, tts_url=settings.tts_moss_url,
+                                       tts_sample_rate=22050, tts_speaker="ZH")
+    if settings.tts_kokoro_url:
+        tts_settings["kokoro"] = replace(settings, tts_url=settings.tts_kokoro_url,
+                                         tts_sample_rate=22050, tts_speaker="ZH", tts_max_audio_seconds=60)
 
     # 校验 API 请求的 Origin，并将 API 响应标记为禁止缓存
     @web.middleware
@@ -54,7 +63,9 @@ def create_app(settings):
         settings.data_dir.mkdir(parents=True, exist_ok=True)
         # 所有会话共用 HTTP 连接池，退出时先关闭会话，再关闭连接池。
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=75)) as http:
-            app["providers"] = Providers(http, settings)
+            # 合成缓存按引擎隔离，同一句话也要使用所选音色合成。
+            for engine, selected in tts_settings.items():
+                tts_providers[engine] = Providers(http, selected)
             yield
             await asyncio.gather(*(session.close() for session in list(sessions.values())),
                                  return_exceptions=True)
@@ -78,6 +89,9 @@ def create_app(settings):
         direct = mode == "direct"
         if direct and not settings.direct_render_url:
             raise web.HTTPServiceUnavailable(text="原声直驱未配置")
+        engine = "melo" if direct else body.get("tts_engine", "melo")
+        if not isinstance(engine, str) or engine not in tts_providers:
+            raise web.HTTPBadRequest(text="语音引擎不可用")
         try:
             uplink_loss = UplinkLoss.parse(body.get("uplink_loss"))
             repair_options = RepairOptions.parse(body.get("rtp_repair"))
@@ -87,7 +101,8 @@ def create_app(settings):
             raise web.HTTPServiceUnavailable(text="并发会话已满")
         ice = [RTCIceServer(**item) for item in settings.ice_servers("server", server=True)]
         pc = RTCPeerConnection(RTCConfiguration(iceServers=ice))
-        session = Session(pc, request.app["providers"], settings, auto=body.get("auto") is True, direct=direct)
+        providers = tts_providers[engine]
+        session = Session(pc, providers, providers.settings, auto=body.get("auto") is True, direct=direct)
         sessions[session.id] = session
         rtc = session.rtc
         if rtc:
@@ -141,7 +156,7 @@ def create_app(settings):
                     session.idle_video = await session.providers.idle_video()
                 except (aiohttp.ClientError, TimeoutError, av.FFmpegError, ProviderError) as error:
                     logging.getLogger(__name__).warning("Idle avatar unavailable: %s", error)
-            pc.addTrack(StudioTrack(session, "audio", RATE if direct or session.reply_stream else settings.tts_sample_rate))
+            pc.addTrack(StudioTrack(session, "audio", RATE if direct or session.reply_stream else session.settings.tts_sample_rate))
             pc.addTrack(StudioTrack(session, "video"))
             if not direct:
                 video = next(item for item in pc.getTransceivers() if item.kind == "video")
@@ -173,7 +188,7 @@ def create_app(settings):
             await session.close()
             raise
         return web.json_response({"session": session.id, "type": "answer",
-                                  "sdp": pc.localDescription.sdp})
+                                  "sdp": pc.localDescription.sdp, "tts_engine": None if direct else engine})
 
     # 开始一轮手动录音，将不允许开始的状态转换为 HTTP 409
     async def start(request):
@@ -203,6 +218,8 @@ def create_app(settings):
                                       "held_video_frames": stream.held_video_frames})
         turn = session.turn
         view = turn.trace.snapshot(live=True) if turn else {}
+        if session.echo is not None:
+            view["echo_suppressed_frames"] = session.echo.suppressed_frames
         return web.json_response({**view, "auto": session.auto, "busy": session.busy,
                                   "capture_ended": session.capture_ended, "saved_turn": session.last_saved_turn})
 
@@ -329,7 +346,8 @@ def create_app(settings):
 
     async def demo(_):
         return web.json_response({"mode_picker": bool(settings.demo_mode_picker and settings.direct_render_url
-                                                      and settings.render_url)})
+                                                      and (settings.render_reply_streaming or settings.render_url)),
+                                  "tts_engines": list(tts_settings)})
 
     # 返回当前 HTTP 服务的就绪信息，供容器健康检查使用
     async def health(_):

@@ -203,7 +203,7 @@ class MediaNegotiationTests(unittest.IsolatedAsyncioTestCase):
         await server.setRemoteDescription(RTCSessionDescription(offer_sdp, "offer"))
         server.addTrack(SpeechTrack())
         if video_codec:
-            server.addTrack(StudioTrack(SimpleNamespace(playback=None), "video"))
+            server.addTrack(StudioTrack(SimpleNamespace(playback=None, direct=None, idle_video=None), "video"))
         settings = SimpleNamespace(opus_fec=fec, opus_packet_loss=10)
         configure_audio_senders(server, offer_sdp, settings, "test")
         configure_audio_receivers(server, settings)

@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BASE_IMAGE = "xavatar-studio/studio:0.1.1"
 PYTHON_IMAGE = "python:3.12-slim-bookworm"
 BUILD_SERVICES = ("studio", "melotts", "mosstts", "kokoro", "qwen")
-ENTRIES = ("studio", "studio-moss", "studio-kokoro")
+MODEL_SERVICES = ("funasr", "qwen", "melotts", "mosstts", "kokoro", "demo-tts-relay")
 MODEL_FILES = {
     ("funasr", "/models"): (
         "asr/model_quant.onnx", "asr/config.yaml", "asr/am.mvn", "asr/tokens.json",
@@ -52,12 +52,12 @@ MODEL_FILES = {
 }
 
 
-# 组合基础与演示 Compose 文件，同时启用 MOSS、Kokoro 两个可选入口
+# 保留旧入口的构建和日志操作；正常启动只指定模型与转发服务。
 def compose():
     return [
         "docker", "compose", "-p", "xavatar-studio-demo",
         "-f", "compose.yaml", "-f", "compose.demo.yaml",
-        "--profile", "moss", "--profile", "kokoro",
+        "--profile", "legacy-ui",
     ]
 
 
@@ -119,7 +119,7 @@ def check(config):
         print("未构建、未下载、未启动服务。先恢复缺少的模型或镜像；"
               "自建镜像可用 bash bin/tts-groups build 补齐。", file=sys.stderr)
         return False
-    print("三个入口的模型文件和本地镜像齐全")
+    print("Demo 的模型文件和本地镜像齐全")
     return True
 
 
@@ -162,7 +162,7 @@ def build(config, requested):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
-        description="三个本机 TTS 入口：默认仅启动，不构建、不下载"
+        description="原生 Studio Demo 的模型服务：默认仅启动，不构建、不下载"
     )
     parser.add_argument("action", nargs="?", default="start",
                         choices=("a", "start", "check", "build", "status", "logs", "stop"))
@@ -182,11 +182,9 @@ def main(argv=None):
             if action == "start":
                 run(compose() + [
                     "up", "-d", "--no-build", "--pull", "never", "--wait",
-                    "--wait-timeout", "300", *ENTRIES,
+                    "--wait-timeout", "300", *MODEL_SERVICES,
                 ])
-                port = config["services"]["studio"]["environment"]["STUDIO_PORT"]
-                for value in (port, 29411, 29412):
-                    print(f"http://127.0.0.1:{value}/")
+                print("模型服务已就绪。本机 Studio 入口：http://127.0.0.1:29500/")
         elif action == "status":
             run(compose() + ["ps"])
         elif action == "logs":

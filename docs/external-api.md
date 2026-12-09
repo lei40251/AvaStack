@@ -239,6 +239,7 @@ iceServers 为数组；未配置 TURN_URL 时为空。iceTransportPolicy 仅在 
 | sdp | string | 必填 | 合法 SDP，必须含 audio 和 video transceiver；浏览器音频 sendrecv，视频 recvonly |
 | mode | string | 否，conversation | direct 启用服务端原声直驱，要求配置 STUDIO_DIRECT_RENDER_URL |
 | auto | boolean | 否，false | 仅 JSON true 开启自动分轮；手动模式调用 start/stop |
+| tts_engine | string | 否，melo | 对话会话使用的语音引擎。可用值由 `/api/demo` 的 `tts_engines` 返回；支持 `melo`、`moss`、`kokoro`。原声直驱不使用 TTS。 |
 | uplink_loss | object/null | 否，默认关闭 | 下表连接级模拟选项，未知键拒绝 |
 | rtp_repair | object/null | 否，使用默认选项 | 下表纠错选项，未知键拒绝 |
 
@@ -262,7 +263,7 @@ iceServers 为数组；未配置 TURN_URL 时为空。iceTransportPolicy 仅在 
 
 成功：
 ```json
-{"session":"0123456789abcdef0123456789abcdef","type":"answer","sdp":"<完整 Answer SDP>"}
+{"session":"0123456789abcdef0123456789abcdef","type":"answer","sdp":"<完整 Answer SDP>","tts_engine":"melo"}
 ```
 
 最多 4 个活动会话，每个最长一小时。信令接口等待完整 Answer；未提供单独 trickle ICE candidate 路由。客户端应等本地 ICE gathering 完成后提交 Offer，再 setRemoteDescription(answer)。媒体通过浏览器 track 事件接收；结束必须 DELETE 会话并关闭本地 PeerConnection/麦克风。
@@ -276,6 +277,8 @@ iceServers 为数组；未配置 TURN_URL 时为空。iceTransportPolicy 仅在 
 每个会话使用一条 Renderer WebSocket 连接。Studio 每条二进制消息发送 640 字节的 16 kHz 单声道 s16le PCM（20 ms）。Renderer 每条返回消息对应两块音频，依次为从 0 开始的 4 字节大端序号、原样回传的 1280 字节 PCM 和一张 JPEG。Studio 校验序号和 PCM，将两个音频块与视频帧排到同一个 40 ms 播放时隙。模拟 Renderer 的测试画面亮度随 PCM 峰值变化。
 
 真实 Renderer 使用 `python -m studio.wav2lip_renderer <INT8 XML> <头像目录>`。它监听本机 29501，使用 OpenVINO `GPU`，每批推理两帧。运行环境需要将 `services` 加入 `PYTHONPATH`，并安装 Studio 依赖及 `openvino`、`opencv-python-headless`、`librosa` 和 `scipy`。头像目录使用 xavatar 的 `full_imgs`、`face_imgs` 和 `coords.pkl`，脸部裁图须为 256×256。Studio 在同一主机原生运行时，将 `STUDIO_DIRECT_RENDER_URL` 指向 `ws://127.0.0.1:29501/stream`。
+
+配置 `STUDIO_DIRECT_RENDER_URL` 后，对话模式默认复用会话级 Renderer 连接。收音、识别和等待回复时持续送静音，使用头像序列作为动态待机画面。播报时送 TTS PCM，由 Renderer 返回配对的口型帧。插话打断会丢弃旧回复尚未发送的音视频并恢复静音输入。设置 `STUDIO_RENDER_REPLY_STREAMING=0` 可使用原来的逐轮播放路径。
 
 真实 Renderer 为两个相邻视频帧分别提取 16 列 mel 特征，并等待 160 ms 的后续音频上下文，再按原序返回配对结果。实时验收可运行 `tests/integration/bench_wav2lip_direct.py <INT8 XML> <头像目录>`，它使用独立的临时 Studio、Renderer 与 WebRTC 客户端。
 

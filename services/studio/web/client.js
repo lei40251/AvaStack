@@ -32,10 +32,29 @@ for (const button of themeButtons) {
 
 const demo = await request("/api/demo").catch(() => ({}));
 const mode = el("demo-mode");
+const modeIntro = el("mode-intro");
+const conversationIntro = modeIntro.textContent;
 const modeButtons = document.querySelectorAll("[data-mode-btn]");
-let direct = Boolean(demo.mode_picker) || new URLSearchParams(location.search).get("mode") === "direct";
+const ttsOptions = el("tts-options");
+const availableTts = new Set(demo.tts_engines ?? ["melo"]);
+for (const input of ttsOptions.querySelectorAll("input")) {
+    input.closest("label").hidden = !availableTts.has(input.value);
+}
+let direct = new URLSearchParams(location.search).get("mode") === "direct";
 mode.value = direct ? "direct" : "conversation";
 if (demo.mode_picker) el("demo-modes").hidden = false;
+const sidebar = document.querySelector(".demo-sidebar");
+const desktopLayout = matchMedia("(width > 54rem)");
+ttsOptions.hidden = availableTts.size < 2;
+let conversationHeight = desktopLayout.matches ? Math.ceil(sidebar.getBoundingClientRect().height) : 0;
+
+function syncVideoHeight() {
+    if (!desktopLayout.matches) return;
+    const sidebarHeight = Math.ceil(sidebar.getBoundingClientRect().height);
+    // 切到直驱时沿用对话模式的高度，右栏仍可自然显示完整内容。
+    if (!direct) conversationHeight = sidebarHeight;
+    sidebar.parentElement.style.setProperty("--sidebar-height", `${Math.max(sidebarHeight, conversationHeight)}px`);
+}
 
 function syncModeButtons() {
     for (const button of modeButtons) {
@@ -53,48 +72,38 @@ for (const button of modeButtons) {
 
 function showMode() {
     const avatar = direct || demo.mode_picker;
-    document.title = avatar ? "xavatar Studio 数字人 Demo" : "xavatar Studio 联调演示";
-    el("page-title").textContent = document.title;
-    el("mode-intro").textContent = direct ? "戴上耳机后连接麦克风，观察口型并听原声回传。"
-        : "连接麦克风后直接说话。停顿时页面自动提交这一句，回复播完后继续听。";
-    el("controls-title").textContent = direct ? "原声直驱" : "实时对话";
-    el("media-label").textContent = direct ? "Wav2Lip · 麦克风原声"
-        : avatar ? "Wav2Lip · 合成回复" : "默认循环视频 · 实时合成音频";
-    el("video").setAttribute("aria-label", avatar ? "头像与语音回传" : "默认循环视频");
-    el("video").toggleAttribute("data-direct", avatar);
-    el("video").controls = avatar;
+    modeIntro.textContent = direct ? "戴耳机后开麦，听原声回传。" : conversationIntro;
     el("video").muted = !avatar;
     el("audio").hidden = avatar;
+    ttsOptions.hidden = direct || availableTts.size < 2;
     for (const section of document.querySelectorAll("[data-conversation]")) section.hidden = direct;
     syncModeButtons();
 }
 
-syncModeButtons();
-
-if (direct || demo.mode_picker) showMode();
+showMode();
+syncVideoHeight();
+new ResizeObserver(syncVideoHeight).observe(sidebar);
+desktopLayout.addEventListener("change", syncVideoHeight);
 mode.addEventListener("change", () => {
+    syncVideoHeight();
     direct = mode.value === "direct";
     showMode();
 });
 const states = {waiting: "等待", running: "运行中", complete: "完成", failed: "失败", stopped: "已停止"};
-const turns = {recording: "正在听", processing: "正在处理", playing: "正在播放", complete: "完成",
-    cancelled: "已取消", failed: "本轮失败"};
 const stages = document.querySelectorAll("[data-stage]");
 const rtpRows = document.querySelectorAll("[data-rtp]");
 // 按报告 ID 保存前次计数，用相邻快照差值计算近期丢包率
 const previousReports = new Map();
 
-let peer, microphone, session, timer, latest;
-// 历史记录按会话分组；本地存储只保存最近八个格式合法的会话 ID
-const histories = new Map();
+let peer, microphone, session, timer;
+// 保留最近八个格式合法的会话 ID，供抓包与日志下载使用
 let rememberedSessions = [];
 try {
     const stored = JSON.parse(localStorage.getItem("studio.diagnostic.sessions") || "[]");
     if (Array.isArray(stored)) rememberedSessions = stored.filter(id => /^[0-9a-f]{32}$/.test(id)).slice(0, 8);
 } catch {
-    // The current session can still be exported when browser storage is unavailable.
+    // 本地存储不可用时，仍可下载本次打开页面后建立的会话。
 }
-let lastSavedTurn;
 let refreshing = false;
 
 // 只有文本变化才更新 DOM，减少周期刷新时的重复写入
@@ -165,8 +174,11 @@ function show(view, browser) {
     }
     write(el("asr-preview"), view.asr_preview || "—");
     write(el("reply-preview"), view.reply_preview || "—");
-    const firstAudio = view.duration_ms?.after_voice_to_audio;
-    write(el("first-audio"), Number.isFinite(firstAudio) ? "说完到服务端首帧音频 " + millis(firstAudio) : "");
+    const firstAudioAfterVoice = view.duration_ms?.after_voice_to_audio;
+    const firstAudioAfterSubmit = view.duration_ms?.after_input_to_audio;
+    write(el("first-audio"), Number.isFinite(firstAudioAfterVoice)
+        ? "说完到服务端首帧音频 " + millis(firstAudioAfterVoice)
+        : Number.isFinite(firstAudioAfterSubmit) ? "提交到服务端首帧音频 " + millis(firstAudioAfterSubmit) : "");
     const rtt = Number.isFinite(browser.rttSeconds) ? millis(browser.rttSeconds * 1000) : "—";
     const relay = browser.relayProtocol ? " · TURN/" + browser.relayProtocol.toUpperCase() : "";
     write(el("transport"), "ICE " + browser.ice + " · DTLS " + (browser.dtls ?? "—") + relay + " · RTT " + rtt);
@@ -178,52 +190,13 @@ function show(view, browser) {
     }
 }
 
-// 按所选会话和轮次构造 JSON 下载链接，无记录时隐藏入口
-function updateExport() {
-    const id = el("turns").value;
-    const anchor = el("export");
-    anchor.hidden = !id;
-    if (!anchor.hidden) {
-        const [sessionId, turnId] = id.split("/");
-        anchor.href = "/api/sessions/" + sessionId + "/turns/" + turnId;
-    }
-}
-
-// 合并已记住会话的轮次，按时间倒序显示最近三十条并保留可用选择
-function showHistory() {
-    const select = el("turns");
-    const selected = select.value;
-    const options = [...histories.values()].flat()
-        .sort((a, b) => b.started_utc_ms - a.started_utc_ms).slice(0, 30)
-        .map(record => {
-            const key = record.session + "/" + record.turn;
-            return new Option(new Date(record.started_utc_ms).toLocaleString() + " · " +
-                (turns[record.status] ?? record.status) + " · " + record.turn.slice(0, 8), key, false, key === selected);
-        });
-    select.replaceChildren(...(options.length ? options : [new Option("暂无记录", "")]));
-    select.disabled = !options.length;
-    updateExport();
-}
-
-// 异步取回指定会话轮次，仅在该会话仍被记住时更新页面
-async function loadHistory(identifier) {
-    const records = await request("/api/sessions/" + identifier + "/turns");
-    if (rememberedSessions.includes(identifier)) {
-        histories.set(identifier, records.map(record => ({...record, session: identifier})));
-        showHistory();
-    }
-}
-
 // 去重并限制历史会话数量；localStorage 不可用时继续保留内存中的历史
 function remember(identifier) {
     rememberedSessions = [identifier, ...rememberedSessions.filter(id => id !== identifier)].slice(0, 8);
-    for (const id of histories.keys()) {
-        if (!rememberedSessions.includes(id)) histories.delete(id);
-    }
     try {
         localStorage.setItem("studio.diagnostic.sessions", JSON.stringify(rememberedSessions));
     } catch {
-        // Keep the in-memory history available even if storage is disabled.
+        // 页面仍保留内存中的会话列表。
     }
 }
 
@@ -247,16 +220,16 @@ async function updateCapture() {
     const button = el("capture-download")
     button.disabled = true
     button.textContent = identifier && identifier === session
-        ? "断开并下载会话抓包和日志" : "下载会话抓包和日志"
-    if (!identifier) return
+        ? "断开并下载" : "下载抓包和日志"
+    if (!identifier) {
+        write(el("capture-status"), "")
+        return
+    }
     try {
         const info = await request("/api/sessions/" + identifier + "/capture")
         if (identifier !== el("capture-sessions").value) return
         button.disabled = captureDownloading || !(info.available || info.pending || identifier === session)
-        write(el("capture-status"), info.active ? "下载时会先断开当前连接，等待诊断保存完成"
-            : info.pending ? "诊断正在保存，请稍后下载"
-            : info.available ? (info.capture ? "抓包已保存，可下载完整会话诊断" : "可下载轮次日志；该会话未生成抓包")
-            : "该会话暂无已保存的诊断文件")
+        write(el("capture-status"), info.pending ? "诊断正在保存，请稍后下载" : "")
     } catch (error) {
         if (identifier === el("capture-sessions").value) write(el("capture-status"), error.message)
     }
@@ -305,26 +278,20 @@ async function refresh() {
         ]);
         if (current !== peer) return;
         const browser = browserStats(current, reports);
-        latest = {...view, browser};
         show(view, browser);
-        el("trace").textContent = JSON.stringify(latest, null, 2);
         if (direct && current.connectionState === "connected") {
             if (view.state === "failed" || view.state === "closed") status("Renderer 已断开，请重新连接");
             else status(view.pairs ? "原声直驱中" : "等待 Renderer 首帧");
         } else if (view.capture_ended) status("麦克风已停止，请重新连接");
         else if (current.connectionState === "connected") {
-            if (view.status === "failed") status("本轮失败，等待下一句。详情见诊断。");
+            if (view.status === "failed") status("本轮失败，等待下一句");
             else if (view.busy && view.status === "recording") status("正在听");
             else if (view.busy && view.status === "processing") status("正在处理");
             else if (view.busy && view.status === "playing") status("正在播放");
             else status("等待说话");
         }
-        if (view.saved_turn && lastSavedTurn !== view.saved_turn) {
-            await loadHistory(identifier);
-            if (current === peer) lastSavedTurn = view.saved_turn;
-        }
     } catch (error) {
-        if (current === peer) status("诊断更新失败 " + error.message);
+        if (current === peer) status("状态更新失败 " + error.message);
     } finally {
         refreshing = false;
     }
@@ -364,10 +331,10 @@ async function disconnect() {
     syncModeButtons();
     el("disconnect").disabled = true;
     el("uplink-loss-controls").disabled = false
+    ttsOptions.disabled = false;
     showCaptureSessions()
     if (previous) {
         await request("/api/sessions/" + previous, "DELETE");
-        await loadHistory(previous);
         await updateCapture()
     }
 }
@@ -379,8 +346,7 @@ el("connect").addEventListener("click", async () => {
     mode.disabled = true;
     syncModeButtons();
     el("uplink-loss-controls").disabled = true
-    el("trace").textContent = "";
-    lastSavedTurn = undefined;
+    ttsOptions.disabled = true;
     previousReports.clear();
     try {
         if (!navigator.mediaDevices?.getUserMedia) throw new Error("请使用本机地址或 HTTPS 访问麦克风");
@@ -432,7 +398,8 @@ el("connect").addEventListener("click", async () => {
         const repairMode = el("rtp-repair").value
         const rtpRepair = {video_fec: repairMode, audio_red: repairMode !== "off", twcc: repairMode !== "off"}
         const answer = await request("/api/rtc", "POST", {type, sdp,
-            mode: direct ? "direct" : "conversation", auto: !direct, uplink_loss: uplinkLoss, rtp_repair: rtpRepair})
+            mode: direct ? "direct" : "conversation", auto: !direct, uplink_loss: uplinkLoss, rtp_repair: rtpRepair,
+            tts_engine: ttsOptions.querySelector(":checked").value})
         session = answer.session;
         remember(session);
         showCaptureSessions()
@@ -440,7 +407,6 @@ el("connect").addEventListener("click", async () => {
         updateCapture()
         await current.setRemoteDescription({type: answer.type, sdp: answer.sdp});
         el("disconnect").disabled = false;
-        showHistory();
         timer = setInterval(refresh, 400);
         await refresh();
     } catch (error) {
@@ -452,11 +418,9 @@ el("connect").addEventListener("click", async () => {
 el("disconnect").addEventListener("click", () => {
     disconnect().then(() => status("已断开")).catch(error => status(error.message));
 });
-el("turns").addEventListener("change", updateExport);
 el("capture-sessions").addEventListener("change", updateCapture)
 el("capture-download").addEventListener("click", downloadCapture)
 showCaptureSessions()
-Promise.allSettled(rememberedSessions.map(loadHistory));
 // 离开页面时尝试用 keepalive 请求回收服务端会话，不阻塞页面退出
 window.addEventListener("pagehide", () => {
     if (session) fetch("/api/sessions/" + session, {method: "DELETE", keepalive: true}).catch(() => {});

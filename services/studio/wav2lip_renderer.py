@@ -119,9 +119,21 @@ class Renderer:
             canvas[y1:y2, x1:x2] = cv2.resize(image, (x2 - x1, y2 - y1))
             yield canvas
 
-    def render(self, request, batch, pcm, *, size=None):
+    def render(self, request, batch, pcm, *, size=None, idle_frames=False):
         pictures = []
-        for canvas in self.compose(request, batch, pcm):
+        if idle_frames:
+            # 静音帧沿用同一头像序列，避免推理窗口残留的语音驱动待机口型。
+            originals = [frame[0] for frame in batch[0]]
+            voiced = [any(pcm[start:start + 2 * PCM_CHUNK])
+                      for start in (LEFT * PCM_CHUNK, (LEFT + 2) * PCM_CHUNK)]
+            if any(voiced):
+                canvases = [rendered if use_lip else original for rendered, use_lip, original in
+                            zip(self.compose(request, batch, pcm), voiced, originals, strict=True)]
+            else:
+                canvases = originals
+        else:
+            canvases = self.compose(request, batch, pcm)
+        for canvas in canvases:
             if size is not None:
                 canvas = cv2.resize(canvas, size, interpolation=cv2.INTER_AREA)
             success, encoded = cv2.imencode(".jpg", canvas, [cv2.IMWRITE_JPEG_QUALITY, 85])
@@ -185,7 +197,8 @@ class Renderer:
         chunks = [bytes(PCM_CHUNK)] * LEFT
         sequence = 0
         prepared = asyncio.Queue(maxsize=4)
-        render = partial(self.render, size=self.reply_size) if request.query.get("reply") == "1" else self.render
+        render = (partial(self.render, size=self.reply_size, idle_frames=True)
+                  if request.query.get("reply") == "1" else self.render)
 
         async def emit(count):
             nonlocal sequence

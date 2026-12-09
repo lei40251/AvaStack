@@ -11,7 +11,8 @@ from av import AudioResampler
 from yarl import URL
 
 from .diagnostics import Trace
-from .direct import DirectStream, ReplyStream, resample_reply
+from .direct import DirectStream, RenderedReply, ReplyStream, resample_reply
+from .echo import PlaybackEcho
 from .media import Playback
 from .providers import ProviderError
 from .rtc.rtc_diagnostics import RtcDiagnostics
@@ -36,6 +37,7 @@ class Turn:
         self.transcript = asyncio.get_running_loop().create_future() if streaming else None
         self.total = 0
         self.recording = True
+        self.running = False
         self.overloaded = False
         self.last_voice_ms = None
         self.timer = asyncio.get_running_loop().call_later(15, self.end, "duration_limit")
@@ -93,8 +95,10 @@ class Session:
         )
         self.auto = auto and not direct
         self.streaming_asr = self.auto and settings.asr_session_streaming
+        self.echo = PlaybackEcho() if self.streaming_asr else None
         self.asr_audio = asyncio.Queue(maxsize=BUFFERED_FRAMES + 1) if self.streaming_asr else None
         self.asr_task = None
+        self.render_task = None
         self.asr_input_ended = False
         self.asr_segment = -1
         self.asr_turn = None
@@ -124,6 +128,8 @@ class Session:
             self.capture_ended = False
             if self.streaming_asr:
                 self.asr_task = asyncio.create_task(self.stream_input())
+            if self.reply_stream is not None and self.render_task is None:
+                self.render_task = asyncio.create_task(self.render_output())
             self.capture = asyncio.create_task(self.receive(track))
 
     # 持续读取浏览器音频帧，重采样后交给输入处理流程
@@ -143,7 +149,7 @@ class Session:
                             continue
                         if self.asr_audio.qsize() >= BUFFERED_FRAMES:
                             raise ProviderError("asr_backpressure")
-                        self.asr_audio.put_nowait(data)
+                        self.asr_audio.put_nowait(self.echo.filter(data))
                     elif self.auto:
                         self.process_input(data, frame.sample_rate)
                     elif self.turn and self.turn.recording:
@@ -200,11 +206,15 @@ class Session:
             return
         if index > self.asr_segment:
             self.asr_segment = index
-            # 回复期间仍持续送音，但这一段不进入串行对话队列。
-            self.asr_turn = None if self.busy else self.open_turn(streaming=True)
-            if self.asr_turn:
-                self.asr_turn.trace.mark("asr.start", segment=index)
-                self.asr_turn.trace.mark("asr.first_text")
+            if self.busy and self.turn.recording:
+                self.asr_turn = None
+                return
+            previous = self.job if self.busy else None
+            if previous is not None and self.turn.trace.status in ("processing", "playing"):
+                self.interrupt_reply(index)
+            self.asr_turn = self.open_turn(streaming=True, previous=previous)
+            self.asr_turn.trace.mark("asr.start", segment=index)
+            self.asr_turn.trace.mark("asr.first_text")
         turn = self.asr_turn
         if turn is None or not turn.recording:
             return
@@ -221,6 +231,14 @@ class Session:
         turn.trace.asr_preview = text[-500:]
         turn.transcript.set_result(text)
         turn.end("vad_silence")
+
+    def interrupt_reply(self, segment):
+        self.turn.trace.mark("reply.interrupted", segment=segment)
+        self.playback = None
+        if self.reply_stream is not None:
+            self.reply_stream.stop_reply(self.reply_stream.reply)
+        if self.turn.running:
+            self.job.cancel()
 
     # 根据音量触发自动开轮，并记录最后有声时间用于延迟诊断
     def process_input(self, data, sample_rate):
@@ -251,9 +269,9 @@ class Session:
             turn.last_voice_ms = round((time.perf_counter() - turn.trace.started) * 1000, 2)
 
     # 创建本轮状态与诊断，并记录开始时的 RTP 计数基线
-    def open_turn(self, *, auto_endpoint=False, streaming=False):
+    def open_turn(self, *, auto_endpoint=False, streaming=False, previous=None):
         self.turn = Turn(self.id, streaming=streaming)
-        self.job = asyncio.create_task(self.process(self.turn, auto_endpoint=auto_endpoint))
+        self.job = asyncio.create_task(self.process(self.turn, auto_endpoint=auto_endpoint, previous=previous))
         return self.turn
 
     # 校验当前连接和录音状态，开始手动轮次并返回快照
@@ -287,12 +305,28 @@ class Session:
         trace.mark("media.start")
         trace.mark("media.scheduled")
 
+    async def render_output(self):
+        stream = self.reply_stream
+        url = URL(self.settings.direct_render_url).update_query(reply="1")
+        while True:
+            try:
+                stream.state = "connecting"
+                await stream.exchange(self.providers.http, url, stream.audio())
+            except Exception as error:
+                stream.state = "failed"
+                LOG.warning("Conversation Renderer for session %s ended: %s", self.id, type(error).__name__)
+                if stream.reply is not None:
+                    stream.reply.failed = True
+                    stream.reply.rendered.set()
+            finally:
+                stream.pairs.clear()
+                stream.tail = None
+            await asyncio.sleep(1)
+
     async def stream_reply(self, text, trace):
         stream = self.reply_stream
-        stream.trace = trace
-        stream.tail = None
-        stream.voiced_slot = None
-        stream.received = stream.held_video_frames = 0
+        reply = stream.reply = RenderedReply(trace)
+        held_video_frames = stream.held_video_frames
         sentences = asyncio.Queue(maxsize=2)
         pcm = asyncio.Queue(maxsize=4)
 
@@ -302,27 +336,29 @@ class Session:
 
         try:
             trace.mark("render.start")
-            url = URL(self.settings.direct_render_url).update_query(reply="1")
             async with asyncio.TaskGroup() as group:
                 group.create_task(self.providers.queue_reply_sentences(text, trace, sentences))
                 group.create_task(synthesize())
-                group.create_task(stream.exchange(self.providers.http, url,
-                                                  resample_reply(pcm, self.settings.tts_sample_rate), finish=True))
-            trace.mark("render.end", frames=stream.received)
-            await stream.play_to_end()
+                group.create_task(reply.enqueue(resample_reply(pcm, self.settings.tts_sample_rate)))
+                group.create_task(stream.play_to_end(reply))
             sent = {event["stage"] for event in trace.events}
             if not {"media.audio_first_frame", "media.video_first_frame"} <= sent:
                 raise ProviderError("media_sender_inactive")
-            trace.mark("media.end", held_video_frames=stream.held_video_frames)
+            trace.mark("media.end", held_video_frames=stream.held_video_frames - held_video_frames)
         finally:
-            stream.trace = None
-            stream.pairs.clear()
+            stream.stop_reply(reply)
 
-    async def process(self, turn, *, auto_endpoint=False):
+    async def process(self, turn, *, auto_endpoint=False, previous=None):
         """从识别到媒体回传运行一轮，并持久化最终诊断。"""
         trace = turn.trace
         stage = "asr"
         try:
+            # 新轮已经可以接收 FunASR 结果，生成回复前等旧轮释放媒体资源。
+            if previous is not None:
+                await asyncio.gather(previous, return_exceptions=True)
+            if self.closed or self.turn is not turn:
+                raise asyncio.CancelledError
+            turn.running = True
             async with asyncio.timeout(150):
                 trace.mark("media.rtp_start", streams=await self.rtp_snapshot())
                 if turn.transcript is not None:
@@ -359,6 +395,8 @@ class Session:
 
                     # 把 TTS 接收中的 PCM 加入播放缓冲，允许尚未接收完就开始回传
                     def receive_pcm(data):
+                        if self.turn is not turn:
+                            return
                         # 播放轨读取同一个缓冲区，后续 PCM 可以边合成边追加。
                         pending.extend(data)
                         enough_pcm = sentence_streaming or len(pending) >= self.settings.tts_sample_rate * 24 // 100
@@ -421,6 +459,7 @@ class Session:
             trace.mark("failure", at=stage, error=reason)
             LOG.warning("Turn %s failed at %s (%s)", trace.identifier, stage, reason)
         finally:
+            turn.running = False
             self.playback = None
             try:
                 trace.mark("media.rtp", ice=self.pc.iceConnectionState, streams=await self.rtp_snapshot())
@@ -438,9 +477,11 @@ class Session:
             self.turn.end("session_closed")
         if self.capture and not self.capture.done():
             self.capture.cancel()
-        if self.busy and self.turn.trace.status not in ("complete", "failed", "cancelled"):
+        if self.busy and self.turn.running:
             self.job.cancel()
-        await asyncio.gather(*(task for task in (self.capture, self.job) if task),
+        if self.render_task is not None:
+            self.render_task.cancel()
+        await asyncio.gather(*(task for task in (self.capture, self.job, self.render_task) if task),
                              return_exceptions=True)
         if self.asr_task:
             self.end_asr_input()

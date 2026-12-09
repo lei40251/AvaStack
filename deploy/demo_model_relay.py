@@ -28,7 +28,13 @@ async def forward(reader, writer, host, port):
 
 
 async def main():
-    targets = [(29605, "funasr", 10095), (29606, "melotts", 50000), (29607, "qwen", 8000)]
+    targets = [
+        (29605, "funasr", 10095),
+        (29606, "melotts", 50000),
+        (29607, "qwen", 8000),
+        (29608, "mosstts", 50000),
+        (29609, "kokoro", 50000),
+    ]
     servers = [
         await asyncio.start_server(partial(forward, host=host, port=port), "0.0.0.0", local)
         for local, host, port in targets

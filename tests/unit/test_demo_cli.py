@@ -42,7 +42,7 @@ class DemoCliTests(unittest.TestCase):
                     patch.object(demo, "check", return_value=True), patch.object(demo, "run") as run:
                 self.assertEqual(demo.main(argv), 0)
                 command = run.call_args.args[0]
-                self.assertEqual(command[-3:], list(demo.ENTRIES))
+                self.assertEqual(command[-len(demo.MODEL_SERVICES):], list(demo.MODEL_SERVICES))
                 self.assertIn("--no-build", command)
                 self.assertEqual(command[command.index("--pull") + 1], "never")
                 self.assertNotIn("--build", command)

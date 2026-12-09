@@ -1,15 +1,79 @@
 import asyncio
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 from aiohttp import ClientSession, WSMsgType, web
 from aiohttp.test_utils import TestServer
 
+from studio.media import StudioTrack
 from studio.providers import Providers
 from studio.session import Session
 
 
 class AsrStreamTests(unittest.IsolatedAsyncioTestCase):
+    async def test_online_segment_interrupts_playback_and_submits_full_text_once(self):
+        submitted = asyncio.Queue()
+        pending = asyncio.Event()
+        entered_tts = asyncio.Event()
+
+        async def reply(text, trace):
+            submitted.put_nowait(text)
+            return text
+
+        async def synthesize(text, trace, on_pcm):
+            if text == "先讲一个故事":
+                on_pcm(b"\x01\x01" * 22050)
+                entered_tts.set()
+            await pending.wait()
+
+        with TemporaryDirectory() as directory:
+            settings = SimpleNamespace(rtc_diagnostics=False, asr_session_streaming=True,
+                                       data_dir=Path(directory), render_url="", demo_mode_picker=True,
+                                       tts_sentence_streaming=False, tts_sample_rate=22050)
+            video = SimpleNamespace(frames=[object()])
+            pc = SimpleNamespace(getStats=AsyncMock(return_value={}), close=AsyncMock(),
+                                 iceConnectionState="connected")
+            providers = SimpleNamespace(reply=reply, synthesize=synthesize, render=AsyncMock(return_value=video))
+            session = Session(pc, providers, settings, auto=True)
+            self.addAsyncCleanup(session.close)
+            audio = StudioTrack(session, "audio")
+
+            async with asyncio.timeout(5):
+                session.on_asr_segment({"index": 0, "slice_type": 2, "text": "先讲一个故事"})
+                self.assertEqual(await submitted.get(), "先讲一个故事")
+                await entered_tts.wait()
+                old_turn, old_job = session.turn, session.job
+                await asyncio.sleep(max(0, session.playback.starts - asyncio.get_running_loop().time()))
+                self.assertTrue(bytes((await audio.recv()).planes[0]).strip(b"\0"))
+
+                session.on_asr_segment({"index": 1, "slice_type": 0, "text": " "})
+                self.assertIs(session.turn, old_turn)
+                self.assertIsNotNone(session.playback)
+
+                session.on_asr_segment({"index": 1, "slice_type": 0, "text": "等一下"})
+                new_turn = session.turn
+                self.assertIsNot(new_turn, old_turn)
+                self.assertTrue(new_turn.recording)
+                self.assertIsNone(session.playback)
+                self.assertFalse(bytes((await audio.recv()).planes[0]).strip(b"\0"))
+                self.assertTrue(submitted.empty())
+
+                session.on_asr_segment({"index": 0, "slice_type": 2, "text": "旧结果"})
+                session.on_asr_segment({"index": 1, "slice_type": 1, "text": "帮我"})
+                final = {"index": 1, "slice_type": 2, "text": "等一下，帮我查明天"}
+                session.on_asr_segment(final)
+                session.on_asr_segment(final)
+                self.assertEqual(await submitted.get(), final["text"])
+                self.assertEqual(new_turn.trace.asr_preview, final["text"])
+                self.assertTrue(submitted.empty())
+                self.assertTrue(old_job.cancelled())
+                self.assertEqual(old_turn.trace.status, "cancelled")
+                self.assertIn("reply.interrupted", [event["stage"] for event in old_turn.trace.events])
+                await session.close()
+
     async def test_connect_failure_marks_capture_ended(self):
         async def unavailable(*_):
             raise RuntimeError("FunASR unavailable")
