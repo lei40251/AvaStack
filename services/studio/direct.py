@@ -21,8 +21,10 @@ PLAYOUT_LEAD_SLOTS = 4
 # 渲染窗口需要 6 个时隙，另留 2 个时隙让输入和推理并行。
 DIRECT_PENDING = 8
 # 预留浏览器上行抖动及本机编码竞争的余量，音频和口型共用此延迟。
-DIRECT_LEAD_SLOTS = 12
+DIRECT_LEAD_SLOTS = 14
 MAX_DIRECT_PAIRS = MAX_PLAYOUT_PAIRS + DIRECT_LEAD_SLOTS
+INPUT_GAP_SECONDS = 0.16
+PAIR_SECONDS = 0.04
 
 
 @dataclass
@@ -37,6 +39,7 @@ class DirectStream:
     held_video_frames: int = 0
     longest_video_hold: int = 0
     late_video_frames: int = 0
+    idle_input_pairs: int = 0
     state: str = "waiting"
     video_delay: float = 0
 
@@ -58,21 +61,37 @@ class DirectStream:
     async def run(self, http, url, track, resampler):
         render_queue = asyncio.Queue(maxsize=2)
 
+        def enqueue(pcm):
+            slot = self.publish_audio(pcm)
+            if slot is None:
+                return
+            if render_queue.full():
+                render_queue.get_nowait()
+                self.dropped += 1
+            render_queue.put_nowait((pcm, None, False, slot))
+
         async def capture():
+            clock = asyncio.get_running_loop()
             pending = bytearray()
+            deadline = clock.time() + INPUT_GAP_SECONDS
             while True:
-                for frame in resampler.resample(await track.recv()):
+                try:
+                    async with asyncio.timeout_at(deadline):
+                        source = await track.recv()
+                except TimeoutError:
+                    # 上行暂时无音频也继续驱动原头像，收到 PCM 后恢复直驱。
+                    enqueue(bytes(pending).ljust(2 * PCM_CHUNK, b"\0"))
+                    pending.clear()
+                    self.idle_input_pairs += 1
+                    deadline = max(deadline + PAIR_SECONDS, clock.time() + PAIR_SECONDS / 2)
+                    continue
+                deadline = clock.time() + INPUT_GAP_SECONDS
+                for frame in resampler.resample(source):
                     pending.extend(bytes(frame.planes[0])[:frame.samples * 2])
                     while len(pending) >= 2 * PCM_CHUNK:
                         pcm = bytes(pending[:2 * PCM_CHUNK])
                         del pending[:2 * PCM_CHUNK]
-                        slot = self.publish_audio(pcm)
-                        if slot is None:
-                            continue
-                        if render_queue.full():
-                            render_queue.get_nowait()
-                            self.dropped += 1
-                        render_queue.put_nowait((pcm, None, False, slot))
+                        enqueue(pcm)
 
         async def render_input():
             while True:

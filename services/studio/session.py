@@ -175,6 +175,9 @@ class Session:
             self.direct.state = "failed"
             LOG.warning("Direct Renderer stream for session %s ended: %s", self.id, error)
         finally:
+            LOG.info("Direct session %s ended: pairs=%d held=%d longest_hold=%d idle_input=%d",
+                     self.id, self.direct.received, self.direct.held_video_frames,
+                     self.direct.longest_video_hold, self.direct.idle_input_pairs)
             self.direct.pairs.clear()
             self.capture_ended = True
             if self.direct.state != "failed":

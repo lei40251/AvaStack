@@ -218,7 +218,8 @@ def create_app(settings):
                                       "buffered_pairs": len(stream.pairs), "dropped_pairs": stream.dropped,
                                       "held_video_frames": stream.held_video_frames,
                                       "longest_video_hold": stream.longest_video_hold,
-                                      "late_video_frames": stream.late_video_frames})
+                                      "late_video_frames": stream.late_video_frames,
+                                      "idle_input_pairs": stream.idle_input_pairs})
         turn = session.turn
         view = turn.trace.snapshot(live=True) if turn else {}
         if session.echo is not None:
