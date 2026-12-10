@@ -15,8 +15,9 @@ import aiohttp
 import av
 from aiohttp import web
 from aiortc import RTCConfiguration, RTCIceServer, RTCPeerConnection, RTCRtpSender, RTCSessionDescription
+from yarl import URL
 
-from .config import Settings
+from .config import AVATAR_UPLOAD_MAX, Settings
 from .direct import RATE
 from .rtc.codec_policy import configure_audio_senders
 from .rtc.opus_receive import configure_audio_receivers
@@ -35,6 +36,7 @@ def create_app(settings):
     sessions = {}
     capture_writers = weakref.WeakValueDictionary()
     tts_providers = {}
+    avatar_upload_lock = asyncio.Lock()
     tts_settings = {"melo": settings}
     if settings.tts_moss_url:
         tts_settings["moss"] = replace(settings, tts_url=settings.tts_moss_url,
@@ -78,6 +80,43 @@ def create_app(settings):
         except KeyError:
             raise web.HTTPNotFound(text="会话已结束") from None
 
+    async def renderer_avatars(method="GET", *, data=None, content_type=None):
+        if not settings.direct_render_url:
+            raise web.HTTPNotFound(text="头像库未启用")
+        source = URL(settings.direct_render_url)
+        url = source.with_scheme("https" if source.scheme == "wss" else "http").with_name("avatars")
+        headers = {"Content-Type": content_type} if content_type else None
+        timeout = aiohttp.ClientTimeout(total=330 if method == "POST" else 3)
+        try:
+            async with tts_providers["melo"].http.request(method, url, data=data, headers=headers,
+                                                        timeout=timeout, allow_redirects=False) as response:
+                if response.status >= 400:
+                    if response.status in (400, 404, 409, 413, 415, 503):
+                        return web.Response(status=response.status, text=await response.text())
+                    raise web.HTTPBadGateway(text="Renderer 头像库暂时不可用")
+                return web.json_response(await response.json(), status=response.status)
+        except (aiohttp.ClientError, ValueError, TimeoutError) as error:
+            raise web.HTTPBadGateway(text="Renderer 头像库暂时不可用") from error
+
+    async def avatars(_):
+        return await renderer_avatars()
+
+    async def upload_avatar(request):
+        if not settings.direct_render_url:
+            raise web.HTTPNotFound(text="头像库未启用")
+        if request.content_type != "multipart/form-data":
+            raise web.HTTPUnsupportedMediaType(text="请使用文件上传表单")
+        if request.content_length is None:
+            raise web.HTTPLengthRequired()
+        if request.content_length >= AVATAR_UPLOAD_MAX:
+            raise web.HTTPRequestEntityTooLarge(max_size=AVATAR_UPLOAD_MAX, actual_size=request.content_length,
+                                               text="素材需小于 32 MB")
+        if avatar_upload_lock.locked():
+            raise web.HTTPConflict(text="正在制作另一个头像，请稍后重试")
+        async with avatar_upload_lock:
+            data = await request.clone(client_max_size=AVATAR_UPLOAD_MAX).read()
+            return await renderer_avatars("POST", data=data, content_type=request.headers["Content-Type"])
+
     # 校验 SDP 与扩展参数，创建受并发数限制的连接并完成媒体策略安装和 Answer
     async def offer(request):
         body = await request.json()
@@ -92,6 +131,24 @@ def create_app(settings):
         engine = "melo" if direct else body.get("tts_engine", "melo")
         if not isinstance(engine, str) or engine not in tts_providers:
             raise web.HTTPBadRequest(text="语音引擎不可用")
+        providers = tts_providers[engine]
+        session_settings = providers.settings
+        avatar = body.get("avatar", "")
+        if not isinstance(avatar, str) or (avatar and not re.fullmatch(r"[0-9a-f]{32}", avatar)):
+            raise web.HTTPBadRequest(text="头像标识无效")
+        if avatar:
+            if not settings.direct_render_url or not (direct or settings.render_reply_streaming):
+                raise web.HTTPBadRequest(text="当前模式不支持选择头像")
+            result = await renderer_avatars()
+            if result.status != 200:
+                return result
+            catalog = json.loads(result.text)
+            if not isinstance(catalog, dict) or not isinstance(catalog.get("avatars"), list):
+                raise web.HTTPBadGateway(text="Renderer 返回了无效的头像列表")
+            if not any(isinstance(item, dict) and item.get("id") == avatar for item in catalog["avatars"]):
+                raise web.HTTPBadRequest(text="头像不存在，请刷新头像列表")
+            session_settings = replace(session_settings,
+                                       direct_render_url=str(URL(settings.direct_render_url).update_query(avatar=avatar)))
         try:
             uplink_loss = UplinkLoss.parse(body.get("uplink_loss"))
             repair_options = RepairOptions.parse(body.get("rtp_repair"))
@@ -101,8 +158,7 @@ def create_app(settings):
             raise web.HTTPServiceUnavailable(text="并发会话已满")
         ice = [RTCIceServer(**item) for item in settings.ice_servers("server", server=True)]
         pc = RTCPeerConnection(RTCConfiguration(iceServers=ice))
-        providers = tts_providers[engine]
-        session = Session(pc, providers, providers.settings, auto=body.get("auto") is True, direct=direct)
+        session = Session(pc, providers, session_settings, auto=body.get("auto") is True, direct=direct)
         sessions[session.id] = session
         rtc = session.rtc
         if rtc:
@@ -353,6 +409,8 @@ def create_app(settings):
     async def demo(_):
         return web.json_response({"mode_picker": bool(settings.demo_mode_picker and settings.direct_render_url
                                                       and (settings.render_reply_streaming or settings.render_url)),
+                                  "avatar_renderer": bool(settings.direct_render_url),
+                                  "avatar_reply": bool(settings.direct_render_url and settings.render_reply_streaming),
                                   "tts_engines": list(tts_settings)})
 
     # 返回当前 HTTP 服务的就绪信息，供容器健康检查使用
@@ -376,6 +434,7 @@ def create_app(settings):
         web.get("/", index), web.get("/client.js", client), web.get("/healthz", health),
         web.get(r"/samples/{mode:direct|conversation}.mp3", audio_sample),
         web.get("/api/demo", demo),
+        web.get("/api/avatars", avatars), web.post("/api/avatars", upload_avatar),
         web.get("/api/ice", ice), web.post("/api/rtc", offer),
         web.post("/api/sessions/{session}/start", start),
         web.post("/api/sessions/{session}/stop", stop),

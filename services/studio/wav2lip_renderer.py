@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import io
 import pickle
+import re
 import wave
 from audioop import rms
 from functools import lru_cache, partial
@@ -18,6 +19,8 @@ from aiohttp import WSMsgType, web
 from librosa.filters import mel as mel_filters
 from scipy import fft, signal
 
+from .avatar_assets import PHOTO_FORMATS, VIDEO_FORMATS, XAVATAR_DEFAULT_ROOT, create_avatar
+from .config import AVATAR_UPLOAD_MAX
 from .direct import MAX_MESSAGE, PAIR_HEADER, PCM_CHUNK, RATE
 
 LEFT = 3
@@ -26,6 +29,16 @@ BATCH_CHUNKS = 4
 WINDOW_CHUNKS = LEFT + BATCH_CHUNKS + RIGHT
 MEL_STARTS = (4, 8)
 IDLE_RMS = 32
+
+
+@lru_cache(maxsize=32)
+def mouth_weights(width, height):
+    """软化嘴部周围的过渡，保留原画里的眼睛、脸颊和脸部外缘。"""
+    y, x = np.ogrid[:height, :width]
+    distance = np.hypot((x / width - 0.5) / 0.44, (y / height - 0.73) / 0.23)
+    weight = np.clip((1 - distance) / 0.38, 0, 1).astype(np.float32)
+    weight = weight * weight * (3 - 2 * weight)
+    return weight, 1 - weight
 
 
 class Coordinates(pickle.Unpickler):
@@ -46,6 +59,9 @@ class Avatar:
         if not self.boxes or self.frames.keys() != self.faces.keys() or len(self.boxes) != len(self.frames):
             raise ValueError("Avatar frames, crops and coordinates must match")
         self.indices = sorted(self.frames)
+        height, width = self.frame(0)[0].shape[:2]
+        self.reply_size = width // 4 * 2, height // 4 * 2
+        self.direct_size = (max(2, width * 960 // (2 * height) * 2), 960) if height > 960 else None
 
     @staticmethod
     def image_paths(directory):
@@ -97,11 +113,8 @@ class Renderer:
         self.direct_first_frame = direct_first_frame
         self.mel = Mel()
         original = self.avatar.frame(0)[0]
-        height, width = original.shape[:2]
-        self.reply_size = width // 4 * 2, height // 4 * 2
-        self.direct_size = None
-        if height > 960:
-            self.direct_size = max(2, width * 960 // (2 * height) * 2), 960
+        self.reply_size = self.avatar.reply_size
+        self.direct_size = self.avatar.direct_size
         idle = cv2.resize(original, self.reply_size, interpolation=cv2.INTER_AREA)
         success, jpeg = cv2.imencode(".jpg", idle)
         if not success:
@@ -116,20 +129,25 @@ class Renderer:
         })
         self.render(self.model.create_infer_request(), self.prepare(0), bytes(WINDOW_CHUNKS * PCM_CHUNK))
 
-    def prepare(self, sequence, first=0):
-        frames = [self.avatar.frame(self.avatar.frame_index(sequence + i, first)) for i in range(2)]
+    def prepare(self, sequence, first=0, *, avatar=None):
+        avatar = avatar if avatar is not None else self.avatar
+        frames = [avatar.frame(avatar.frame_index(sequence + i, first)) for i in range(2)]
         return frames, np.stack([frame[2] for frame in frames])
 
-    def compose(self, request, batch, pcm):
+    def compose(self, request, batch, pcm, *, blend_mouth=False):
         frames, inputs = batch
         output = request.infer([self.mel(pcm), inputs], share_inputs=True)[0]
         images = np.clip(output.transpose(0, 2, 3, 1) * 255, 0, 255).astype(np.uint8)
         for image, (full, (y1, y2, x1, x2), _) in zip(images, frames, strict=True):
             canvas = full.copy()
-            canvas[y1:y2, x1:x2] = cv2.resize(image, (x2 - x1, y2 - y1))
+            size = (x2 - x1, y2 - y1)
+            face = cv2.resize(image, size)
+            if blend_mouth:
+                face = cv2.blendLinear(face, full[y1:y2, x1:x2], *mouth_weights(*size))
+            canvas[y1:y2, x1:x2] = face
             yield canvas
 
-    def render(self, request, batch, pcm, *, size=None, idle_frames=False):
+    def render(self, request, batch, pcm, *, size=None, idle_frames=False, blend_mouth=False):
         pictures = []
         if idle_frames:
             # 静音帧沿用同一头像序列，避免推理窗口残留的语音驱动待机口型。
@@ -138,11 +156,12 @@ class Renderer:
                       for start in (LEFT * PCM_CHUNK, (LEFT + 2) * PCM_CHUNK)]
             if any(voiced):
                 canvases = [rendered if use_lip else original for rendered, use_lip, original in
-                            zip(self.compose(request, batch, pcm), voiced, originals, strict=True)]
+                            zip(self.compose(request, batch, pcm, blend_mouth=blend_mouth),
+                                voiced, originals, strict=True)]
             else:
                 canvases = originals
         else:
-            canvases = self.compose(request, batch, pcm)
+            canvases = self.compose(request, batch, pcm, blend_mouth=blend_mouth)
         for canvas in canvases:
             if size is not None:
                 canvas = cv2.resize(canvas, size, interpolation=cv2.INTER_AREA)
@@ -200,7 +219,8 @@ class Renderer:
     async def idle(self, request):
         return web.Response(body=self.idle_jpeg, content_type="image/jpeg")
 
-    async def stream(self, request):
+    async def stream(self, request, *, avatar=None):
+        avatar = avatar if avatar is not None else self.avatar
         ws = web.WebSocketResponse(max_msg_size=PCM_CHUNK + 1, heartbeat=15)
         await ws.prepare(request)
         inference = self.model.create_infer_request()
@@ -208,9 +228,9 @@ class Renderer:
         sequence = 0
         prepared = asyncio.Queue(maxsize=4)
         reply = request.query.get("reply") == "1"
-        size = self.reply_size if reply else self.direct_size
-        first = 0 if reply else self.direct_first_frame
-        render = partial(self.render, size=size, idle_frames=True)
+        size = avatar.reply_size if reply else avatar.direct_size
+        first = self.direct_first_frame if not reply and avatar is self.avatar else 0
+        render = partial(self.render, size=size, idle_frames=True, blend_mouth=avatar is not self.avatar)
 
         async def emit(count):
             nonlocal sequence
@@ -226,7 +246,7 @@ class Renderer:
         async def prefetch():
             index = 0
             while True:
-                batch = await asyncio.to_thread(self.prepare, index, first)
+                batch = await asyncio.to_thread(self.prepare, index, first, avatar=avatar)
                 await prepared.put(batch)
                 index += 2
 
@@ -251,11 +271,87 @@ class Renderer:
         return ws
 
 
-def create_app(renderer):
+def create_app(renderer, avatar_library=None, *, xavatar_root=XAVATAR_DEFAULT_ROOT, xavatar_python=None):
     app = web.Application(client_max_size=1536 * 1024)
-    app.router.add_get("/stream", renderer.stream)
+    upload_lock = asyncio.Lock()
+
+    def list_avatars():
+        if avatar_library is None or not avatar_library.is_dir():
+            return []
+        result = []
+        for directory in avatar_library.iterdir():
+            marker = directory / "name.txt"
+            if re.fullmatch(r"[0-9a-f]{32}", directory.name) and marker.is_file():
+                result.append({"id": directory.name, "name": marker.read_text(encoding="utf-8")})
+        return sorted(result, key=lambda item: (item["name"].casefold(), item["id"]))
+
+    @lru_cache(maxsize=8)
+    def load_avatar(identifier):
+        return Avatar(avatar_library / identifier)
+
+    async def stream(request):
+        identifier = request.query.get("avatar")
+        if identifier is None:
+            return await renderer.stream(request)
+        if (avatar_library is None or not re.fullmatch(r"[0-9a-f]{32}", identifier)
+                or not (avatar_library / identifier / "name.txt").is_file()):
+            raise web.HTTPNotFound(text="头像不存在")
+        try:
+            avatar = await asyncio.to_thread(load_avatar, identifier)
+        except (OSError, ValueError, pickle.UnpicklingError) as error:
+            raise web.HTTPBadRequest(text="头像素材无法读取") from error
+        return await renderer.stream(request, avatar=avatar)
+
+    async def avatars(_):
+        return web.json_response({"avatars": await asyncio.to_thread(list_avatars),
+                                  "upload": avatar_library is not None})
+
+    async def upload(request):
+        if avatar_library is None:
+            raise web.HTTPNotFound(text="头像上传未启用")
+        if request.content_type != "multipart/form-data":
+            raise web.HTTPUnsupportedMediaType(text="请使用文件上传表单")
+        if request.content_length is None:
+            raise web.HTTPLengthRequired()
+        if request.content_length >= AVATAR_UPLOAD_MAX:
+            raise web.HTTPRequestEntityTooLarge(max_size=AVATAR_UPLOAD_MAX, actual_size=request.content_length,
+                                               text="素材需小于 32 MB")
+        if upload_lock.locked():
+            raise web.HTTPConflict(text="正在制作另一个头像，请稍后重试")
+        async with upload_lock:
+            if len(await asyncio.to_thread(list_avatars)) >= 20:
+                raise web.HTTPConflict(text="头像库已达到 20 个上限")
+            # multipart 解析由 aiohttp 写入临时文件；克隆请求的文件由此处理器关闭。
+            request = request.clone(client_max_size=AVATAR_UPLOAD_MAX)
+            try:
+                form = await request.post()
+            except ValueError as error:
+                raise web.HTTPBadRequest(text="无法读取上传表单") from error
+            try:
+                name, media = form.get("name", ""), form.get("media")
+                if not isinstance(name, str) or not 1 <= len(name.strip()) <= 40 or not name.strip().isprintable():
+                    raise web.HTTPBadRequest(text="请输入 1 到 40 个可显示字符作为头像名称")
+                suffix = Path(media.filename).suffix.lower() if isinstance(media, web.FileField) else ""
+                if suffix not in PHOTO_FORMATS and suffix not in VIDEO_FORMATS:
+                    raise web.HTTPUnsupportedMediaType(text="请上传 JPG、PNG、MP4、MOV 或 WebM")
+                data = await asyncio.to_thread(media.file.read)
+                avatar = await asyncio.to_thread(create_avatar, avatar_library, name.strip(), data, suffix,
+                                                 xavatar_root=xavatar_root, python=xavatar_python, validate=Avatar)
+            except ValueError as error:
+                raise web.HTTPBadRequest(text=str(error)) from error
+            except ImportError as error:
+                raise web.HTTPServiceUnavailable(text=str(error)) from error
+            finally:
+                for _, field in form.items():
+                    if isinstance(field, web.FileField):
+                        field.file.close()
+        return web.json_response(avatar, status=201)
+
+    app.router.add_get("/stream", stream)
     app.router.add_post("/render", renderer.batch)
     app.router.add_get("/idle", renderer.idle)
+    app.router.add_get("/avatars", avatars)
+    app.router.add_post("/avatars", upload)
     return app
 
 
@@ -266,6 +362,13 @@ if __name__ == "__main__":
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=29501)
     parser.add_argument("--direct-first-frame", type=int, default=0)
+    parser.add_argument("--avatar-library", type=Path, default=Path("state/renderer-avatars"),
+                        help="directory for avatars created in the Studio Demo")
+    parser.add_argument("--xavatar-root", type=Path, default=XAVATAR_DEFAULT_ROOT,
+                        help="xavatar checkout containing avatars/wav2lip/genavatar_ext.py")
+    parser.add_argument("--xavatar-python", type=Path,
+                        help="Python executable with xavatar generation dependencies (defaults to current Python)")
     args = parser.parse_args()
     renderer = Renderer(args.model, args.avatar, direct_first_frame=args.direct_first_frame)
-    web.run_app(create_app(renderer), host=args.host, port=args.port)
+    web.run_app(create_app(renderer, args.avatar_library, xavatar_root=args.xavatar_root,
+                           xavatar_python=args.xavatar_python), host=args.host, port=args.port)

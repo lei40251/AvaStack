@@ -34,6 +34,12 @@ python -m studio
 
 启动 Studio 前，设置 `STUDIO_PORT=29500`、`STUDIO_DEMO_MODE_PICKER=1`、`STUDIO_ASR_SESSION_STREAMING=1`、`STUDIO_DIRECT_RENDER_URL=ws://127.0.0.1:29521/stream`。配置原生进程可达的 `ASR_URL`、`LLM_BASE_URL`、`LLM_MODEL`、`TTS_URL` 和可写的 `STUDIO_DATA_DIR`。MeloTTS 使用 `TTS_SPEAKER=ZH`、`TTS_SAMPLE_RATE=22050`。Compose 转发可用于 `STUDIO_TTS_MOSS_URL=http://127.0.0.1:29608` 和 `STUDIO_TTS_KOKORO_URL=http://127.0.0.1:29609`。
 
+Demo 的「头像」区可从单人正面 JPG、PNG、MP4、MOV 或 WebM 制作头像。照片和视频均调用 xavatar 原有的 `avatars.wav2lip.genavatar_ext`，使用 S3FD 生成人脸裁图。默认使用同级的 `xavatar` 仓库，可通过 `--xavatar-root` 指定其他路径。头像制作需要 PyTorch、OpenCV、Pillow、tqdm 和 S3FD 权重。可通过 `--xavatar-python` 指定独立的 xavatar Python 环境；Renderer 仍需 Pillow 来校正上传照片的方向。
+
+文件需小于 32 MB，视频最长 10 秒。视频按 25 fps 处理，CPU 制作可能需要几分钟。生成的头像保存在 Renderer 主机的 `state/renderer-avatars`，可通过 `--avatar-library` 指定持久化目录。头像库最多保存 20 个新头像。
+
+下拉框在连接前选择。新头像制作成功后自动选中，可用于原声直驱和流式对话。当前会话要换头像时，先断开再连接。默认头像和新头像共用启动时加载的 INT8 模型。
+
 用 [Studio 健康检查](http://127.0.0.1:29500/healthz) 确认 HTTP 入口，再用示例录音确认完整媒体链路。
 
 ## 正式部署

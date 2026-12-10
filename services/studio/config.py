@@ -8,6 +8,8 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+AVATAR_UPLOAD_MAX = 32 * 1024 * 1024
+
 
 # 不可变运行设置；字段由 load 统一解析，避免各会话自行读取环境变量
 @dataclass(frozen=True)

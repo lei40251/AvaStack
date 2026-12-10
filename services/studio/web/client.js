@@ -36,6 +36,11 @@ const modeIntro = el("mode-intro");
 const conversationIntro = modeIntro.textContent;
 const modeButtons = document.querySelectorAll("[data-mode-btn]");
 const ttsOptions = el("tts-options");
+const avatarPanel = el("avatar-panel");
+const avatarSelect = el("avatar-select");
+const avatarForm = el("avatar-form");
+let avatarLibraryReady = false;
+let avatarUploadBusy = false;
 const availableTts = new Set(demo.tts_engines ?? ["melo"]);
 for (const input of ttsOptions.querySelectorAll("input")) {
     input.closest("label").hidden = !availableTts.has(input.value);
@@ -63,11 +68,57 @@ function showMode() {
     el("video").muted = !avatar;
     el("audio").hidden = avatar;
     ttsOptions.hidden = direct || availableTts.size < 2;
+    syncAvatarControls();
     for (const section of document.querySelectorAll("[data-conversation]")) section.hidden = direct;
     syncModeButtons();
 }
 
+function syncAvatarControls() {
+    avatarPanel.hidden = !avatarLibraryReady || !(direct || demo.avatar_reply);
+    avatarSelect.disabled = mode.disabled || avatarUploadBusy;
+    el("avatar-fields").disabled = mode.disabled || avatarUploadBusy;
+}
+
+async function loadAvatars() {
+    if (!demo.avatar_renderer) return;
+    try {
+        const catalog = await request("/api/avatars");
+        for (const {id, name} of catalog.avatars) avatarSelect.add(new Option(name, id));
+        el("avatar-upload").hidden = !catalog.upload;
+        avatarLibraryReady = true;
+        syncAvatarControls();
+    } catch {
+        // 模拟或旧版 Renderer 可以继续使用默认头像。
+    }
+}
+
+avatarForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (mode.disabled || avatarUploadBusy) return;
+    const data = new FormData(avatarForm);
+    const message = el("avatar-status");
+    avatarUploadBusy = true;
+    el("connect").disabled = el("sample-input").disabled = true;
+    syncAvatarControls();
+    message.textContent = "正在制作头像…";
+    try {
+        const response = await fetch(avatarForm.action, {method: "POST", body: data});
+        if (!response.ok) throw new Error(await response.text());
+        const {id, name} = await response.json();
+        avatarSelect.add(new Option(name, id, false, true));
+        avatarForm.reset();
+        message.textContent = `已制作并选中「${name}」。`;
+    } catch (error) {
+        message.textContent = `制作失败。${error.message}`;
+    } finally {
+        avatarUploadBusy = false;
+        el("connect").disabled = el("sample-input").disabled = false;
+        syncAvatarControls();
+    }
+});
+
 showMode();
+void loadAvatars();
 mode.addEventListener("change", () => {
     direct = mode.value === "direct";
     showMode();
@@ -327,6 +378,7 @@ async function disconnect() {
     el("sample-input").disabled = false;
     mode.disabled = false;
     syncModeButtons();
+    syncAvatarControls();
     el("disconnect").disabled = true;
     el("uplink-loss-controls").disabled = false
     ttsOptions.disabled = false;
@@ -339,10 +391,12 @@ async function disconnect() {
 
 // 麦克风和示例录音共用同一个 WebRTC 信令和音轨入口。
 async function connect(sampleMode) {
+    if (avatarUploadBusy) return;
     el("connect").disabled = true;
     el("sample-input").disabled = true;
     mode.disabled = true;
     syncModeButtons();
+    syncAvatarControls();
     el("uplink-loss-controls").disabled = true
     ttsOptions.disabled = true;
     previousReports.clear();
@@ -448,7 +502,8 @@ async function connect(sampleMode) {
         const rtpRepair = {video_fec: repairMode, audio_red: repairMode !== "off", twcc: repairMode !== "off"}
         const answer = await request("/api/rtc", "POST", {type, sdp,
             mode: direct ? "direct" : "conversation", auto: !direct, uplink_loss: uplinkLoss, rtp_repair: rtpRepair,
-            tts_engine: ttsOptions.querySelector(":checked").value})
+            tts_engine: ttsOptions.querySelector(":checked").value,
+            avatar: avatarPanel.hidden ? "" : avatarSelect.value})
         session = answer.session;
         remember(session);
         showCaptureSessions()

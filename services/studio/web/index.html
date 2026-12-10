@@ -261,6 +261,18 @@
     }
     .settings-panel, .transcript-panel > .panel-title { flex: none; }
     .settings-panel > section { display: grid; gap: .65rem; }
+    .avatar-fields { display: grid; gap: .45rem; min-width: 0; }
+    .avatar-fields input { width: 100%; min-width: 0; font: inherit; }
+    .avatar-fields input[type="text"] {
+      padding: .42rem .55rem;
+      color: var(--text);
+      background: var(--input-bg);
+      border: 1px solid var(--border-strong);
+      border-radius: .5rem;
+    }
+    .avatar-fields label, .avatar-help { margin: 0; color: var(--text-secondary); font-size: .82rem; }
+    .avatar-upload summary { cursor: pointer; }
+    .avatar-upload form { margin-block-start: .55rem; }
 
     .panel-title {
       display: flex;
@@ -793,6 +805,32 @@
       </section>
 
       <div class="panel settings-panel">
+        <section id="avatar-panel" aria-labelledby="avatar-title" hidden>
+          <h2 id="avatar-title" class="panel-title">头像</h2>
+          <div class="avatar-fields">
+            <label for="avatar-select">会话头像</label>
+            <select id="avatar-select" aria-describedby="avatar-select-help">
+              <option value="">默认头像</option>
+            </select>
+            <p id="avatar-select-help" class="avatar-help">选择后连接，通话中切换需要先断开。</p>
+          </div>
+          <details id="avatar-upload" class="avatar-upload" hidden>
+            <summary>从照片或视频制作头像</summary>
+            <form id="avatar-form" action="/api/avatars" method="post" enctype="multipart/form-data" aria-labelledby="avatar-title">
+              <fieldset id="avatar-fields" class="avatar-fields">
+                <legend class="sr-only">新头像素材</legend>
+                <label for="avatar-name">头像名称（必填）</label>
+                <input id="avatar-name" name="name" type="text" maxlength="40" required>
+                <label for="avatar-file">单人正面照片或视频（必填）</label>
+                <input id="avatar-file" name="media" type="file" accept=".jpg,.jpeg,.png,.mp4,.mov,.webm" aria-describedby="avatar-upload-help" required>
+                <p id="avatar-upload-help" class="avatar-help">JPG、PNG、MP4、MOV 或 WebM，小于 32 MB，视频最长 10 秒。</p>
+                <button class="btn" type="submit">制作头像</button>
+              </fieldset>
+            </form>
+          </details>
+          <p id="avatar-status" class="avatar-help" role="status"></p>
+        </section>
+
         <fieldset id="tts-options" hidden>
           <legend class="panel-title">语音引擎</legend>
           <div class="tts-options">
