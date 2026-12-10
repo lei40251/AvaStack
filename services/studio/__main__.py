@@ -220,7 +220,11 @@ def create_app(settings):
                 except (aiohttp.ClientError, TimeoutError, av.FFmpegError, ProviderError) as error:
                     logging.getLogger(__name__).warning("Idle avatar unavailable: %s", error)
             audio_rate = RATE if direct or session.reply_stream else session.settings.tts_sample_rate
-            pc.addTrack(StudioTrack(session, "audio", audio_rate, gain=1.26 if settings.demo_mode_picker else 1.0))
+            gain = 1.26 if settings.demo_mode_picker else 1.0
+            if settings.demo_mode_picker and not direct and engine == "melo":
+                # 补偿 MeloTTS 约 12 dB 的电平差，峰值仍由音轨限制。
+                gain *= 4.0
+            pc.addTrack(StudioTrack(session, "audio", audio_rate, gain=gain))
             pc.addTrack(StudioTrack(session, "video"))
             if not direct:
                 video = next(item for item in pc.getTransceivers() if item.kind == "video")
