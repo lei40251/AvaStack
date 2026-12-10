@@ -207,9 +207,16 @@ def create_app(settings):
             offered = {item.kind for item in pc.getTransceivers() if item.mid is not None}
             if not {"audio", "video"} <= offered:
                 raise web.HTTPBadRequest(text="需要音频和视频轨")
-            if not direct and settings.demo_mode_picker and settings.render_url:
+            idle_url = None
+            if avatar:
+                stream_url = URL(session_settings.direct_render_url)
+                scheme = "https" if stream_url.scheme == "wss" else "http"
+                idle_url = stream_url.with_scheme(scheme).with_name("idle").with_query(stream_url.query)
+                if not direct:
+                    idle_url = idle_url.update_query(reply="1")
+            if idle_url or (not direct and settings.demo_mode_picker and settings.render_url):
                 try:
-                    session.idle_video = await session.providers.idle_video()
+                    session.idle_video = await providers.idle_video(idle_url)
                 except (aiohttp.ClientError, TimeoutError, av.FFmpegError, ProviderError) as error:
                     logging.getLogger(__name__).warning("Idle avatar unavailable: %s", error)
             audio_rate = RATE if direct or session.reply_stream else session.settings.tts_sample_rate

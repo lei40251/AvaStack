@@ -270,15 +270,16 @@ class Providers:
                     self.tts_cache.popitem(last=False)
             return pcm
 
-    # 将 PCM 包装为 WAV 发送给渲染服务，再解码返回的视频
-    async def idle_video(self):
-        async with self.http.get(self.settings.render_url + "/idle",
+    # 读取会话待机画面，供首个流式渲染结果到达前使用。
+    async def idle_video(self, url=None):
+        async with self.http.get(url or self.settings.render_url + "/idle",
                                  timeout=aiohttp.ClientTimeout(total=2)) as response:
             response.raise_for_status()
             data = await response.read()
         video = await asyncio.to_thread(decode_video, data, native_size=True)
         return video.frames[0]
 
+    # 将 PCM 包装为 WAV 发送给渲染服务，再解码返回的视频。
     async def render(self, pcm, trace):
         if not self.settings.render_url:
             trace.mark("render.demo_video")

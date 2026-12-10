@@ -88,6 +88,17 @@ class Avatar:
         turn, offset = divmod(sequence, len(self.indices) - first)
         return len(self.indices) - 1 - offset if turn % 2 else first + offset
 
+    @lru_cache(maxsize=16)
+    def encode_idle(self, reply):
+        frame = self.frame(0)[0]
+        size = self.reply_size if reply else self.direct_size
+        if size is not None:
+            frame = cv2.resize(frame, size, interpolation=cv2.INTER_AREA)
+        success, jpeg = cv2.imencode(".jpg", frame)
+        if not success:
+            raise ValueError("Cannot encode idle avatar")
+        return jpeg.tobytes()
+
 
 class Mel:
     def __init__(self):
@@ -113,14 +124,9 @@ class Renderer:
             raise ValueError("Direct motion start is outside the avatar frames")
         self.direct_first_frame = direct_first_frame
         self.mel = Mel()
-        original = self.avatar.frame(0)[0]
         self.reply_size = self.avatar.reply_size
         self.direct_size = self.avatar.direct_size
-        idle = cv2.resize(original, self.reply_size, interpolation=cv2.INTER_AREA)
-        success, jpeg = cv2.imencode(".jpg", idle)
-        if not success:
-            raise ValueError("Cannot encode idle avatar")
-        self.idle_jpeg = jpeg.tobytes()
+        self.idle_jpeg = self.avatar.encode_idle(True)
         core = ov.Core()
         model = core.read_model(model_path)
         if [tuple(port.shape) for port in model.inputs] != [(2, 1, 80, 16), (2, 6, 256, 256)]:
@@ -290,18 +296,29 @@ def create_app(renderer, avatar_library=None, *, xavatar_root=XAVATAR_DEFAULT_RO
     def load_avatar(identifier):
         return Avatar(avatar_library / identifier)
 
-    async def stream(request):
-        identifier = request.query.get("avatar")
-        if identifier is None:
-            return await renderer.stream(request)
+    async def selected_avatar(identifier):
         if (avatar_library is None or not re.fullmatch(r"[0-9a-f]{32}", identifier)
                 or not (avatar_library / identifier / "name.txt").is_file()):
             raise web.HTTPNotFound(text="头像不存在")
         try:
-            avatar = await asyncio.to_thread(load_avatar, identifier)
+            return await asyncio.to_thread(load_avatar, identifier)
         except (OSError, ValueError, pickle.UnpicklingError) as error:
             raise web.HTTPBadRequest(text="头像素材无法读取") from error
+
+    async def stream(request):
+        identifier = request.query.get("avatar")
+        if identifier is None:
+            return await renderer.stream(request)
+        avatar = await selected_avatar(identifier)
         return await renderer.stream(request, avatar=avatar)
+
+    async def idle(request):
+        identifier = request.query.get("avatar")
+        if identifier is None:
+            return await renderer.idle(request)
+        avatar = await selected_avatar(identifier)
+        jpeg = await asyncio.to_thread(avatar.encode_idle, request.query.get("reply") == "1")
+        return web.Response(body=jpeg, content_type="image/jpeg")
 
     async def avatars(_):
         return web.json_response({"avatars": await asyncio.to_thread(list_avatars),
@@ -350,7 +367,7 @@ def create_app(renderer, avatar_library=None, *, xavatar_root=XAVATAR_DEFAULT_RO
 
     app.router.add_get("/stream", stream)
     app.router.add_post("/render", renderer.batch)
-    app.router.add_get("/idle", renderer.idle)
+    app.router.add_get("/idle", idle)
     app.router.add_get("/avatars", avatars)
     app.router.add_post("/avatars", upload)
     return app
