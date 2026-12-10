@@ -23,7 +23,9 @@
 
 下图从单轮开始收音展示 ASR 及后续三个处理分支。录音期间 ASR 已并行收音，完整连接与录音流程见 [外部调用时序](external-api.md#20-调用时序与参数来源)。
 
-#### 收音和 ASR（所有分支共用）
+#### 收音和逐轮 ASR
+
+下图描述逐轮识别。自动对话启用 `STUDIO_ASR_SESSION_STREAMING` 时，`Session.stream_input` 复用会话级 WebSocket，`on_asr_segment` 按分段开始、打断或提交一轮。原声直驱直接进入 `DirectStream`。
 
 ```mermaid
 %%{init: {"themeVariables":{"fontSize":"12px"},"sequence":{"useMaxWidth":true,"actorFontSize":12,"messageFontSize":12,"noteFontSize":12,"actorMargin":24,"width":110,"height":36,"messageMargin":22,"boxMargin":8,"noteMargin":8,"mirrorActors":true}}}%%
@@ -125,7 +127,7 @@ sequenceDiagram
 
 [静态 SVG 预览](diagrams/module-interfaces-3.svg)
 
-#### 已配置 Renderer（分句开关不生效）
+#### 批量 Renderer 的兼容播放路径
 
 ```mermaid
 %%{init: {"themeVariables":{"fontSize":"12px"},"sequence":{"useMaxWidth":true,"actorFontSize":12,"messageFontSize":12,"noteFontSize":12,"actorMargin":24,"width":110,"height":36,"messageMargin":22,"boxMargin":8,"noteMargin":8,"mirrorActors":true}}}%%
@@ -245,11 +247,13 @@ Settings 的 TTS 缓存默认关闭，Compose 可覆盖；缓存键是完整文�
 
 两个媒体轨独立调度，首视频帧可能先于首音频帧或反之，接口不保证首帧顺序。音频每秒 50 帧，视频每秒 25 帧；音频每帧样本数为 sample_rate // 50，视频时钟为 90000。等待期间发送静音/黑帧。普通模式累计约 120 ms PCM 后安排播放；分句模式收到首句 PCM 即安排。播放完成以音频为准，非循环视频结束后保持末帧。
 
-RENDER_URL 为空时首次解码内置 demo.mp4 并按会话复用；非空则等待整段回复、TTS 与 MP4 后播放，分句开关不生效。解码视频最多取约 15 秒加 2 帧。
+上述 `Playback` 用于兼容路径。`RENDER_URL` 为空时，首次解码内置 `demo.mp4` 并按会话复用；非空时，等待整段回复、TTS 与 MP4 后播放。
+
+配置 `STUDIO_DIRECT_RENDER_URL` 时，直驱使用 `DirectStream`。原声和口型按同一个 40 ms 时隙发送，首批音频的目标缓冲为 560 ms。上行暂时无音频时继续送静音，Renderer 断连后重连。对话启用 `STUDIO_RENDER_REPLY_STREAMING` 时使用 `ReplyStream`，按会话维持动态待机，逐句合成回复，首轮渲染缓冲目标约 320 ms。插话时清除待发送的旧回复。
 
 ## 6. 生命周期、错误与诊断
 
-成功路径通常为 recording → processing → playing → complete；分句播放可与 LLM/TTS 阶段重叠，processing 不代表所有生成已完成；失败为 failed，取消为 cancelled。单轮处理总超时 150 秒，包含录音和播放；ASR 发送任务消费到队列终止标记、发完剩余 PCM 后，另限 8 秒等终稿（包含发送结束 JSON）；HTTP 请求 total 超时为 75 秒；此值不表示 WebSocket 整个会话固定 75 秒，录音后的 WS 终稿与全轮仍按 8/150 秒边界控制。没有自动重试模型请求。
+成功路径通常为 recording → processing → playing → complete，失败为 failed，取消为 cancelled。分句播放可与 LLM/TTS 重叠。`Session.process` 的超时为 150 秒。逐轮 ASR 发送结束指令后最多等 8 秒，会话级 FunASR 在连接关闭时等待 3 秒。模型 HTTP 请求总超时为 75 秒。
 
 ProviderError 携带适配器原因，例如 asr_failed、asr_closed_before_final、asr_no_speech、llm_returned_error、llm_empty_response、tts_audio_too_long、tts_invalid_pcm、tts_no_speakable_text、render_video_too_large、render_invalid_fps、render_no_frames。其他异常记录类型名；轮次错误通过 trace 的 failure 事件暴露，不转换成创建会话接口的同步错误。
 
@@ -405,7 +409,7 @@ queue_reply_sentences 的切句参数是模块常量，不从调用者传入：�
 | 接口 | 参数来源、类型、范围 | 功能/返回/副作用 |
 | --- | --- | --- |
 | configure_audio_senders(pc, offer_sdp, settings, session_id, diagnostics=None) | pc:当前连接；offer_sdp:客户端 str；settings:Settings；session_id:Session.id 用于日志；diagnostics:writer或None | None；按 Offer useinbandfec 与配置包装 sender.send，满足条件才创建 Opus FEC 编码器；版本/编码器选项不生效会报错 |
-| configure_audio_receivers(pc, settings, diagnostics=None) | 同 pc/settings/writer | None；按开关给 Opus/PCMA 安装接收乱序与 FEC/PLC，必要时验证 libopus 并声明接收 FEC |
+| configure_audio_receivers(pc, settings, diagnostics=None, *, reorder_opus=False) | pc/settings/writer；直驱传 reorder_opus=true | 安装 Opus/PCMA 乱序与 FEC/PLC。直驱单独启用乱序缓冲时，FEC 协商仍由配置决定 |
 | configure_video_resilience(pc, offer_sdp, diagnostics=None) | 同连接、Offer、可选 writer | None；按协商处理视频反馈和 FIR，不凭开关伪造对端能力 |
 | UplinkLoss.parse(value) | rtc.uplink_loss，dict或None | 返回不可变配置；未知键、范围、类型不符合抛 ValueError，HTTP 转 400 |
 | RepairOptions.parse(value) | rtc.rtp_repair，dict或None | 返回不可变配置，严格布尔/枚举，失败 ValueError |

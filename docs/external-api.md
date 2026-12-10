@@ -200,6 +200,7 @@ async function stopTurn(session, request) {
 | 方法与路径 | 请求参数 | 成功响应 | 主要错误 |
 | --- | --- | --- | --- |
 | GET /healthz | 无 | {"ready":true}，只表示 HTTP 服务就绪 | 不验证整条模型链路 |
+| GET /api/demo | 无 | mode_picker、tts_engines | 403 Origin |
 | GET /api/ice | 无 | ICE 配置，见下文 | 403 Origin |
 | POST /api/rtc | JSON Offer，见下文 | session、type、sdp | 400 参数/缺音视频轨；503 会话满 |
 | POST /api/sessions/{session}/start | 无请求体 | 轮次快照，不带预览 | 404 会话结束；409 未连接麦克风或上一轮忙 |
@@ -282,11 +283,11 @@ iceServers 为数组；未配置 TURN_URL 时为空。iceTransportPolicy 仅在 
 
 真实 Renderer 为两个相邻视频帧分别提取 16 列 mel 特征，并等待 160 ms 的后续音频上下文，再按原序返回配对结果。实时验收可运行 `tests/integration/bench_wav2lip_direct.py <INT8 XML> <头像目录>`，它使用独立的临时 Studio、Renderer 与 WebRTC 客户端。
 
-直驱优先协商 H.264，也支持 VP8。Studio 把首组配对排入四个 40 ms 时隙之后，给后续 Renderer 回包留出余量。`STUDIO_DIRECT_VIDEO_DELAY_MS` 设置视频发送补偿，默认 55 ms，范围 0–80 ms。音频和视频的媒体时间戳仍来自同一个时隙。
+直驱优先协商 H.264，也支持 VP8。Studio 为新建直驱播放缓冲预留 14 个 40 ms 时隙，音频可先于对应口型进入缓冲。上行短时断续时补静音以维持动作，Renderer 断连时可自动重连。`STUDIO_DIRECT_VIDEO_DELAY_MS` 设置视频发送补偿，默认 55 ms，范围 0–80 ms。音视频仍使用同一媒体时隙。
 
 ### 2.4 状态、轮次与下载字段
 
-GET trace 始终附带：
+直驱 trace 返回 [直驱状态字段](trace-schema.md#直驱状态)，对话 trace 附带：
 
 | 字段 | 类型 | 含义 |
 | --- | --- | --- |
@@ -535,9 +536,9 @@ POST /api/sessions/0123456789abcdef0123456789abcdef/start
 - **重试**：409 后查询 capture；404 无文件时不要当作抓包仍在生成。取消下载会清理临时 ZIP
 - **实现**：`__main__.py:export_session`；包内字段详见诊断字典
 
-#### GET / 与 GET /client.js：加载自带网页
+#### Demo 页面与示例音频
 
-两者均无业务参数、无 Body，分别返回 web/index.html 和 web/client.js 的 FileResponse，不创建 session；MIME 由框架推断。它们不在 /api/ 下，代理认证仍可生效；业务 API 客户端不必加载它们。不存在文件/读取失败由框架响应。实现：`__main__.py:index/client`。
+`GET /` 与 `GET /client.js` 加载页面与脚本。`GET /samples/direct.mp3` 与 `GET /samples/conversation.mp3` 返回内置示例录音，不创建会话。`GET /api/demo` 返回模式切换是否启用以及可选 TTS 引擎 ID。
 
 ## 3. 替换或直接调用模型服务
 

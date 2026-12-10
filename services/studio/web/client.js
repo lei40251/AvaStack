@@ -271,6 +271,8 @@ async function refresh() {
             if (view.state === "failed" || view.state === "closed") status("Renderer 已断开，请重新连接");
             else if (view.state === "recovering") status("正在恢复口型渲染");
             else if (sampleEnded) status("示例录音输入结束");
+            else if (!sampleContext && !view.input_ready) status("正在准备麦克风");
+            else if (!sampleContext && view.pairs) status("原声直驱中，可以说话");
             else status(view.pairs ? "原声直驱中" : "等待 Renderer 首帧");
         } else if (view.capture_ended) status(sampleContext ? "示例录音输入已停止" : "麦克风已停止，请重新连接");
         else if (current.connectionState === "connected") {

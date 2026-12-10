@@ -18,6 +18,8 @@ MAX_PLAYOUT_PAIRS = 10
 MAX_MESSAGE = 1024 * 1024
 VIDEO_CATCHUP_SLOTS = 1
 PLAYOUT_LEAD_SLOTS = 4
+FIRST_REPLY_LEAD_SLOTS = 8
+REPLY_PLAYOUT_PAIRS = MAX_PLAYOUT_PAIRS + FIRST_REPLY_LEAD_SLOTS - PLAYOUT_LEAD_SLOTS
 # 渲染窗口需要 6 个时隙，另留 2 个时隙让输入和推理并行。
 DIRECT_PENDING = 8
 # 预留浏览器上行抖动及本机编码竞争的余量，音频和口型共用此延迟。
@@ -40,6 +42,7 @@ class DirectStream:
     longest_video_hold: int = 0
     late_video_frames: int = 0
     idle_input_pairs: int = 0
+    live_input_pairs: int = 0
     state: str = "waiting"
     video_delay: float = 0
 
@@ -83,6 +86,7 @@ class DirectStream:
                     enqueue(bytes(pending).ljust(2 * PCM_CHUNK, b"\0"))
                     pending.clear()
                     self.idle_input_pairs += 1
+                    self.live_input_pairs = 0
                     deadline = max(deadline + PAIR_SECONDS, clock.time() + PAIR_SECONDS / 2)
                     continue
                 deadline = clock.time() + INPUT_GAP_SECONDS
@@ -92,6 +96,7 @@ class DirectStream:
                         pcm = bytes(pending[:2 * PCM_CHUNK])
                         del pending[:2 * PCM_CHUNK]
                         enqueue(pcm)
+                        self.live_input_pairs += 1
 
         async def render_input():
             while True:
@@ -201,6 +206,7 @@ class ReplyStream(DirectStream):
 
     reply: RenderedReply | None = None
     tail: int | None = None
+    first_reply_started: bool = False
 
     async def audio(self):
         clock = asyncio.get_running_loop()
@@ -230,15 +236,16 @@ class ReplyStream(DirectStream):
         clock = asyncio.get_running_loop()
         if self.origin is None:
             self.origin = clock.time()
+        starts_reply = reply is not None and not ending and reply.tail is None
+        lead = PLAYOUT_LEAD_SLOTS if self.first_reply_started else FIRST_REPLY_LEAD_SLOTS
         while reply is None or self.reply is reply:
             current = int((clock.time() - self.origin) * 25)
-            if self.tail is None:
-                slot = current + PLAYOUT_LEAD_SLOTS
-            else:
-                slot = max(self.tail + 1, current + 1)
+            # 冷启动后即使待机已经耗掉余量，首句也要先留出足够的口型帧缓冲。
+            earliest = current + (lead if self.tail is None or starts_reply else 1)
+            slot = earliest if self.tail is None else max(self.tail + 1, earliest)
             while self.pairs and next(iter(self.pairs)) < current - 3:
                 self.pairs.popitem(last=False)
-            if slot <= current + PLAYOUT_LEAD_SLOTS + 1 and len(self.pairs) < MAX_PLAYOUT_PAIRS:
+            if slot <= current + FIRST_REPLY_LEAD_SLOTS + 1 and len(self.pairs) < REPLY_PLAYOUT_PAIRS:
                 break
             await asyncio.sleep(0.02)
         else:
@@ -248,7 +255,8 @@ class ReplyStream(DirectStream):
             reply.trace.mark("render.end", frames=reply.frames)
             reply.rendered.set()
             reply = None
-        if reply is not None and reply.tail is None:
+        if starts_reply:
+            self.first_reply_started = True
             reply.trace.mark("render.first_frame")
             reply.trace.mark("media.start")
             reply.trace.status = "playing"

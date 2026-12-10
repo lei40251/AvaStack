@@ -33,7 +33,7 @@ complete/failed/cancelled 不保证保存动作已经结束，保存位于 proce
 
 ## 2. 会话附加字段
 
-仅 GET trace 始终合并下列四项；无 turn 时整个响应只有这四项。
+对话模式的 GET trace 合并下列四项，无 turn 时不含轮次快照。会话级 FunASR 启用回声抑制时，还返回 `echo_suppressed_frames`。
 
 | 字段 | 类型/初始值 | 来源/意义/边界 |
 | --- | --- | --- |
@@ -41,6 +41,18 @@ complete/failed/cancelled 不保证保存动作已经结束，保存位于 proce
 | busy | boolean，初始 false | job is not None and not job.done()，包含录音和保存 |
 | capture_ended | boolean，初始 false | 音频 receive 任务 finally 改 true；attach 新任务时重置 false |
 | saved_turn | string/null，初始 null | 最近一次 trace.save 成功后设置；可能指上一轮，可能是 failed/cancelled 的轮次 |
+
+### 直驱状态
+
+直驱返回 `mode: "direct"` 和以下状态，按 40 ms 音画配对计数。重复画面按视频帧计数。
+
+| 字段 | 含义 |
+| --- | --- |
+| `state` | 渲染流状态，包括 `waiting`、`connecting`、`streaming`、`recovering`、`failed`、`closed` |
+| `pairs` / `buffered_pairs` | 已收到的渲染配对数 / 当前保留的时隙数 |
+| `dropped_pairs` / `late_video_frames` | 被丢弃的渲染配对数 / 已回传的迟到视频帧数 |
+| `held_video_frames` / `longest_video_hold` | 复用上一帧的次数 / 最长连续复用帧数 |
+| `idle_input_pairs` / `input_ready` | 上行间断时补入的音频配对数 / 是否已连续收到至少 3 组真实输入配对 |
 
 ## 3. 阶段与耗时字段
 

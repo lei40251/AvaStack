@@ -45,7 +45,7 @@
 
 ### 用途、地址和连接生命周期
 
-**功能**：Studio 通过 ASR_URL 获取在线预览和离线修正文稿。Demo 自动模式每个麦克风会话使用一条连接，其余模式逐轮连接。
+**功能**：Studio 通过 `ASR_URL` 获取在线预览和离线终稿。自动对话启用 `STUDIO_ASR_SESSION_STREAMING` 时按会话建连，收到离线分段再提交。其他对话按轮建连，原声直驱绕过 ASR。
 
 | 项目 | 当前约定/来源 |
 | --- | --- |
@@ -55,7 +55,7 @@
 | 单条接收消息上限 | Studio ws_connect 的 max_msg_size=256*1024 字节；不是全轮总量 |
 | 音频输入全轮上限 | Turn 限 480000 字节=15 秒 16k/mono/s16le，另有录音墙钟计时器 |
 | 发送聚合 | pending 至少 1920 字节即发送当前全部累计数据；末尾不足也发送，非固定每包恰好 1920 |
-| 结束等待 | 发送队列读到 None、发完剩余 PCM 后 deadline=当前单调时间+8 秒，再发送结束 JSON |
+| 结束等待 | 发送队列读到 None、发完剩余 PCM 后发送结束 JSON。逐轮识别等待 8 秒，会话级连接关闭时等待 3 秒 |
 | 正常关闭 | recognize 返回后 async with 关闭 WS；异常/取消会取消发送任务并关闭连接 |
 | 重试/心跳 | 适配器未实现业务自动重试、业务心跳或跨 WS 恢复；不能无限等待业务终稿 |
 
@@ -114,7 +114,7 @@
 | --- | --- | --- |
 | text | 期望 string；缺失/null/空字符串按空处理；无单独字符上限，受消息字节上限 | 模型识别文本；适配器 strip；在线段追加 partial，离线段追加 segments 并清掉 partial |
 | mode | string；消费 2pass-online / 2pass-offline；缺失不匹配任何段 | 服务端区分在线预览与离线修正；只有离线段最终进入 LLM |
-| wav_name | string，回显输入标识；可缺失 | Studio 不读取也不校验它；每轮独立 WS，不能依赖这个字段在单连接中多路复用 |
+| wav_name | string，回显输入标识，可缺失 | 逐轮连接发送轮次 ID，会话级连接发送会话 ID。Studio 不使用回显字段分轮 |
 | is_final | 约定 boolean；适配器按真值判断；缺失=false | 服务端认为当前结果为结束；仅在本地 stopping 已设置后参与终止判断 |
 | is_end | 可选 boolean，按真值 | 可用于允许最终在线模式结束；当前 C++ 响应通常没有该键，不能要求总有 |
 | error | 可选；非空/真值即失败 | Studio 的兼容失败分支，不保证当前 FunASR 对所有错误都输出结构化 error |
@@ -223,7 +223,13 @@ MeloTTS 集合为 {ZH}；MOSS 为 {ZH, MOSS_VOICE}，默认 Junhao；Kokoro 为 
 
 Melo 自身拒绝非有限样本、空输出或超过 15 秒的输出；MOSS 临时 WAV 必须 16 位、1或2声道，混为单声道后转 22050，限制 15 秒；Kokoro 内部 24000 Hz，限制 60 秒再重采样到 22050。服务约束和 Studio 接收约束同时生效，不以其中较宽的一个替代另一个。
 
-## 5. Renderer WAV 与 MP4
+## 5. Renderer
+
+### 实时 WebSocket
+
+Studio 连到 `/stream` 后发送 16 kHz 单声道 s16le PCM，每条二进制消息 640 字节（20 ms）。每条响应包含 4 字节大端序号（从 0 开始）、1280 字节原样 PCM 以及一张 JPEG。客户端发送文本 `end` 可刷出剩余完整配对，Renderer 返回文本 `done`。对话连接使用 `/stream?reply=1`。OpenVINO Renderer 的 `GET /idle` 返回待机 JPEG。
+
+### 兼容批量 WAV 与 MP4
 
 **功能**：将整轮合成语音与部署的人像生成口型视频；RENDER_URL 非空才启用。POST `{RENDER_URL}/render`，当前没有异步 job ID、进度查询、取消渲染或分段输出接口。
 

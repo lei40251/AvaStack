@@ -119,7 +119,7 @@ class StudioTrack(MediaStreamTrack):
         audio = self.kind == "audio"
         # 只移动视频发送时刻，音视频仍使用相同的媒体时隙。
         phase = stream.origin + (0 if audio else stream.video_delay)
-        catchup = 0 if audio else VIDEO_CATCHUP_SLOTS
+        catchup = int(self.session.direct is None) if audio else VIDEO_CATCHUP_SLOTS
         tick = max(self.direct_tick, int((now - phase) / interval) - catchup)
         await asyncio.sleep(max(0, phase + tick * interval - now))
         slot = tick // 2 if audio else tick

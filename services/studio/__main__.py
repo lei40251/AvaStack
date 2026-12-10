@@ -163,7 +163,8 @@ def create_app(settings):
                 video = next(item for item in pc.getTransceivers() if item.kind == "video")
                 video.setCodecPreferences(preferred)
             configure_audio_senders(pc, body["sdp"], settings, session.id, rtc)
-            configure_audio_receivers(pc, settings, rtc)
+            # 直驱即使未开启 FEC，也能跳过填充序号并保留紧接着的原声。
+            configure_audio_receivers(pc, settings, rtc, reorder_opus=direct)
             configure_video_resilience(pc, body["sdp"], rtc)
             extended = ExtendedMedia(pc, body["sdp"], repair_options, rtc)
             configure_uplink_loss(pc, uplink_loss, rtc)
@@ -219,7 +220,8 @@ def create_app(settings):
                                       "held_video_frames": stream.held_video_frames,
                                       "longest_video_hold": stream.longest_video_hold,
                                       "late_video_frames": stream.late_video_frames,
-                                      "idle_input_pairs": stream.idle_input_pairs})
+                                      "idle_input_pairs": stream.idle_input_pairs,
+                                      "input_ready": stream.live_input_pairs >= 3})
         turn = session.turn
         view = turn.trace.snapshot(live=True) if turn else {}
         if session.echo is not None:

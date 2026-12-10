@@ -258,7 +258,7 @@ class OpusFecDecoder:
 
 
 # 在独立线程消费编码帧，按格式选择解码器并把输出安全投递回事件循环
-def decoder_worker(loop, input_q, output_q, emit, stats):
+def decoder_worker(loop, input_q, output_q, emit, stats, opus_fec=True):
     decoder = None
     codec_name = None
     try:
@@ -270,7 +270,7 @@ def decoder_worker(loop, input_q, output_q, emit, stats):
             if codec.mimeType != codec_name:
                 if isinstance(decoder, OpusFecDecoder):
                     decoder.close()
-                if codec.mimeType.lower() == "audio/opus" and hasattr(encoded, "rtp_timestamp"):
+                if codec.mimeType.lower() == "audio/opus" and opus_fec and hasattr(encoded, "rtp_timestamp"):
                     decoder = OpusFecDecoder(emit, stats)
                 elif codec.mimeType.lower() == "audio/pcma" and hasattr(encoded, "rtp_timestamp"):
                     decoder = PcmaPlcDecoder(emit, stats)
@@ -296,15 +296,15 @@ def decoder_worker(loop, input_q, output_q, emit, stats):
 
 
 # 按开关和协商编码安装接收恢复，复制编码参数以免影响其他连接
-def configure_audio_receivers(pc, settings, diagnostics=None):
+def configure_audio_receivers(pc, settings, diagnostics=None, *, reorder_opus=False):
     pcma_plc = getattr(settings, "pcma_plc", True)
-    if not settings.opus_fec and not pcma_plc:
+    if not settings.opus_fec and not pcma_plc and not reorder_opus:
         return
     if version("aiortc") != "1.15.0":
         raise RuntimeError("Opus receive policy requires aiortc==1.15.0")
     for transceiver in pc.getTransceivers():
         if transceiver.kind != "audio" or not any(
-                (settings.opus_fec and c.mimeType.lower() == "audio/opus") or
+                ((settings.opus_fec or reorder_opus) and c.mimeType.lower() == "audio/opus") or
                 (pcma_plc and c.mimeType.lower() == "audio/pcma") for c in transceiver._codecs):
             continue
         # Verify native support before advertising receive capability in the Answer
@@ -314,18 +314,19 @@ def configure_audio_receivers(pc, settings, diagnostics=None):
         for codec in transceiver._codecs:
             if settings.opus_fec and codec.mimeType.lower() == "audio/opus":
                 codec.parameters["useinbandfec"] = 1
-        _configure_receiver(transceiver.receiver, diagnostics, settings.opus_fec, pcma_plc)
+        _configure_receiver(transceiver.receiver, diagnostics, settings.opus_fec, pcma_plc, reorder_opus=reorder_opus)
 
 
 # 为当前接收器替换缓冲和解码线程，保留原有注册与停止路径
-def _configure_receiver(receiver, diagnostics, opus_fec=True, pcma_plc=True):
+def _configure_receiver(receiver, diagnostics, opus_fec=True, pcma_plc=True, *, reorder_opus=False):
     original_receive = receiver.receive
     original_stop = receiver._RTCRtpReceiver__stop_decoder
     emit = diagnostics.event if diagnostics else (lambda *args, **kwargs: None)
 
     # 持续读取浏览器音频帧，重采样后交给输入处理流程
     async def receive(parameters):
-        opus_pts = {c.payloadType for c in parameters.codecs if opus_fec and c.mimeType.lower() == "audio/opus"}
+        opus_pts = {c.payloadType for c in parameters.codecs
+                    if (opus_fec or reorder_opus) and c.mimeType.lower() == "audio/opus"}
         recovery_pts = opus_pts | {c.payloadType for c in parameters.codecs if pcma_plc and c.mimeType.lower() == "audio/pcma"}
         if not recovery_pts:
             return await original_receive(parameters)
@@ -338,14 +339,14 @@ def _configure_receiver(receiver, diagnostics, opus_fec=True, pcma_plc=True):
         stats = {}
         receiver._audio_recovery_buffer = buffer
         receiver._audio_recovery_stats = stats
-        if opus_pts:
+        if opus_pts and opus_fec:
             receiver._opus_fec_buffer = buffer
             receiver._opus_fec_stats = stats
         receiver._RTCRtpReceiver__jitter_buffer = buffer
         receiver._RTCRtpReceiver__decoder_thread = threading.Thread(
             target=decoder_worker, name="opus-fec-decoder",
             args=(asyncio.get_running_loop(), receiver._RTCRtpReceiver__decoder_queue,
-                  receiver.track._queue, emit, stats))
+                  receiver.track._queue, emit, stats, opus_fec))
         receiver._RTCRtpReceiver__decoder_thread.start()
         receiver.transport._register_rtp_receiver(receiver, parameters)
         receiver._RTCRtpReceiver__rtcp_task = asyncio.ensure_future(receiver._run_rtcp())
