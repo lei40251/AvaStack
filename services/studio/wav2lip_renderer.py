@@ -29,6 +29,7 @@ BATCH_CHUNKS = 4
 WINDOW_CHUNKS = LEFT + BATCH_CHUNKS + RIGHT
 MEL_STARTS = (4, 8)
 IDLE_RMS = 32
+DEFAULT_AVATAR_LIBRARY = Path(__file__).resolve().parent / "assets" / "avatars"
 
 
 @lru_cache(maxsize=32)
@@ -362,7 +363,7 @@ if __name__ == "__main__":
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=29501)
     parser.add_argument("--direct-first-frame", type=int, default=0)
-    parser.add_argument("--avatar-library", type=Path, default=Path("state/renderer-avatars"),
+    parser.add_argument("--avatar-library", type=Path, default=DEFAULT_AVATAR_LIBRARY,
                         help="directory for avatars created in the Studio Demo")
     parser.add_argument("--xavatar-root", type=Path, default=XAVATAR_DEFAULT_ROOT,
                         help="xavatar checkout containing avatars/wav2lip/genavatar_ext.py")

@@ -221,8 +221,6 @@
 
     /* 视频和侧栏共用一行，窄屏时依次堆叠 */
     .bento {
-      --media-height: clamp(640px, 68vh, 740px);
-      --media-height: clamp(640px, 68dvh, 740px);
       flex: 1;
       width: 100%;
       max-width: 1440px;
@@ -253,14 +251,14 @@
     }
 
     .demo-sidebar {
-      display: flex;
-      flex-direction: column;
-      gap: 1rem;
+      display: grid;
+      gap: .85rem;
       min-width: 0;
-      max-block-size: var(--media-height);
     }
-    .settings-panel, .transcript-panel > .panel-title { flex: none; }
-    .settings-panel > section { display: grid; gap: .65rem; }
+    .session-panel:not(:has(> :not([hidden]))) { display: none; }
+    .session-panel > section, .diagnostics-body > section { display: grid; gap: .6rem; min-width: 0; }
+    .session-panel > fieldset { min-inline-size: 0; }
+    .session-panel > fieldset > legend { margin-block-end: .45rem; }
     .avatar-fields { display: grid; gap: .45rem; min-width: 0; }
     .avatar-fields input { width: 100%; min-width: 0; font: inherit; }
     .avatar-fields input[type="text"] {
@@ -271,8 +269,41 @@
       border-radius: .5rem;
     }
     .avatar-fields label, .avatar-help { margin: 0; color: var(--text-secondary); font-size: .82rem; }
-    .avatar-upload summary { cursor: pointer; }
-    .avatar-upload form { margin-block-start: .55rem; }
+    .avatar-fields input[type="file"]::file-selector-button {
+      margin-inline-end: .55rem;
+      padding: .4rem .65rem;
+      font: inherit;
+      color: var(--text);
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-strong);
+      border-radius: .45rem;
+      cursor: pointer;
+    }
+    .avatar-upload > summary, .diagnostics-panel > summary {
+      cursor: pointer;
+      color: var(--text);
+      font-weight: 650;
+    }
+    .avatar-upload > summary {
+      padding: .55rem .7rem;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border);
+      border-radius: .55rem;
+      font-size: .82rem;
+    }
+    .avatar-upload form { margin-block-start: .75rem; }
+    #avatar-status:not(:empty) { margin-block-start: .45rem; }
+    .diagnostics-panel { display: block; }
+    .diagnostics-panel > summary { font-size: .88rem; }
+    .diagnostics-body {
+      display: grid;
+      gap: .85rem;
+      margin-block-start: .85rem;
+    }
+    .diagnostics-body > section + section {
+      padding-block-start: .85rem;
+      border-block-start: 1px solid var(--border);
+    }
 
     .panel-title {
       display: flex;
@@ -324,7 +355,9 @@
     .media-frame {
       position: relative;
       flex: 0 0 auto;
-      block-size: var(--media-height);
+      inline-size: 100%;
+      aspect-ratio: 4 / 3;
+      container-type: inline-size;
       border-radius: .75rem;
       background:
         radial-gradient(circle at 50% 34%, var(--stage-glow), transparent 64%),
@@ -375,7 +408,8 @@
       display: grid;
       gap: .6rem;
       width: min(100%, 22rem);
-      max-height: calc(var(--media-height) - 9rem);
+      max-height: min(44vh, 24rem);
+      max-height: min(24rem, max(5rem, calc(75cqi - 4rem)));
       padding: .6rem;
       overflow: auto;
       pointer-events: auto;
@@ -549,18 +583,26 @@
     }
     fieldset:disabled { opacity: .55; }
     .tts-options {
-      display: flex;
-      flex-wrap: wrap;
-      gap: .25rem .8rem;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(4.75rem, 1fr));
+      gap: .4rem;
     }
     .tts-options label {
       display: inline-flex;
       align-items: center;
-      gap: .3rem;
-      min-height: 2.75rem;
+      justify-content: center;
+      gap: .25rem;
+      min-height: 2.35rem;
+      padding-inline: .2rem;
+      border: 1px solid var(--border);
+      border-radius: .5rem;
       font-size: .8rem;
     }
-    .tts-options input { accent-color: var(--accent); }
+    .tts-options label:has(:checked) {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+    }
+    .tts-options input { margin: 0; accent-color: var(--accent); }
     .form-grid {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -629,16 +671,10 @@
     .capture-row .btn { padding-inline: .4rem; }
 
     /* 实时对话字幕 */
-    .transcript-panel { min-block-size: 0; }
     .transcript-list {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
       gap: .5rem;
       margin: 0;
-      min-block-size: 0;
-      overflow-y: auto;
-      scrollbar-gutter: stable;
-      overscroll-behavior-y: contain;
     }
     .transcript-item {
       padding: .5rem .65rem;
@@ -657,10 +693,11 @@
     }
     .transcript-item dd {
       margin: 0;
+      max-block-size: 6rem;
       font-size: .86rem;
       color: var(--text);
+      overflow-y: auto;
       overflow-wrap: anywhere;
-      white-space: normal;
     }
 
     .stage-table tr:is([data-state="running"], [data-state="complete"]) td:nth-child(2) { color: #5eead4; }
@@ -675,13 +712,7 @@
       .topbar-controls > div { flex: 1; }
       .topbar-controls .segmented { width: 100%; }
       .topbar-controls .segmented button { flex: 1; }
-      .bento {
-        --media-height: clamp(20rem, 58vh, 32rem);
-        --media-height: clamp(20rem, 58dvh, 32rem);
-        grid-template-columns: minmax(0, 1fr);
-      }
-      .demo-sidebar { max-block-size: none; }
-      .transcript-list { max-block-size: var(--media-height); }
+      .bento { grid-template-columns: minmax(0, 1fr); }
     }
     @media (max-width: 26rem) {
       .capture-row { grid-template-columns: minmax(0, 1fr); }
@@ -790,45 +821,32 @@
     </section>
 
     <div class="demo-sidebar">
-      <section class="panel transcript-panel" data-conversation>
-        <h2 class="panel-title">对话字幕</h2>
-        <dl class="transcript-list" tabindex="0" aria-label="对话字幕">
-          <div class="transcript-item">
-            <dt>识别</dt>
-            <dd id="asr-preview" class="preview">—</dd>
-          </div>
-          <div class="transcript-item">
-            <dt>回复</dt>
-            <dd id="reply-preview" class="preview">—</dd>
-          </div>
-        </dl>
-      </section>
-
-      <div class="panel settings-panel">
+      <div class="panel session-panel">
         <section id="avatar-panel" aria-labelledby="avatar-title" hidden>
-          <h2 id="avatar-title" class="panel-title">头像</h2>
+          <h2 id="avatar-title" class="panel-title"><label for="avatar-select">会话头像</label></h2>
           <div class="avatar-fields">
-            <label for="avatar-select">会话头像</label>
             <select id="avatar-select" aria-describedby="avatar-select-help">
               <option value="">默认头像</option>
             </select>
-            <p id="avatar-select-help" class="avatar-help">选择后连接，通话中切换需要先断开。</p>
+            <p id="avatar-select-help" class="avatar-help">切换头像需先断开通话。</p>
           </div>
-          <details id="avatar-upload" class="avatar-upload" hidden>
-            <summary>从照片或视频制作头像</summary>
-            <form id="avatar-form" action="/api/avatars" method="post" enctype="multipart/form-data" aria-labelledby="avatar-title">
-              <fieldset id="avatar-fields" class="avatar-fields">
-                <legend class="sr-only">新头像素材</legend>
-                <label for="avatar-name">头像名称（必填）</label>
-                <input id="avatar-name" name="name" type="text" maxlength="40" required>
-                <label for="avatar-file">单人正面照片或视频（必填）</label>
-                <input id="avatar-file" name="media" type="file" accept=".jpg,.jpeg,.png,.mp4,.mov,.webm" aria-describedby="avatar-upload-help" required>
-                <p id="avatar-upload-help" class="avatar-help">JPG、PNG、MP4、MOV 或 WebM，小于 32 MB，视频最长 10 秒。</p>
-                <button class="btn" type="submit">制作头像</button>
-              </fieldset>
-            </form>
-          </details>
-          <p id="avatar-status" class="avatar-help" role="status"></p>
+          <div>
+            <details id="avatar-upload" class="avatar-upload" hidden>
+              <summary id="avatar-upload-title">从照片或视频制作头像</summary>
+              <form id="avatar-form" action="/api/avatars" method="post" enctype="multipart/form-data" aria-labelledby="avatar-upload-title">
+                <fieldset id="avatar-fields" class="avatar-fields">
+                  <legend class="sr-only">新头像素材</legend>
+                  <label for="avatar-name">头像名称（必填）</label>
+                  <input id="avatar-name" name="name" type="text" maxlength="40" required>
+                  <label for="avatar-file">单人正面照片或视频（必填）</label>
+                  <input id="avatar-file" name="media" type="file" accept=".jpg,.jpeg,.png,.mp4,.mov,.webm" aria-describedby="avatar-upload-help" required>
+                  <p id="avatar-upload-help" class="avatar-help">JPG、PNG、MP4、MOV 或 WebM，小于 32 MB，视频最长 10 秒。</p>
+                  <button class="btn" type="submit">制作头像</button>
+                </fieldset>
+              </form>
+            </details>
+            <p id="avatar-status" class="avatar-help" role="status"></p>
+          </div>
         </section>
 
         <fieldset id="tts-options" hidden>
@@ -839,37 +857,56 @@
             <label for="tts-kokoro"><input type="radio" id="tts-kokoro" name="tts-engine" value="kokoro"> Kokoro</label>
           </div>
         </fieldset>
-
-        <section>
-          <h2 class="panel-title">编码与弱网</h2>
-          <fieldset id="uplink-loss-controls">
-            <div class="form-grid">
-              <label>音频编码 <select id="audio-codec"><option value="auto">自动</option><option value="opus">Opus</option><option value="PCMA">PCMA</option></select></label>
-              <label>视频编码 <select id="video-codec"><option value="auto">自动</option><option value="VP8">VP8</option><option value="H264">H264</option></select></label>
-              <label class="form-grid-wide">RTP 纠错 <select id="rtp-repair"><option value="auto">自动</option><option value="off">关闭扩展</option><option value="ulpfec">RED + ULPFEC</option><option value="flexfec">FlexFEC</option></select></label>
-            </div>
-            <div class="form-grid">
-              <label>模拟目标 <select id="loss-target"><option value="audio">上行音频</option><option value="video">下行视频</option><option value="all">音频和视频</option></select></label>
-              <label>丢包模式 <select id="uplink-loss-mode">
-                <option value="off" selected>关闭</option>
-                <option value="random">随机丢包</option>
-                <option value="burst">连续丢包</option>
-              </select></label>
-              <label>丢包率 % <input id="uplink-loss-percent" type="number" min="1" max="50" value="10"></label>
-              <label>连续包数 <input id="uplink-loss-burst" type="number" min="1" max="6" value="2"></label>
-            </div>
-          </fieldset>
-        </section>
-
-        <section>
-          <h2 class="panel-title">抓包与日志</h2>
-          <div class="capture-row">
-            <select id="capture-sessions" aria-label="会话" disabled><option value="">暂无会话</option></select>
-            <button type="button" id="capture-download" class="btn" disabled>下载抓包和日志</button>
-          </div>
-          <p id="capture-status" class="hint" role="status"></p>
-        </section>
       </div>
+
+      <section class="panel transcript-panel" data-conversation aria-labelledby="transcript-title">
+        <h2 id="transcript-title" class="panel-title">对话字幕</h2>
+        <dl class="transcript-list">
+          <div class="transcript-item">
+            <dt>识别</dt>
+            <dd id="asr-preview" class="preview" tabindex="0">—</dd>
+          </div>
+          <div class="transcript-item">
+            <dt>回复</dt>
+            <dd id="reply-preview" class="preview" tabindex="0">—</dd>
+          </div>
+        </dl>
+      </section>
+
+      <details id="advanced-settings" class="panel diagnostics-panel">
+        <summary>高级设置与日志</summary>
+        <div class="diagnostics-body">
+          <section>
+            <h2 id="encoding-title" class="panel-title">编码与弱网</h2>
+            <fieldset id="uplink-loss-controls" aria-labelledby="encoding-title">
+              <div class="form-grid">
+                <label>音频编码 <select id="audio-codec"><option value="auto">自动</option><option value="opus">Opus</option><option value="PCMA">PCMA</option></select></label>
+                <label>视频编码 <select id="video-codec"><option value="auto">自动</option><option value="VP8">VP8</option><option value="H264">H264</option></select></label>
+                <label class="form-grid-wide">RTP 纠错 <select id="rtp-repair"><option value="auto">自动</option><option value="off">关闭扩展</option><option value="ulpfec">RED + ULPFEC</option><option value="flexfec">FlexFEC</option></select></label>
+              </div>
+              <div class="form-grid">
+                <label>模拟目标 <select id="loss-target"><option value="audio">上行音频</option><option value="video">下行视频</option><option value="all">音频和视频</option></select></label>
+                <label>丢包模式 <select id="uplink-loss-mode">
+                  <option value="off" selected>关闭</option>
+                  <option value="random">随机丢包</option>
+                  <option value="burst">连续丢包</option>
+                </select></label>
+                <label>丢包率 % <input id="uplink-loss-percent" type="number" min="1" max="50" value="10"></label>
+                <label>连续包数 <input id="uplink-loss-burst" type="number" min="1" max="6" value="2"></label>
+              </div>
+            </fieldset>
+          </section>
+
+          <section>
+            <h2 class="panel-title">抓包与日志</h2>
+            <div class="capture-row">
+              <select id="capture-sessions" aria-label="会话" disabled><option value="">暂无会话</option></select>
+              <button type="button" id="capture-download" class="btn" disabled>下载抓包和日志</button>
+            </div>
+            <p id="capture-status" class="hint" role="status"></p>
+          </section>
+        </div>
+      </details>
     </div>
   </main>
 
