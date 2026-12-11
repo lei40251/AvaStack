@@ -30,6 +30,23 @@ WINDOW_CHUNKS = LEFT + BATCH_CHUNKS + RIGHT
 MEL_STARTS = (4, 8)
 IDLE_RMS = 32
 DEFAULT_AVATAR_LIBRARY = Path(__file__).resolve().parent / "assets" / "avatars"
+STREAM_SIZE = (720, 1280)
+
+
+def stream_frame(frame):
+    width, height = STREAM_SIZE
+    source_height, source_width = frame.shape[:2]
+    if (source_width, source_height) == STREAM_SIZE:
+        return frame
+    scale = min(width / source_width, height / source_height)
+    resized_width = max(1, round(source_width * scale))
+    resized_height = max(1, round(source_height * scale))
+    image = cv2.resize(frame, (resized_width, resized_height),
+                       interpolation=cv2.INTER_AREA if scale < 1 else cv2.INTER_LINEAR)
+    top = (height - resized_height) // 2
+    left = (width - resized_width) // 2
+    return cv2.copyMakeBorder(image, top, height - resized_height - top,
+                              left, width - resized_width - left, cv2.BORDER_CONSTANT)
 
 
 @lru_cache(maxsize=32)
@@ -62,7 +79,6 @@ class Avatar:
         self.indices = sorted(self.frames)
         height, width = self.frame(0)[0].shape[:2]
         self.reply_size = width // 4 * 2, height // 4 * 2
-        self.direct_size = (max(2, width * 960 // (2 * height) * 2), 960) if height > 960 else None
 
     @staticmethod
     def image_paths(directory):
@@ -89,12 +105,8 @@ class Avatar:
         return len(self.indices) - 1 - offset if turn % 2 else first + offset
 
     @lru_cache(maxsize=16)
-    def encode_idle(self, reply):
-        frame = self.frame(0)[0]
-        size = self.reply_size if reply else self.direct_size
-        if size is not None:
-            frame = cv2.resize(frame, size, interpolation=cv2.INTER_AREA)
-        success, jpeg = cv2.imencode(".jpg", frame)
+    def encode_idle(self):
+        success, jpeg = cv2.imencode(".jpg", stream_frame(self.frame(0)[0]))
         if not success:
             raise ValueError("Cannot encode idle avatar")
         return jpeg.tobytes()
@@ -125,8 +137,7 @@ class Renderer:
         self.direct_first_frame = direct_first_frame
         self.mel = Mel()
         self.reply_size = self.avatar.reply_size
-        self.direct_size = self.avatar.direct_size
-        self.idle_jpeg = self.avatar.encode_idle(True)
+        self.idle_jpeg = self.avatar.encode_idle()
         core = ov.Core()
         model = core.read_model(model_path)
         if [tuple(port.shape) for port in model.inputs] != [(2, 1, 80, 16), (2, 6, 256, 256)]:
@@ -154,7 +165,7 @@ class Renderer:
             canvas[y1:y2, x1:x2] = face
             yield canvas
 
-    def render(self, request, batch, pcm, *, size=None, idle_frames=False, blend_mouth=False):
+    def render(self, request, batch, pcm, *, idle_frames=False, blend_mouth=False):
         pictures = []
         if idle_frames:
             # 静音帧沿用同一头像序列，避免推理窗口残留的语音驱动待机口型。
@@ -170,9 +181,7 @@ class Renderer:
         else:
             canvases = self.compose(request, batch, pcm, blend_mouth=blend_mouth)
         for canvas in canvases:
-            if size is not None:
-                canvas = cv2.resize(canvas, size, interpolation=cv2.INTER_AREA)
-            success, encoded = cv2.imencode(".jpg", canvas, [cv2.IMWRITE_JPEG_QUALITY, 85])
+            success, encoded = cv2.imencode(".jpg", stream_frame(canvas), [cv2.IMWRITE_JPEG_QUALITY, 85])
             if not success or encoded.nbytes + PAIR_HEADER.size + 2 * PCM_CHUNK >= MAX_MESSAGE:
                 raise ValueError("Avatar frame exceeds the Renderer JPEG message limit")
             pictures.append(encoded.tobytes())
@@ -235,9 +244,8 @@ class Renderer:
         sequence = 0
         prepared = asyncio.Queue(maxsize=4)
         reply = request.query.get("reply") == "1"
-        size = avatar.reply_size if reply else avatar.direct_size
         first = self.direct_first_frame if not reply and avatar is self.avatar else 0
-        render = partial(self.render, size=size, idle_frames=True, blend_mouth=avatar is not self.avatar)
+        render = partial(self.render, idle_frames=True, blend_mouth=avatar is not self.avatar)
 
         async def emit(count):
             nonlocal sequence
@@ -317,7 +325,7 @@ def create_app(renderer, avatar_library=None, *, xavatar_root=XAVATAR_DEFAULT_RO
         if identifier is None:
             return await renderer.idle(request)
         avatar = await selected_avatar(identifier)
-        jpeg = await asyncio.to_thread(avatar.encode_idle, request.query.get("reply") == "1")
+        jpeg = await asyncio.to_thread(avatar.encode_idle)
         return web.Response(body=jpeg, content_type="image/jpeg")
 
     async def avatars(_):

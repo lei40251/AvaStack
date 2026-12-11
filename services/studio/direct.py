@@ -26,7 +26,9 @@ DIRECT_PENDING = 8
 DIRECT_LEAD_SLOTS = 14
 MAX_DIRECT_PAIRS = MAX_PLAYOUT_PAIRS + DIRECT_LEAD_SLOTS
 INPUT_GAP_SECONDS = 0.16
-PAIR_SECONDS = 0.04
+PAIR_FPS = 25
+PAIR_SECONDS = 1 / PAIR_FPS
+STREAM_VIDEO_FPS = 20
 
 
 @dataclass
@@ -50,8 +52,8 @@ class DirectStream:
         now = asyncio.get_running_loop().time()
         if self.origin is None:
             self.origin = now
-        current = int((now - self.origin) * 25)
-        retain_slots = 1 + VIDEO_CATCHUP_SLOTS + int(self.video_delay * 25)
+        current = int((now - self.origin) * PAIR_FPS)
+        retain_slots = 1 + VIDEO_CATCHUP_SLOTS + int(self.video_delay * PAIR_FPS)
         while self.pairs and next(iter(self.pairs)) < current - retain_slots:
             self.pairs.popitem(last=False)
         if len(self.pairs) >= MAX_DIRECT_PAIRS:
@@ -214,7 +216,7 @@ class ReplyStream(DirectStream):
         silence = bytes(2 * PCM_CHUNK)
         while True:
             await asyncio.sleep(max(0, deadline - clock.time()))
-            deadline = max(deadline + 0.04, clock.time() + 0.02)
+            deadline = max(deadline + PAIR_SECONDS, clock.time() + PAIR_SECONDS / 2)
             reply = self.reply
             if reply is not None and not reply.input_ended and not reply.pcm.empty():
                 pcm = reply.pcm.get_nowait()
@@ -239,7 +241,7 @@ class ReplyStream(DirectStream):
         starts_reply = reply is not None and not ending and reply.tail is None
         lead = PLAYOUT_LEAD_SLOTS if self.first_reply_started else FIRST_REPLY_LEAD_SLOTS
         while reply is None or self.reply is reply:
-            current = int((clock.time() - self.origin) * 25)
+            current = int((clock.time() - self.origin) * PAIR_FPS)
             # 冷启动后即使待机已经耗掉余量，首句也要先留出足够的口型帧缓冲。
             earliest = current + (lead if self.tail is None or starts_reply else 1)
             slot = earliest if self.tail is None else max(self.tail + 1, earliest)
@@ -277,7 +279,7 @@ class ReplyStream(DirectStream):
         await reply.rendered.wait()
         if reply.failed or reply.tail is None:
             raise ValueError("Renderer returned no reply frames")
-        end = self.origin + (reply.tail + 1) / 25 + self.video_delay
+        end = self.origin + (reply.tail + 1) * PAIR_SECONDS + self.video_delay
         await asyncio.sleep(max(0, end - asyncio.get_running_loop().time()))
         if reply.failed:
             raise ValueError("Renderer disconnected during playback")

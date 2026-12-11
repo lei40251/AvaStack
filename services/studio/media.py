@@ -8,7 +8,7 @@ from fractions import Fraction
 from aiortc import MediaStreamTrack
 from av import AudioFrame, VideoFrame
 
-from .direct import PCM_CHUNK, VIDEO_CATCHUP_SLOTS
+from .direct import PAIR_FPS, PCM_CHUNK, STREAM_VIDEO_FPS, VIDEO_CATCHUP_SLOTS
 
 DIRECT_VIDEO_LATE_SLOTS = 2
 
@@ -37,18 +37,20 @@ class StudioTrack(MediaStreamTrack):
         self.gain = gain
         # 音频时间基使用实际采样率，视频使用标准 90 kHz RTP 时钟
         self.rate = sample_rate if kind == "audio" else 90000
-        # 音频每秒 50 帧、视频每秒 25 帧，两轨各自维护单调 PTS
-        self.step = self.rate // (50 if kind == "audio" else 25)
+        self.output_stream = session.direct or getattr(session, "reply_stream", None)
+        # 流式视频每秒 20 帧，沿用 40 ms 音画配对；音频每秒 50 帧。
+        video_fps = STREAM_VIDEO_FPS if self.output_stream is not None else PAIR_FPS
+        self.step = self.rate // (50 if kind == "audio" else video_fps)
         self.pts = 0
         self.next_at = None
         self.last_turn = None
+        self.voiced_video_turn = None
         self.audio_index = 0
         self.direct_tick = 0
         self.direct_video_slot = -1
         self.direct_video_hold = 0
         self.direct_last_video = None
         self.direct_idle_video = None
-        self.output_stream = session.direct or getattr(session, "reply_stream", None)
 
     def audio_frame(self, data):
         frame = AudioFrame(format="s16", layout="mono", samples=self.step)
@@ -122,14 +124,15 @@ class StudioTrack(MediaStreamTrack):
         catchup = int(self.session.direct is None) if audio else VIDEO_CATCHUP_SLOTS
         tick = max(self.direct_tick, int((now - phase) / interval) - catchup)
         await asyncio.sleep(max(0, phase + tick * interval - now))
-        slot = tick // 2 if audio else tick
+        slot = tick // 2 if audio else tick * PAIR_FPS // STREAM_VIDEO_FPS
         pair = stream.pairs.get(slot)
         if not audio and self.session.direct is not None and (pair is None or pair[1] is None):
             # 轻微迟到的口型仍可播放，避免连续重复同一张画面。
-            earliest = max(self.direct_video_slot + 1, tick - DIRECT_VIDEO_LATE_SLOTS)
-            for slot in range(tick - 1, earliest - 1, -1):
-                pair = stream.pairs.get(slot)
-                if pair is not None and pair[1] is not None:
+            earliest = max(self.direct_video_slot + 1, slot - DIRECT_VIDEO_LATE_SLOTS)
+            for candidate in range(slot - 1, earliest - 1, -1):
+                late_pair = stream.pairs.get(candidate)
+                if late_pair is not None and late_pair[1] is not None:
+                    slot, pair = candidate, late_pair
                     stream.late_video_frames += 1
                     break
         reply = pair[2] if pair and self.session.direct is None else None
@@ -138,9 +141,11 @@ class StudioTrack(MediaStreamTrack):
             self.last_turn = trace.identifier
             trace.mark(f"media.{self.kind}_first_frame")
         if reply is not None and reply.voiced_slot is not None:
-            voiced_tick = reply.voiced_slot * 2 + reply.voiced_half if audio else reply.voiced_slot
-            if tick == voiced_tick:
-                trace.mark(f"media.{self.kind}_first_voiced_pair")
+            if audio and tick == reply.voiced_slot * 2 + reply.voiced_half:
+                trace.mark("media.audio_first_voiced_pair")
+            if not audio and slot >= reply.voiced_slot and self.voiced_video_turn != trace.identifier:
+                self.voiced_video_turn = trace.identifier
+                trace.mark("media.video_first_voiced_pair")
         if audio:
             offset = tick % 2 * PCM_CHUNK
             pcm = pair[0][offset:offset + PCM_CHUNK] if pair else b""

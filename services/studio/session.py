@@ -25,6 +25,7 @@ BUFFERED_FRAMES = 100
 # 自动开轮的能量门槛和持续有声时长
 VAD_RMS = 350
 VAD_START_MS = 60
+DEMO_DIRECT_VIDEO_OFFSET_MS = 40
 
 
 class Turn:
@@ -88,7 +89,12 @@ class Session:
                 LOG.exception("Unable to enable RTC diagnostics for %s", self.id)
         self.providers = providers
         self.settings = settings
-        self.direct = DirectStream(video_delay=settings.direct_video_delay_ms / 1000) if direct else None
+        self.direct = None
+        if direct:
+            delay_ms = settings.direct_video_delay_ms
+            if settings.demo_mode_picker:
+                delay_ms += DEMO_DIRECT_VIDEO_OFFSET_MS
+            self.direct = DirectStream(video_delay=delay_ms / 1000)
         self.reply_stream = (
             ReplyStream(video_delay=settings.direct_video_delay_ms / 1000)
             if not direct and getattr(settings, "render_reply_streaming", False) and settings.direct_render_url else None

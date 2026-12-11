@@ -23,8 +23,9 @@ from aiortc.mediastreams import MediaStreamError
 from smoke_demo import Input
 from studio.__main__ import create_app as studio_app
 from studio.config import Settings
+from studio.direct import STREAM_VIDEO_FPS
 from studio.media import StudioTrack
-from studio.wav2lip_renderer import Renderer, create_app as renderer_app
+from studio.wav2lip_renderer import STREAM_SIZE, Renderer, create_app as renderer_app
 
 logging.getLogger("aiortc.rtcdtlstransport").setLevel(logging.WARNING)
 
@@ -91,7 +92,8 @@ class VideoProbe:
                         "rtp_ms": round(1000 * (self.rtp[raw[1]] - self.rtp[raw[0]]), 1),
                     })
             stages = []
-            for pts in range(before + 3600, after, 3600):
+            step = 90000 // STREAM_VIDEO_FPS
+            for pts in range(before + step, after, step):
                 rtp_pts = (initial_rtp + pts - initial_pts) & 0xffffffff
                 if pts not in self.studio:
                     stage = "studio"
@@ -121,15 +123,15 @@ class VideoProbe:
 
 def save_excerpt(path, frames, size):
     with av.open(str(path), "w") as output:
-        video = output.add_stream("libx264", rate=25)
+        video = output.add_stream("libx264", rate=STREAM_VIDEO_FPS)
         video.width, video.height = size
         video.pix_fmt = "yuv420p"
         audio = output.add_stream("aac", rate=48000)
         for _, kind, frame in sorted(frames, key=lambda item: item[0]):
             if kind == "video":
-                pts = round(frame.time * 25)
+                pts = round(frame.time * STREAM_VIDEO_FPS)
                 frame = frame.reformat(*size, format="yuv420p")
-                frame.pts, frame.time_base = pts, Fraction(1, 25)
+                frame.pts, frame.time_base = pts, Fraction(1, STREAM_VIDEO_FPS)
                 packets = video.encode(frame)
             else:
                 packets = audio.encode(frame)
@@ -229,7 +231,6 @@ async def bench(base, duration, excerpt, size, probe):
 
 async def main(args):
     renderer = Renderer(args.model, args.avatar)
-    height, width = renderer.avatar.frame(0)[0].shape[:2]
     async with TestServer(renderer_app(renderer)) as backend:
         with tempfile.TemporaryDirectory() as directory:
             os.environ.update(STUDIO_DIRECT_RENDER_URL=str(backend.make_url("/stream")).replace("http:", "ws:", 1),
@@ -238,7 +239,7 @@ async def main(args):
                 probe = VideoProbe()
                 studio_probe, h264_probe, vp8_probe = probe.install()
                 with studio_probe, h264_probe, vp8_probe:
-                    await bench(str(studio.make_url("")).rstrip("/"), args.seconds, args.excerpt, (width, height), probe)
+                    await bench(str(studio.make_url("")).rstrip("/"), args.seconds, args.excerpt, STREAM_SIZE, probe)
 
 
 if __name__ == "__main__":

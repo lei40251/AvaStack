@@ -245,11 +245,11 @@ Settings 的 TTS 缓存默认关闭，Compose 可覆盖；缓存键是完整文�
 | Playback.underrun_frames | int=0 | 尚未生成完且音频不足时补静音的帧数 |
 | StudioTrack(session, kind, sample_rate=22050) | kind=audio/video | recv() 返回 av.AudioFrame / av.VideoFrame |
 
-两个媒体轨独立调度，首视频帧可能先于首音频帧或反之，接口不保证首帧顺序。音频每秒 50 帧，视频每秒 25 帧；音频每帧样本数为 sample_rate // 50，视频时钟为 90000。等待期间发送静音/黑帧。普通模式累计约 120 ms PCM 后安排播放；分句模式收到首句 PCM 即安排。播放完成以音频为准，非循环视频结束后保持末帧。
+两个媒体轨独立调度，首视频帧可能先于首音频帧或反之，接口不保证首帧顺序。音频每秒 50 帧，普通播放的视频每秒 25 帧，直驱和流式对话的视频每秒 20 帧。音频每帧样本数为 sample_rate // 50，视频时钟为 90000。等待期间发送静音/黑帧。普通模式累计约 120 ms PCM 后安排播放，分句模式收到首句 PCM 即安排。播放完成以音频为准，非循环视频结束后保持末帧。
 
 上述 `Playback` 用于兼容路径。`RENDER_URL` 为空时，首次解码内置 `demo.mp4` 并按会话复用；非空时，等待整段回复、TTS 与 MP4 后播放。
 
-配置 `STUDIO_DIRECT_RENDER_URL` 时，直驱使用 `DirectStream`。原声和口型按同一个 40 ms 时隙发送，首批音频的目标缓冲为 560 ms。上行暂时无音频时继续送静音，Renderer 断连后重连。对话启用 `STUDIO_RENDER_REPLY_STREAMING` 时使用 `ReplyStream`，按会话维持动态待机，逐句合成回复，首轮渲染缓冲目标约 320 ms。插话时清除待发送的旧回复。
+配置 `STUDIO_DIRECT_RENDER_URL` 时，直驱使用 `DirectStream`。原声和口型按同一个 40 ms 时隙与 Renderer 配对，首批音频的目标缓冲为 560 ms。上行暂时无音频时继续送静音，Renderer 断连后重连。对话启用 `STUDIO_RENDER_REPLY_STREAMING` 时使用 `ReplyStream`，按会话维持动态待机，逐句合成回复，首轮渲染缓冲目标约 320 ms。插话时清除待发送的旧回复。Wav2Lip 的两种流式输出均为 720 × 1280，WebRTC 视频轨按 50 ms 节拍从共享时隙取帧。
 
 ## 6. 生命周期、错误与诊断
 
@@ -349,7 +349,7 @@ queue_reply_sentences 的切句参数是模块常量，不从调用者传入：�
 | Providers.render(pcm, trace) | pcm:bytes，TTS 完整结果；无 Renderer 时传 b""；trace:本轮对象 | await 返回 RenderedVideo；无配置时解码 assets/demo.mp4，loop=true；有配置包装 WAV 请求完整 MP4 |
 | decode_video(data, *, loop=False) | data:Path（内置文件）或 bytes/bytearray（MP4 Body）；loop:bool，内置调用 true | 同步函数，由 asyncio.to_thread 执行；取第一视频流、fps/帧数限制、转 480×270，返回 RenderedVideo |
 | Session.schedule(trace, video, pcm, *, finished=True) | Trace；RenderedVideo；bytes/bytearray；finished:bool，由合成完成状态决定 | 无返回值；建立 Playback，starts=loop.time()+0.04，status=playing，记 media.start/scheduled |
-| StudioTrack(session, kind, sample_rate=22050) | session:Session 对象；kind:str/audio或video，由 offer 写死；sample_rate:int 配置实际 PCM 率 | 创建 MediaStreamTrack；audio 使用 rate//50 样本，video 使用 90000//25 时间步 |
+| StudioTrack(session, kind, sample_rate=22050) | session:Session 对象；kind:str/audio或video，由 offer 写死；sample_rate:int 配置实际 PCM 率 | 创建 MediaStreamTrack；audio 使用 rate//50 样本，普通 video 使用 90000//25 时间步，流式 video 使用 90000//20 |
 | StudioTrack.recv() | 无参数，aiortc 异步反复调用 | await 返回 AudioFrame/VideoFrame，等待时静音/黑帧；本轮首次激活写媒体首帧事件 |
 | Playback.audio_done | asyncio.Event，默认新建未置位 | 音频 finished 且读完后由音频轨 set；Session 等待结束，视频不独立决定轮次结束 |
 | Playback.underrun_frames | int>=0，初始 0 | finished=false 且缓冲不足完整帧时补静音并累加；不推进 PCM 读取游标 |
