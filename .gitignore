@@ -19,11 +19,12 @@ __pycache__/
 # 离线 wheel 安装包保留在本机，避免将二进制依赖提交仓库
 /services/melotts/wheels/
 /services/mosstts/wheels/
-# 显式重新纳入 bin 目录，仅跟踪下面列出的两个命令入口
+# 显式重新纳入 bin 目录，仅跟踪下面列出的命令入口
 !/bin/
 /bin/*
 !/bin/studio
 !/bin/tts-groups
+!/bin/start-demo.ps1
 # 本地资源准备、测试产物与工具数据
 /.local/
 

@@ -1,5 +1,7 @@
 # 接口文档
 
+启动项目请看[快速启动](../README.md#快速启动)。Windows 本机 Demo 默认使用 `29500`，Linux 正式部署默认使用 `29400`。
+
 | 文档 | 内容 |
 | --- | --- |
 | [外部对接](external-api.md) | WebRTC 建连、直驱与对话、状态、日志下载、模型服务替换 |
@@ -10,4 +12,4 @@
 | [术语表](glossary.md) | 媒体与协商术语 |
 | [联调记录](media-integration.md) | 2026-12-06 测试范围与结果 |
 
-启动及配置见 [项目 README](../README.md)，验证方式见 [测试说明](../tests/README.md)。接口默认值以代码与实际 Compose 组合为准。
+验证方式见 [测试说明](../tests/README.md)。接口默认值以代码与实际 Compose 组合为准。

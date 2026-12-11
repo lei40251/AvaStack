@@ -48,6 +48,45 @@ class DemoCliTests(unittest.TestCase):
                 self.assertNotIn("--build", command)
                 self.assertEqual(run.call_count, 1)
 
+    def test_native_start_uses_port_override_for_check_and_start(self):
+        with patch.object(demo, "configuration", return_value=config()) as configuration, \
+                patch.object(demo, "check", return_value=True), patch.object(demo, "run") as run:
+            self.assertEqual(demo.main(["--native-ports", "start"]), 0)
+            command = configuration.call_args.args[0]
+            self.assertEqual(command[-2:], ["-f", "compose.demo-native.yaml"])
+            self.assertEqual(run.call_args.args[0][:len(command)], command)
+
+    def test_start_builds_missing_qwen_and_pulls_missing_base(self):
+        command = demo.compose(native_ports=True)
+        with patch.object(demo, "configuration", return_value=config()), \
+                patch.object(demo, "model_problems", return_value=[]), \
+                patch.object(demo, "missing_images", side_effect=[["local/qwen:test"], []]) as missing, \
+                patch.object(demo, "image_exists", return_value=False), \
+                patch.object(demo, "run") as run:
+            self.assertEqual(demo.main(["--native-ports", "--build-missing", "start"]), 0)
+        calls = [call.args[0] for call in run.call_args_list]
+        self.assertEqual(calls[:2], [
+            ["docker", "pull", demo.PYTHON_IMAGE],
+            command + ["build", "--pull=false", "qwen"],
+        ])
+        self.assertEqual(calls[2][:len(command) + 1], command + ["up"])
+        self.assertEqual(missing.call_args.args[0], ["local/qwen:test"])
+
+    def test_start_skips_auto_build_with_existing_images_or_missing_prerequisites(self):
+        for models, images, ready in (
+            ([], [], True),
+            (["missing model"], ["local/qwen:test"], False),
+            ([], ["local/qwen:test", "official/funasr:test"], False),
+        ):
+            with self.subTest(models=models, images=images), \
+                    patch.object(demo, "configuration", return_value=config()), \
+                    patch.object(demo, "model_problems", return_value=models), \
+                    patch.object(demo, "missing_images", return_value=images), \
+                    patch.object(demo, "build") as build, patch.object(demo, "run") as run:
+                self.assertEqual(demo.main(["--build-missing", "start"]), 0 if ready else 1)
+                build.assert_not_called()
+                self.assertEqual(run.call_count, int(ready))
+
     # 验证模型缺失会在任何容器变更命令之前阻止启动
     def test_missing_model_stops_before_container_mutation(self):
         with patch.object(demo, "configuration", return_value=config()), \
