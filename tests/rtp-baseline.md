@@ -17,10 +17,10 @@ Linux 在 Python 环境中使用 `PYTHONPATH=services:tests/unit`，设置 `CHRO
 
 ## 收发路径与诊断口径
 
-- [会话协商](../services/studio/__main__.py) 根据 Offer 配置编解码、反馈和修复。发送方向依次经过编码与分包、[扩展封装](../services/studio/rtc/extended_media.py)、明文抓包、[视频丢包注入](../services/studio/rtc/uplink_loss.py)、SRTP。抓包可看到最终被模拟丢弃的发送尝试。
+- [会话协商](../services/studio/api/app.py) 根据 Offer 配置编解码、反馈和修复。发送方向依次经过编码与分包、[扩展封装](../services/studio/rtc/extended_media.py)、明文抓包、[视频丢包注入](../services/studio/rtc/uplink_loss.py)、SRTP。抓包可看到最终被模拟丢弃的发送尝试。
 - 接收方向在 SRTP 解密后抓包，上行音频先注入丢包，再做 RED 恢复、去重、[乱序缓冲和解码](../services/studio/rtc/opus_receive.py)。恢复包不再注入丢包。RED 恢复的是编码块，Opus FEC 使用后包的带内冗余，PLC 由解码器补偿。三者需分别解读。只有重排时，`audio.decoder.configured` 的 FEC 标志现为关闭。
 - [视频反馈](../services/studio/rtc/video_resilience.py) 涵盖 NACK、PLI、FIR 和 REMB。扩展发送时保留重传历史并更新 TWCC 序号。接收端重传计数、浏览器实际呈现与冻结时长各有不同含义。不能凭 NACK 或 FEC 发包数推算浏览器恢复率。
-- [轮次计数](../services/studio/diagnostics.py) 按 type、kind、ssrc 匹配。回放本机 10 份旧记录，10 项音频收包负增量中 8 项有唯一基线，2 项缺基线。三个完成轮次分别由 −2669、−521、−2765 修正为 550、240、575。原文件未改。远端报告的更新时间与轮次边界可能不同，详见[诊断字典](../docs/trace-schema.md)。
+- [轮次计数](../services/studio/diagnostics/trace.py) 按 type、kind、ssrc 匹配。回放本机 10 份旧记录，10 项音频收包负增量中 8 项有唯一基线，2 项缺基线。三个完成轮次分别由 −2669、−521、−2765 修正为 550、240、575。原文件未改。远端报告的更新时间与轮次边界可能不同，详见[诊断字典](../docs/trace-schema.md)。
 - [直驱自检](integration/smoke_direct.py) 覆盖 40 ms 配对与 50 ms 视频采样、90 kHz 时钟的 4500 步长、迟到、重复帧、恢复及跨时隙取帧。未调整生产缓冲、码率、编解码或纠错策略。
 
 ## 固定录音包级回放

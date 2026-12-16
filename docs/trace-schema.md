@@ -1,6 +1,6 @@
 # 轮次快照、事件与诊断文件字典
 
-本字典供 [外部 API](external-api.md) 和 [内部调用](module-interfaces.md) 共用，避免重复定义。依据 [diagnostics.py](../services/studio/diagnostics.py)、[session.py](../services/studio/session.py)、[providers.py](../services/studio/providers.py)、[media.py](../services/studio/media.py) 与 [RTC 诊断](../services/studio/rtc/rtc_diagnostics.py)。
+本字典供 [外部 API](external-api.md) 和 [内部调用](module-interfaces.md) 共用，避免重复定义。依据 [diagnostics.py](../services/studio/diagnostics/trace.py)、[session.py](../services/studio/session/session.py)、[providers.py](../services/studio/providers/client.py)、[media.py](../services/studio/media/tracks.py) 与 [RTC 诊断](../services/studio/rtc/rtc_diagnostics.py)。
 
 ## 1. 基础轮次快照
 

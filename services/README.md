@@ -2,8 +2,8 @@
 
 | 目录 | 职责 |
 | --- | --- |
-| `studio/` | WebRTC 信令、会话编排、原声直驱和对话；`rtc/` 处理媒体协议，`web/` 和 `assets/` 提供页面及示例录音 |
-| `studio/wav2lip_renderer.py` | OpenVINO 实时 Renderer，提供直驱及会话级对话渲染 |
+| [studio/](studio/README.md) | WebRTC 信令、会话编排、原声直驱和对话；`rtc/` 处理媒体协议，`web/` 和 `assets/` 提供页面及示例录音 |
+| `studio/renderer/wav2lip_renderer.py` | OpenVINO 实时 Renderer，提供直驱及会话级对话渲染 |
 | `renderer/` | 可选批量口型视频渲染服务 |
 | `funasr/`、`qwen/` | ASR 启动适配与本地 LLM 服务 |
 | `melotts/`、`mosstts/`、`kokoro/` | 三种独立 TTS 服务，复用 `common/tts/` 的 HTTP 与 PCM 转换代码 |

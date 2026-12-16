@@ -8,7 +8,7 @@ from fractions import Fraction
 from aiortc import MediaStreamTrack
 from av import AudioFrame, VideoFrame
 
-from .direct import PAIR_FPS, PCM_CHUNK, STREAM_VIDEO_FPS, VIDEO_CATCHUP_SLOTS
+from ..renderer.direct import PAIR_FPS, PCM_CHUNK, STREAM_VIDEO_FPS, VIDEO_CATCHUP_SLOTS
 
 DIRECT_VIDEO_LATE_SLOTS = 2
 

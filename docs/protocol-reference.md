@@ -2,7 +2,7 @@
 
 本文按“字段含义、来源、范围、消费方式”描述当前集成，供 [外部 API](external-api.md) 与 [内部接口](module-interfaces.md) 引用。**固定值**指当前 Studio 实际发送值；**协议可能支持**不代表项目已经暴露为可配置参数；未校验的字段不虚构上限或默认值。
 
-源码依据：[Studio 路由](../services/studio/__main__.py)、[Providers](../services/studio/providers.py)、[配置](../services/studio/config.py)、[TTS 公共层](../services/common/tts/tts_common.py)、[Qwen](../services/qwen/server.py)、[Renderer](../services/renderer/service.py)、[RTC](../services/studio/rtc/)。
+源码依据：[Studio 路由](../services/studio/api/app.py)、[Providers](../services/studio/providers/client.py)、[配置](../services/studio/config.py)、[TTS 公共层](../services/common/tts/tts_common.py)、[Qwen](../services/qwen/server.py)、[Renderer](../services/renderer/service.py)、[RTC](../services/studio/rtc/)。
 
 ## 1. HTTP 信令和连接选项
 

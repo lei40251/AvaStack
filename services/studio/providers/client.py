@@ -283,7 +283,7 @@ class Providers:
     async def render(self, pcm, trace):
         if not self.settings.render_url:
             trace.mark("render.demo_video")
-            asset = Path(__file__).with_name("assets") / "demo.mp4"
+            asset = Path(__file__).parents[1] / "assets" / "demo.mp4"
             return await asyncio.to_thread(decode_video, asset, loop=True)
 
         stream = io.BytesIO()

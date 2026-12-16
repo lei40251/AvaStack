@@ -21,7 +21,7 @@ $env:STUDIO_SIP_PEER = '127.0.0.1'
 
 本机软电话可拨 `sip:8001@127.0.0.1:5060`，使用 UDP 和 PCMA/8000。8001 是示例被叫号，当前按来源 IPv4 准入，不区分被叫号码。对接静态中继时把 BIND 设为主机实际内网地址，PEER 设为 FreeSWITCH 的信令源地址，由 FreeSWITCH 将目标号码路由到该地址和端口。仅用于受控内网，需限制防火墙来源并保证 SDP 协商的 RTP/RTCP 端口可达。当前无加密和账号认证，禁止直接暴露到公网。
 
-配置实时渲染后，支持 PCMA 双向语音和 H.264 单向数字人视频。视频要求对端提供 RTP/AVP、H.264 基线档次、级别至少 3.1、packetization-mode=1，且视频目的地址等于 STUDIO_SIP_PEER。音视频均由 [SipMedia](../services/studio/sip_media.py) 通过 aiortc 收发。音频使用 PCMA 接收重排与丢包补偿，视频复用分片节奏控制。每路媒体各有一对 RTP/RTCP 端口，目的地址必须匹配配置的对端 IPv4。PJSUA2 使用第三方媒体模式，不创建真实媒体套接字。未提供兼容视频时保留语音。
+配置实时渲染后，支持 PCMA 双向语音和 H.264 单向数字人视频。视频要求对端提供 RTP/AVP、H.264 基线档次、级别至少 3.1、packetization-mode=1，且视频目的地址等于 STUDIO_SIP_PEER。音视频均由 [SipMedia](../services/studio/sip/media.py) 通过 aiortc 收发。音频使用 PCMA 接收重排与丢包补偿，视频复用分片节奏控制。每路媒体各有一对 RTP/RTCP 端口，目的地址必须匹配配置的对端 IPv4。PJSUA2 使用第三方媒体模式，不创建真实媒体套接字。未提供兼容视频时保留语音。
 
 运行 [本机回环](../tests/integration/smoke_sip.py) 无需启动 Demo 或模型。脚本用临时端口发起 INVITE，输入 400 Hz 音频，经过真实 Session 和模拟识别、对话及合成服务，验证收到 800 Hz 的 PCMA 回复、BYE 成功和会话回收。
 
@@ -61,7 +61,7 @@ docker stop xavatar-fs-trunk-check
 
 | 阶段 | 改动范围 | 验收条件 |
 | --- | --- | --- |
-| 1 会话解耦 | [会话管理](../services/studio/session_manager.py)、[连接接口](../services/studio/media_connection.py)、[WebRTC 适配](../services/studio/rtc/connection.py) 和纯音频对话 | 两路状态互不影响，拒绝超限请求，协商失败、挂断、过期及进程退出均回收。纯语音跳过视频渲染，原直驱与音视频对话可用 |
+| 1 会话解耦 | [会话管理](../services/studio/session/manager.py)、[连接接口](../services/studio/media/connection.py)、[WebRTC 适配](../services/studio/rtc/connection.py) 和纯音频对话 | 两路状态互不影响，拒绝超限请求，协商失败、挂断、过期及进程退出均回收。纯语音跳过视频渲染，原直驱与音视频对话可用 |
 | 2 SIP 语音 | 建立可选的 PJSIP 信令和 aiortc 媒体入口。先通过本机直呼和静态中继跑通一路 PCMA，再支持分机注册、保活与外呼 | 双向语音可懂，自动分轮、打断、CANCEL、BYE、超时及重拨通过。未授权来源被拒绝，默认关闭 SIP |
 | 3 SIP 视频 | H.264 协商、数字人画面注入、音画同步、关键帧请求及丢包恢复 | 和目标 SIP 客户端互通，纯音频仍可接听。对 SIP 明文 RTP 单独做弱网测试，记录实际协商的反馈能力 |
 | 4 多路独立通话 | 同一号码多路来电，按通话隔离音频、视频和轮次。对模型服务做限流、排队和取消 | 两路同时说话不串音，挂断一路不影响另一路。容量不足时明确拒接，模型任务可回收 |

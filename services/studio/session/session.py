@@ -10,12 +10,12 @@ from aiortc.mediastreams import MediaStreamError
 from av import AudioResampler
 from yarl import URL
 
-from .diagnostics import Trace
-from .direct import DirectStream, RenderedReply, ReplyStream, resample_reply
-from .echo import PlaybackEcho
-from .media import Playback
-from .media_connection import MediaConnection
-from .providers import ProviderError
+from ..diagnostics.trace import Trace
+from ..renderer.direct import DirectStream, RenderedReply, ReplyStream, resample_reply
+from ..media.echo import PlaybackEcho
+from ..media.tracks import Playback
+from ..media.connection import MediaConnection
+from ..providers.client import ProviderError
 
 LOG = logging.getLogger(__name__)
 # 16 kHz × 2 字节 × 15 秒，限制单轮输入 PCM 总量

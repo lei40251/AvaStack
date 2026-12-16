@@ -11,8 +11,16 @@ COPY --from=dependencies / /opt/studio-dependencies/
 COPY requirements.txt .
 # 将当前构建上下文中的服务源码复制到镜像内
 COPY *.py ./studio/
-# 复制连接级 RTC 扩展，保持 studio.rtc 包导入结构
+# 按包复制 Studio 功能模块
+COPY api/ ./studio/api/
+COPY avatar/ ./studio/avatar/
+COPY diagnostics/ ./studio/diagnostics/
+COPY media/ ./studio/media/
+COPY providers/ ./studio/providers/
+COPY renderer/ ./studio/renderer/
 COPY rtc/ ./studio/rtc/
+COPY session/ ./studio/session/
+COPY sip/ ./studio/sip/
 # 复制内置演示视频等运行素材
 COPY assets/ ./studio/assets/
 # 复制浏览器页面与交互脚本

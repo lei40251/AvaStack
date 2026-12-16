@@ -8,13 +8,13 @@
 
 | 调用方 → 被调用方 | 接口/实现 | 输入 → 输出 |
 | --- | --- | --- |
-| 浏览器 → Studio | [HTTP 入口](../services/studio/__main__.py)、[客户端](../services/studio/web/client.js) | SDP Offer、连接选项 → 会话 ID、SDP Answer |
-| aiortc → Session | [Session.attach/receive](../services/studio/session.py) | 音频 MediaStreamTrack → 16 kHz mono s16le PCM |
+| 浏览器 → Studio | [HTTP 入口](../services/studio/api/app.py)、[客户端](../services/studio/web/client.js) | SDP Offer、连接选项 → 会话 ID、SDP Answer |
+| aiortc → Session | [Session.attach/receive](../services/studio/session/session.py) | 音频 MediaStreamTrack → 16 kHz mono s16le PCM |
 | Session → Turn | Turn.push/end | PCM bytes → 有界音频队列，None 表示结束 |
-| Session → Providers | [模型适配层](../services/studio/providers.py) | 音频队列 → ASR 文本 → LLM 文本 → TTS PCM |
+| Session → Providers | [模型适配层](../services/studio/providers/client.py) | 音频队列 → ASR 文本 → LLM 文本 → TTS PCM |
 | Providers → 模型服务 | WebSocket、HTTP/SSE、HTTP 表单 | 见下文服务契约及外部文档 |
-| Session → Playback → StudioTrack | [媒体模块](../services/studio/media.py) | PCM、视频帧、播放时刻 → aiortc 音视频帧 |
-| Session → Trace | [诊断模块](../services/studio/diagnostics.py) | 阶段事件、状态、RTP 计数 → 实时快照和轮次 JSON |
+| Session → Playback → StudioTrack | [媒体模块](../services/studio/media/tracks.py) | PCM、视频帧、播放时刻 → aiortc 音视频帧 |
+| Session → Trace | [诊断模块](../services/studio/diagnostics/trace.py) | 阶段事件、状态、RTP 计数 → 实时快照和轮次 JSON |
 | HTTP 入口 → RTC 扩展 | [RTC 模块](../services/studio/rtc/) | SDP、配置、连接实例 → 本连接的纠错、反馈和诊断包装 |
 
 模型服务互不直接调用，由 Studio 统一编排。默认不上传摄像头；浏览器上行音频，下行接收音视频。
@@ -275,8 +275,8 @@ Session.close() 幂等结束录音、取消采集/处理任务、保存诊断、
 | Settings.ice_servers(session_id, *, server=False) | ICE HTTP 路由或 offer 为媒体栈取得配置 | session_id:str，此项目分别传用途常量 browser/server，不是 Session.id；server:bool，true 时应用服务端 TURN 覆盖 | list<dict>，空或单项；无 URL 返回 []；有 URL 计算临时凭据，不测试连通性 |
 | create_app(settings) | 入口创建 HTTP 应用 | settings:Settings，上一步实例；必须有可写 data_dir 和正确服务配置 | aiohttp Application，闭包持有 sessions/capture_writers；生命周期中创建共享 HTTP/Providers，退出关闭会话 |
 | Providers(http, settings) | 应用生命周期调用 | http:共享 aiohttp.ClientSession，total=75s；settings:同一配置实例 | Providers；创建按文本键的进程内 OrderedDict 缓存，所有会话共用 |
-| [SessionManager](../services/studio/session_manager.py).create(connect, providers, settings, *, auto, direct, video, lease_seconds) | 接入端在事件循环内创建会话 | connect 是无参连接工厂，WebRTC 租期 3600 秒 | 满载时抛 SessionLimitReached。close(id) 合并重复释放，清理完成后归还名额 |
-| Session(connection, providers, settings, *, auto=False, direct=False, video=True) | SessionManager 创建 | [MediaConnection](../services/studio/media_connection.py) 由接入端实现，Providers 可共享 | 独立采集、VAD、播放和轮次状态。纯音频对话跳过头像、视频渲染和视频首帧检查 |
+| [SessionManager](../services/studio/session/manager.py).create(connect, providers, settings, *, auto, direct, video, lease_seconds) | 接入端在事件循环内创建会话 | connect 是无参连接工厂，WebRTC 租期 3600 秒 | 满载时抛 SessionLimitReached。close(id) 合并重复释放，清理完成后归还名额 |
+| Session(connection, providers, settings, *, auto=False, direct=False, video=True) | SessionManager 创建 | [MediaConnection](../services/studio/media/connection.py) 由接入端实现，Providers 可共享 | 独立采集、VAD、播放和轮次状态。纯音频对话跳过头像、视频渲染和视频首帧检查 |
 | Turn(session) | Session.open_turn 创建轮次 | session:str，Session.id，正常 32 位 hex；不是 Session 对象 | Turn；创建 Trace、101 容量队列、15 秒 end 定时器 |
 | Trace(session, identifier) | Turn 构造诊断 | 两个 str；前者连接 ID，后者新生成轮次 UUID | Trace；初始 recording，记录 UTC/单调起点，追加 input.start |
 

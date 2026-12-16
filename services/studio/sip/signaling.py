@@ -6,8 +6,8 @@ from ipaddress import IPv4Address
 
 import pjsua2 as pj
 
-from .sip_media import SipMedia, select_media
-from .session_manager import SessionLimitReached
+from .media import SipMedia, select_media
+from ..session.manager import SessionLimitReached
 
 LOG = logging.getLogger(__name__)
 
