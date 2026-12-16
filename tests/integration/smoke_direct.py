@@ -113,6 +113,8 @@ async def main(base):
     drains = []
 
     async def drain(track):
+        # 测试画面随音量变亮，真实头像则是局部运动。跳过黑色占位帧后比较缩略图。
+        first_picture = None
         try:
             while True:
                 frame = await track.recv()
@@ -120,8 +122,15 @@ async def main(base):
                 if track.kind == "audio":
                     if max(memoryview(frame.planes[0]).cast("h")) > 900:
                         signal["audio"].set()
-                elif memoryview(frame.planes[0])[frame.width // 2] > 60:
-                    signal["video"].set()
+                elif not signal["video"].is_set():
+                    plane = frame.reformat(width=96, height=96, format="gray").planes[0]
+                    data = bytes(plane)
+                    picture = b"".join(data[i:i + 96] for i in range(0, 96 * plane.line_size, plane.line_size))
+                    if max(picture) > 30:
+                        if first_picture is None:
+                            first_picture = picture
+                        elif picture != first_picture:
+                            signal["video"].set()
         except MediaStreamError:
             pass
 

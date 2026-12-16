@@ -54,7 +54,7 @@ ASR 输入为 16 kHz 单声道 S16LE，TTS 输出按配置采样率解释。详�
 
 [assets.py](../services/studio/avatar/assets.py) 处理照片和视频输入。create_avatar() 组织素材预处理、外部生成与校验。
 
-先读 normalize_input()，再看 create_avatar() 如何使用 xavatar_root 和目标目录。默认数字人库仍位于 services/studio/assets/avatars/。
+先读 normalize_input()，再看 create_avatar() 如何使用 xavatar_root 和目标目录。默认数字人库位于 services/studio/assets/avatars/。Docker 通过 [s3fd.py](../services/studio/avatar/s3fd.py) 准备并校验权重，照片和视频沿用 Windows 的生成流程。见[构建与使用](../README.md#docker-头像制作)。
 
 ## diagnostics 轮次诊断与统计
 

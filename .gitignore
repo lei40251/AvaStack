@@ -11,8 +11,8 @@ __pycache__/
 /secrets/**
 /models/**
 /assets/**
-# 正在制作的头像使用临时目录，完成后才纳入项目头像库
-/services/studio/assets/avatars/.avatar-*/
+# 保留已跟踪的示例，新上传的个人素材和临时目录不自动纳入源码
+/services/studio/assets/avatars/*
 # 本地交付产物
 /delivery/*
 # 离线 wheel 安装包保留在本机，避免将二进制依赖提交仓库
@@ -22,6 +22,7 @@ __pycache__/
 !/bin/
 /bin/*
 !/bin/studio
+!/bin/demo
 !/bin/tts-groups
 !/bin/start-demo.ps1
 # 本地资源准备、测试产物与工具数据

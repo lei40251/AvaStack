@@ -1,5 +1,21 @@
 # 离线交付准备
 
+统一 Docker Demo 另需 Wav2Lip INT8 模型、默认头像和 S3FD 权重。在联网构建机上准备好本地 Qwen CPU 镜像、Studio 基础镜像与 xavatar 源码，执行[头像制作准备与镜像构建](../README.md#docker-头像制作)。运行机器只需导入镜像并挂载模型和可写头像库，无需生成器源码。
+
+```bash
+# 联网构建机，在项目根目录执行
+bash bin/demo prepare-avatar
+bash bin/demo build studio wav2lip
+bash bin/demo config --images | sort -u | xargs docker image save -o demo-images.tar
+
+# 目标机另行复制模型目录与部署配置，准备本机 .env
+docker image load -i demo-images.tar
+bash bin/demo prepare-avatar /path/to/s3fd-619a316812.pth
+bash bin/demo up -d --no-build --pull never --wait studio
+```
+
+S3FD 文件位于 `DEMO_MODEL_DIR/s3fd.pth`，校验值见 [s3fd.py](../services/studio/avatar/s3fd.py)。不要随镜像分发用户上传的头像。
+
 仓库根目录下的 `delivery/` 用于存放另行准备的交付材料，当前仓库仅保留说明，不附带历史镜像归档、抓包或测试报告。
 
 交付需要按目标配置准备：

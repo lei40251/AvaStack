@@ -4,8 +4,51 @@ Studio 通过 WebRTC 接收浏览器音频，支持原声直驱和语音对话�
 
 ## 快速启动
 
-- 体验原声直驱、数字人口型和语音对话，按下方命令启动 Windows Demo，入口为 `http://127.0.0.1:29500/`。
+- 在 Intel GPU + WSL2 上优先使用[统一 Docker Demo](#统一-docker-demo)，同一页面可切换原声直驱和语音对话。原有 Windows 本机 Demo 仍可单独使用。
 - 部署 Linux 服务，按[正式部署](#正式部署)启动，默认入口端口为 `29400`。
+
+### 统一 Docker Demo
+
+在 Ubuntu WSL 仓库根目录运行。需要 Docker Desktop 开启 WSL 集成，WSL 中存在 `/dev/dxg`、`/usr/lib/wsl`，并已准备[本地模型和镜像](docs/deployment.md)。Studio 与渲染器复用本地基础镜像 `xavatar-studio/studio:0.1.1`，首次构建还需访问 Debian 软件源和 PyPI。不要同时运行占用相同端口的旧 Demo。
+
+```bash
+test -f .env || cp .env.example .env
+bash bin/demo config -q
+bash bin/demo prepare-avatar
+bash bin/demo build studio wav2lip
+bash bin/demo up -d --no-build --pull never --wait studio
+bash bin/demo ps
+```
+
+打开 [本机 Demo](http://127.0.0.1:29500/)，选择模式后点击「输入示例录音」或「连接麦克风」。切换前先断开。对话默认使用本地 FunASR、Qwen 和 MeloTTS，也可以在页面选择 MOSS 或 Kokoro。
+
+- `bin/demo` 依次合并正式配置、模型服务配置和 [统一入口](compose.unified.yaml)。Compose 从根目录 `.env` 读取参数，改动后再次运行上面的 up 命令。
+- `DEMO_PORT` 和 `DEMO_TURN_PORT` 控制本机端口，`DEMO_RENDER_PORT` 只用于容器内网。Studio 直接访问 `wav2lip` 服务，不使用 Windows 的渲染地址。两种模式共用同一渲染器，保留模板中的三个流式与模式开关为 1。
+- `DEMO_MODEL_DIR` 下需有 `DEMO_RENDER_MODEL` 指定的 XML、同名 BIN 和 `DEMO_RENDER_AVATAR` 指定的默认头像目录。`DEMO_AVATAR_DIR` 是可写头像库，默认与 Windows Demo 共用。上传照片和视频前请阅读[制作依赖和命令](#docker-头像制作)。
+- 查看日志用 `bash bin/demo logs -f studio wav2lip`。停止用 `bash bin/demo down`，保留命名卷。该部署面向本机 Intel GPU，不自动回退 CPU。
+
+### Docker 头像制作
+
+构建前将 `.env` 的 `DEMO_AVATAR_SOURCE` 指向原 xavatar 仓库的 `avatars/wav2lip` 目录，默认是 `../xavatar/avatars/wav2lip`。构建会复制其中的 `genavatar_ext.py`、`face_detection/`，并从本机 Qwen 镜像复用 Python 3.12 CPU 版 PyTorch。运行时无需启动 Windows Python 或挂载 xavatar 源码。头像检测使用 CPU，口型渲染仍使用 Intel GPU。
+
+首次准备或升级旧 Demo 时，在仓库根目录执行以下命令。已按上方快速启动完成构建的用户可以直接使用页面。
+
+```bash
+# 自动下载并校验 S3FD，已有同名文件时只校验
+bash bin/demo prepare-avatar
+# 离线机器可改用以下命令导入本地权重
+# bash bin/demo prepare-avatar /path/to/s3fd-619a316812.pth
+
+# 修改生成脚本、检测依赖或更新旧镜像后重新构建
+bash bin/demo build wav2lip
+bash bin/demo up -d --no-build --pull never --wait studio
+bash bin/demo logs --tail 50 wav2lip
+curl -fsS http://127.0.0.1:29500/api/avatars
+```
+
+在页面断开当前通话，展开「从照片或视频制作头像」，填写名称并上传。生成成功后自动选中新头像，再选择直驱或对话。命令行方式见[头像接口](docs/external-api.md#头像制作与选择)。端口改动后请同步替换示例中的 29500。
+
+头像库需允许容器用户 UID 1000 读写，模型目录只读挂载。头像随宿主机目录持久化，重建容器不会清空。请勿将个人素材打包或提交到 Git。
 
 ### Windows 本机 Demo
 
@@ -39,7 +82,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\bin\start-demo.ps1
 
 Demo 的「头像」区可从单人正面 JPG、PNG、MP4、MOV 或 WebM 制作头像。照片和视频均调用 xavatar 原有的 `avatars.wav2lip.genavatar_ext`，使用 S3FD 生成人脸裁图。默认使用同级的 `xavatar` 仓库，可通过 `--xavatar-root` 指定其他路径。头像制作需要 PyTorch、OpenCV、Pillow、tqdm 和 S3FD 权重。可通过 `--xavatar-python` 指定独立的 xavatar Python 环境；Renderer 仍需 Pillow 来校正上传照片的方向。
 
-文件需小于 32 MB，视频最长 10 秒。视频按 25 fps 处理，CPU 制作可能需要几分钟。生成的头像默认写入项目的 `services/studio/assets/avatars/`，提交时可将完整头像目录与代码一起纳入 Git。可通过 `--avatar-library` 指定其他目录。头像库最多保存 20 个新头像。
+文件需小于 32 MB，视频最长 10 秒。视频按 25 fps 处理，CPU 制作可能需要几分钟。生成的头像默认写入项目的 `services/studio/assets/avatars/`。原生启动可通过 `--avatar-library` 指定其他目录。头像库上限为 20 个。
 
 下拉框在连接前选择。新头像制作成功后自动选中，可用于原声直驱和流式对话。当前会话要换头像时，先断开再连接。默认头像和新头像共用启动时加载的 INT8 模型。
 

@@ -1,0 +1,6 @@
+openvino==2026.5.1
+opencv-python-headless==5.1.0.95
+numpy==2.5.5
+librosa==1.0.1
+scipy==1.18.1
+pillow==12.3.0

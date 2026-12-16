@@ -286,6 +286,10 @@ class Renderer:
                     if len(chunks) != WINDOW_CHUNKS:
                         continue
                     await emit(2)
+            except ConnectionResetError:
+                # 用户断开时，正在推理的最后一批可能晚于 WebSocket 关闭。
+                if not ws.closed and request.transport is not None and not request.transport.is_closing():
+                    raise
             finally:
                 task.cancel()
         return ws
@@ -294,6 +298,8 @@ class Renderer:
 def create_app(renderer, avatar_library=None, *, xavatar_root=XAVATAR_DEFAULT_ROOT, xavatar_python=None):
     app = web.Application(client_max_size=1536 * 1024)
     upload_lock = asyncio.Lock()
+    # 缺少生成脚本时仍允许选择已有头像。
+    can_upload = avatar_library is not None and (xavatar_root / "avatars/wav2lip/genavatar_ext.py").is_file()
 
     def list_avatars():
         if avatar_library is None or not avatar_library.is_dir():
@@ -335,10 +341,10 @@ def create_app(renderer, avatar_library=None, *, xavatar_root=XAVATAR_DEFAULT_RO
 
     async def avatars(_):
         return web.json_response({"avatars": await asyncio.to_thread(list_avatars),
-                                  "upload": avatar_library is not None})
+                                  "upload": can_upload})
 
     async def upload(request):
-        if avatar_library is None:
+        if not can_upload:
             raise web.HTTPNotFound(text="头像上传未启用")
         if request.content_type != "multipart/form-data":
             raise web.HTTPUnsupportedMediaType(text="请使用文件上传表单")
@@ -399,7 +405,13 @@ def main():
                         help="xavatar checkout containing avatars/wav2lip/genavatar_ext.py")
     parser.add_argument("--xavatar-python", type=Path,
                         help="Python executable with xavatar generation dependencies (defaults to current Python)")
+    parser.add_argument("--local-s3fd", action="store_true", help="仅使用预先校验的本地 S3FD 权重")
     args = parser.parse_args()
+    if args.local_s3fd:
+        from ..avatar.s3fd import verified
+        weights = args.xavatar_root / "avatars/wav2lip/face_detection/detection/sfd/s3fd.pth"
+        if not verified(weights):
+            parser.error("S3FD 权重缺失或校验失败，请先执行 bash bin/demo prepare-avatar")
     renderer = Renderer(args.model, args.avatar, direct_first_frame=args.direct_first_frame)
     web.run_app(create_app(renderer, args.avatar_library, xavatar_root=args.xavatar_root,
                            xavatar_python=args.xavatar_python), host=args.host, port=args.port)

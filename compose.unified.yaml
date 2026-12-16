@@ -1,0 +1,70 @@
+# 与 compose.yaml 和 compose.demo.yaml 依次合并，复用模型、TURN 和数据卷。
+services:
+  studio:
+    profiles: !reset []
+    image: xavatar-studio/studio:unified
+    ports: !override
+      - "127.0.0.1:${DEMO_PORT:-29500}:${DEMO_PORT:-29500}"
+    environment:
+      STUDIO_PORT: "${DEMO_PORT:-29500}"
+      STUDIO_BIND_HOST: "0.0.0.0"
+      STUDIO_DIRECT_RENDER_URL: "ws://wav2lip:${DEMO_RENDER_PORT:-29521}/stream"
+      STUDIO_DEMO_MODE_PICKER: "${STUDIO_DEMO_MODE_PICKER:-1}"
+      STUDIO_ASR_SESSION_STREAMING: "${STUDIO_ASR_SESSION_STREAMING:-1}"
+      STUDIO_RENDER_REPLY_STREAMING: "${STUDIO_RENDER_REPLY_STREAMING:-1}"
+      STUDIO_TTS_MOSS_URL: "http://mosstts:50000"
+      STUDIO_TTS_KOKORO_URL: "http://kokoro:50000"
+    depends_on:
+      wav2lip:
+        condition: service_healthy
+      mosstts:
+        condition: service_healthy
+      kokoro:
+        condition: service_healthy
+
+  # 容器间直接通信，原生模式的宿主机代理无需启动。
+  demo-tts-relay:
+    profiles: [native]
+
+  wav2lip:
+    image: xavatar-studio/wav2lip:ov-2026.5.1
+    build:
+      context: ./services/studio
+      dockerfile: docker/Dockerfile.renderer
+      additional_contexts:
+        avatar_source: ${DEMO_AVATAR_SOURCE:-../xavatar/avatars/wav2lip}
+        torch_cpu: docker-image://${QWEN_IMAGE:-xavatar-studio/qwen:local-cpu}
+    init: true
+    devices:
+      - /dev/dxg:/dev/dxg
+    volumes:
+      - /usr/lib/wsl:/usr/lib/wsl:ro
+      - type: bind
+        source: ${DEMO_MODEL_DIR:-./models/wav2lip-direct}
+        target: /models
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${DEMO_AVATAR_DIR:-./services/studio/assets/avatars}
+        target: /avatars
+        bind:
+          create_host_path: false
+    command:
+      - /models/${DEMO_RENDER_MODEL:-wav2lip-real-int8.xml}
+      - /models/${DEMO_RENDER_AVATAR:-wav2lip256_avatar1}
+      - --avatar-library
+      - /avatars
+      - --xavatar-root
+      - /opt/xavatar
+      - --local-s3fd
+      - --host
+      - 0.0.0.0
+      - --port
+      - "${DEMO_RENDER_PORT:-29521}"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:${DEMO_RENDER_PORT:-29521}/avatars', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      start_period: 90s
+      retries: 6

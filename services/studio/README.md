@@ -4,6 +4,8 @@
 
 ## 构建与运行
 
+统一 Docker Demo 的照片、视频制作及权重准备见[根目录说明](../../README.md#docker-头像制作)。从仓库根目录执行 `bash bin/demo prepare-avatar` 和 `bash bin/demo build wav2lip`，以便加载 Compose 中声明的生成脚本和 CPU PyTorch 构建上下文。
+
 在仓库根目录执行以下命令构建 Studio 镜像。
 
 ~~~bash

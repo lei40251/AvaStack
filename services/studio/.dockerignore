@@ -1,0 +1,4 @@
+# 用户头像由 Renderer 挂载，避免上传到构建上下文和写入镜像层。
+assets/avatars/
+**/__pycache__/
+**/*.pyc

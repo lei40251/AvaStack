@@ -689,6 +689,21 @@ curl -fS http://127.0.0.1:18081/render -H 'Content-Type: audio/wav' \
 
 本表是程序配置能力，不保证每项都已由 Compose 透传。直接启动 Settings.load() 默认 TTS_SPEAKER 为“中文女”，与自带 MeloTTS 所需 ZH 不符；正式 Compose 和 Demo 均显式使用 ZH。分句/FEC 的代码默认与 Compose 默认也有差异，部署应按 [README](../README.md#正式部署的分句流水配置) 与实际文件组合确认。
 
+## 头像制作与选择
+
+先按[部署说明](../README.md#docker-头像制作)准备权重。以下命令从 Studio 入口上传，使用实际端口和本机素材路径替换示例。每次上传会创建一个新头像。
+
+```bash
+base=http://127.0.0.1:29500
+curl -fsS "$base/api/avatars"
+curl --fail-with-body -F 'name=照片头像' -F 'media=@/path/to/portrait.jpg' "$base/api/avatars"
+curl --fail-with-body -F 'name=视频头像' -F 'media=@/path/to/clip.mp4' "$base/api/avatars"
+```
+
+- GET 返回 `avatars` 列表和 `upload` 开关。POST 使用 multipart/form-data，名称为 1 至 40 个可显示字符，成功返回 HTTP 201 及 `id`、`name`。
+- 支持 JPG、PNG、MP4、MOV、WebM。包含表单开销的请求体必须小于 32 MB，视频不超过 10 秒。一次只制作一个头像，制作中或库满时返回 409。
+- 建连时将返回的 `id` 填入 `POST /api/rtc` 的 `avatar` 字段，SDP 需包含视频轨。直驱和流式对话均可使用。切换头像需要重新建连。
+
 ## 5. 对接验收建议
 
 先确认健康检查、Origin/认证和 ICE，再验证真实音频经 ASR → LLM → TTS → WebRTC 回传；健康检查成功不能替代完整链路验收。覆盖手动或自动分轮、空语音、上游失败、结束后下载和主动断开。更换引擎须核对采样率/音色/长度限制，更换浏览器或升级 aiortc 须核对实际 SDP 和媒体收发。已有脚本见 [测试说明](testing.md)。

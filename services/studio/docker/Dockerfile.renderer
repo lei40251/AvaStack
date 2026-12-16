@@ -1,0 +1,28 @@
+# 与 Studio 复用已安装 PyAV、aiohttp 的 Python 3.12 基础镜像。
+ARG STUDIO_BASE=xavatar-studio/studio:0.1.1
+FROM ${STUDIO_BASE}
+USER root
+WORKDIR /app
+# 当前 trixie 仓库未提供支持本机 WSL /dev/dxg 的 Intel OpenCL ICD。
+RUN echo "deb http://deb.debian.org/debian bookworm main" > /etc/apt/sources.list.d/intel-opencl.list \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends intel-opencl-icd=22.43.24595.41-1 libgomp1 clinfo \
+    && rm -rf /var/lib/apt/lists/*
+COPY requirements/renderer.txt /tmp/renderer.txt
+RUN python -m pip install --no-cache-dir -r /tmp/renderer.txt
+# 同一 Python 3.12 ABI，复用本地 Qwen 镜像的 CPU PyTorch 和制作依赖。
+RUN --mount=from=torch_cpu,source=/usr/local/lib/python3.12/site-packages,target=/deps \
+    cd /usr/local/lib/python3.12/site-packages && \
+    cp -a /deps/torch /deps/torchgen /deps/torch-*.dist-info /deps/tqdm /deps/filelock /deps/fsspec \
+          /deps/sympy /deps/mpmath /deps/networkx /deps/jinja2 /deps/markupsafe . \
+    && python -c "import torch, tqdm; assert not torch.version.cuda"
+COPY --from=avatar_source genavatar_ext.py /opt/xavatar/avatars/wav2lip/
+COPY --from=avatar_source face_detection/ /opt/xavatar/avatars/wav2lip/face_detection/
+RUN ln -sf /models/s3fd.pth /opt/xavatar/avatars/wav2lip/face_detection/detection/sfd/s3fd.pth
+WORKDIR /opt/demo/services
+COPY *.py ./studio/
+COPY avatar/ ./studio/avatar/
+COPY renderer/ ./studio/renderer/
+ENV LD_LIBRARY_PATH=/usr/lib/wsl/lib NUMBA_CACHE_DIR=/tmp/numba HOME=/tmp
+USER 1000:1000
+ENTRYPOINT ["python", "-u", "-m", "studio.renderer.wav2lip_renderer"]

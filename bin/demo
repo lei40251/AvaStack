@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# 在 Ubuntu WSL 内运行，固定项目名，避免覆盖原生 Demo 的模型容器。
+set -euo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+compose=(docker compose --env-file .env -p xavatar-unified
+    -f compose.yaml -f compose.demo.yaml -f compose.unified.yaml)
+if [[ ${1:-} == prepare-avatar ]]; then
+    shift
+    model_dir=$("${compose[@]}" config --format json | python3 -c '
+import json, sys
+mounts = json.load(sys.stdin)["services"]["wav2lip"]["volumes"]
+print(next(v["source"] for v in mounts if v["target"] == "/models"))')
+    exec python3 services/studio/avatar/s3fd.py "$model_dir" "$@"
+fi
+exec "${compose[@]}" "$@"
