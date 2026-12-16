@@ -23,9 +23,9 @@ from aiortc.mediastreams import MediaStreamError
 from smoke_demo import Input
 from studio.__main__ import create_app as studio_app
 from studio.config import Settings
-from studio.direct import STREAM_VIDEO_FPS
+from studio.renderer.direct import STREAM_VIDEO_FPS
 from studio.media import StudioTrack
-from studio.wav2lip_renderer import STREAM_SIZE, Renderer, create_app as renderer_app
+from studio.renderer.wav2lip_renderer import STREAM_SIZE, Renderer, create_app as renderer_app
 
 logging.getLogger("aiortc.rtcdtlstransport").setLevel(logging.WARNING)
 

@@ -82,7 +82,7 @@ function Initialize-DemoPython([string]$Interpreter) {
     Write-Host "Preparing Python 3.12 environment: $environment"
     & $runtimePython -I -m venv $environment | Out-Host
     if ($LASTEXITCODE -ne 0) { throw 'Could not create the project Python 3.12 environment.' }
-    $requirements = Join-Path $root 'services\studio\requirements.txt'
+    $requirements = Join-Path $root 'services\studio\requirements\base.txt'
     & $managedPython -I -m pip install -r $requirements openvino opencv-python-headless librosa scipy Pillow | Out-Host
     if ($LASTEXITCODE -ne 0) { throw 'Could not install the Studio and Renderer dependencies.' }
     if (!(Test-DemoPython $managedPython)) { throw "The prepared Python environment is incomplete: $environment" }
@@ -188,7 +188,7 @@ try {
     }
     Write-Host 'Starting the OpenVINO Renderer...'
     $renderer = Start-Process @processOptions `
-        -ArgumentList ('-u -m studio.wav2lip_renderer "{0}" "{1}" --port 29521' -f $Model, $Avatar) `
+        -ArgumentList ('-u -m studio.renderer.wav2lip_renderer "{0}" "{1}" --port 29521' -f $Model, $Avatar) `
         -RedirectStandardOutput (Join-Path $logDir 'renderer.stdout.log') `
         -RedirectStandardError (Join-Path $logDir 'renderer.stderr.log')
     $processes += $renderer

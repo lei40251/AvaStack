@@ -21,7 +21,7 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 from studio.config import Settings
-from studio.session_manager import SessionManager
+from studio.session.manager import SessionManager
 from studio.sip import SipEndpoint
 
 HOST = "127.0.0.1"

@@ -5,7 +5,7 @@ services:
     image: xavatar-studio/studio:direct-local
     build:
       context: ./services/studio
-      dockerfile: Dockerfile.demo
+      dockerfile: docker/Dockerfile.demo
     environment:
       STUDIO_BIND_HOST: 0.0.0.0
       STUDIO_PORT: "29500"
@@ -20,4 +20,4 @@ services:
   renderer-direct:
     image: xavatar-studio/studio:direct-local
     pull_policy: never
-    entrypoint: ["python", "-m", "studio.direct_renderer"]
+    entrypoint: ["python", "-m", "studio.renderer.direct_renderer"]

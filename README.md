@@ -23,7 +23,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\bin\start-demo.ps1
 
 #### 首次准备
 
-- 启动 Docker。使用 Docker Desktop 时，在设置中为仓库所在的 WSL 发行版启用 WSL 集成，并确认在该发行版可运行 `docker info`。准备 `models/` 下的模型和本地镜像，见[离线交付准备](delivery/README.md)。在 WSL 可用 `bash bin/tts-groups --native-ports check` 检查资源，用 `bash bin/tts-groups status` 查看容器状态。
+- 启动 Docker。使用 Docker Desktop 时，在设置中为仓库所在的 WSL 发行版启用 WSL 集成，并确认在该发行版可运行 `docker info`。准备 `models/` 下的模型和本地镜像，见[离线交付准备](docs/deployment.md)。在 WSL 可用 `bash bin/tts-groups --native-ports check` 检查资源，用 `bash bin/tts-groups status` 查看容器状态。
 - 准备可用的 OpenVINO GPU 环境。脚本会复用已就绪的项目 Windows 虚拟环境，也可用 `-Python` 指定已装好依赖的 Python 3.12。首次准备需要 Windows 上的 `uv`，脚本会将 Python 3.12 放在 `.local/windows-demo-python/`，并在 `.local/windows-demo-venv/` 安装依赖。
 - 默认从 `models/wav2lip-direct/` 读取 `wav2lip-real-int8.xml`、同名 `.bin` 和 `wav2lip256_avatar1/`。头像目录包含 `full_imgs`、`face_imgs`、`coords.pkl`，脸部裁图为 256×256。资源放在其他目录时，用 `-Model` 和 `-Avatar` 指定。
 
@@ -53,7 +53,7 @@ Demo 的「头像」区可从单人正面 JPG、PNG、MP4、MOV 或 WebM 制作�
 test -f .env || cp .env.example .env
 ```
 
-依照 [.env.example](.env.example) 填写配置，并按[离线交付准备](delivery/README.md)准备模型和镜像。云端 Qwen 密钥放在 `secrets/qwen_api_key`。已有兼容 LLM 可设置 `LLM_BASE_URL` 和 `LLM_MODEL`。准备好后执行：
+依照 [.env.example](.env.example) 填写配置，并按[离线交付准备](docs/deployment.md)准备模型和镜像。云端 Qwen 密钥放在 `secrets/qwen_api_key`。已有兼容 LLM 可设置 `LLM_BASE_URL` 和 `LLM_MODEL`。准备好后执行：
 
 ```bash
 bash bin/studio check
@@ -83,7 +83,7 @@ docker compose -f compose.yaml -f compose.local-llm.yaml up -d --no-build --pull
 | `STUDIO_OPUS_FEC` | `1` | Opus 带内 FEC，实际发送需对端协商 |
 | `STUDIO_RTC_DIAGNOSTICS` | `0` | 明文媒体抓包开关 |
 
-环境变量改动通过重新创建使用该配置的容器应用。源码改动需要相应的新镜像。离线准备见 [交付说明](delivery/README.md)。
+环境变量改动通过重新创建使用该配置的容器应用。源码改动需要相应的新镜像。离线准备见 [交付说明](docs/deployment.md)。
 
 ## 媒体链路与接口
 
@@ -101,6 +101,19 @@ docker compose -f compose.yaml -f compose.local-llm.yaml up -d --no-build --pull
 
 ## 文档与测试
 
-- [接口文档索引](docs/README.md)
-- [服务源码说明](services/README.md)
-- [测试入口](tests/README.md)
+[服务架构](docs/architecture.md) · [Studio 模块入口](services/studio/README.md) · [Studio 源码学习指南](docs/studio.md)
+
+| 文档 | 内容 |
+| --- | --- |
+| [外部对接](docs/external-api.md) | WebRTC 建连、直驱与对话、状态、日志下载、模型服务替换 |
+| [模块接口](docs/module-interfaces.md) | Studio 内部编排、队列、媒体轨和生命周期 |
+| [协议参考](docs/protocol-reference.md) | FunASR、LLM、TTS、Renderer 与 RTP/RTCP 消息 |
+| [诊断字典](docs/trace-schema.md) | 直驱与对话 trace、阶段事件、诊断 ZIP 和 RTC 记录 |
+| [音频弱网](docs/audio-resilience.md) | RED、Opus FEC、PLC 与抓包排查 |
+| [术语表](docs/glossary.md) | 媒体与协商术语 |
+| [联调记录](docs/media-integration.md) | 2026-12-06 测试范围与结果 |
+| [SIP 接入](docs/sip-plan.md) | 电话接入、依赖安装与本机回环 |
+| [测试指南](docs/testing.md) | 单元测试、Demo 联调与弱网验证 |
+| [离线交付](docs/deployment.md) | 镜像、模型、离线依赖与交付验收 |
+
+接口默认值以代码与实际 Compose 组合为准。

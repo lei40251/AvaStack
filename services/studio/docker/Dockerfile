@@ -4,7 +4,7 @@ FROM python:3.12-slim-bookworm
 # 设置后续构建指令和容器命令的默认工作目录
 WORKDIR /app
 # 先复制依赖清单，便于复用后续安装层缓存
-COPY requirements.txt .
+COPY requirements/base.txt ./requirements.txt
 # 安装当前服务锁定版本的 Python 依赖，安装源和版本保持原值
 RUN pip install --no-cache-dir -r requirements.txt
 # 将当前构建上下文中的服务源码复制到镜像内

@@ -12,6 +12,7 @@ services:
     build:
       # 构建上下文目录，COPY 的普通源路径相对此目录解析
       context: ./services/studio
+      dockerfile: docker/Dockerfile
     # 容器网络模式；host 直接使用宿主网络，!reset 清除基础配置
     network_mode: host
     # 容器运行 UID:GID，需与可写数据卷权限匹配

@@ -7,7 +7,7 @@
 在项目根目录使用 Windows x64 和 Demo 的 Python 3.12。当前机器已将第三方 PJSUA2 绑定放在 `.local/pjsip/win`，新环境才需要安装。安装时使用带 pip 的 Python 3.12 执行以下命令。
 
 ```powershell
-py -3.12 -m pip install --only-binary=:all: --no-deps --require-hashes -r services/studio/requirements-sip-win.txt --target .local/pjsip/win
+py -3.12 -m pip install --only-binary=:all: --no-deps --require-hashes -r services/studio/requirements/sip-win.txt --target .local/pjsip/win
 ```
 
 启动 Demo 前设置以下环境变量。端口为 0 或未设置时不开启 SIP，不导入绑定。
@@ -74,4 +74,4 @@ docker stop xavatar-fs-trunk-check
 - 当前 STUDIO_MAX_SESSIONS 默认 4，约束单进程活动、协商及清理中的会话总数。WebRTC 租期保持一小时。额度不代表模型能实时服务的并发数。
 - PJSIP 只负责呼叫和 SDP 协商。SIP 使用普通 UDP 传输，不自动获得 WebRTC 的 ICE、DTLS、SRTP 或 TWCC。测试中继先限制在受控网络，不把 SIP 接口直接暴露到公网。
 
-回归入口见[测试说明](../tests/README.md)。[会话测试](../tests/unit/test_session_manager.py)使用真实的本机 WebRTC 和替代模型，验证会话及媒体边界。SIP 呼叫通过上面的独立脚本验收。
+回归入口见[测试说明](testing.md)。[会话测试](../tests/unit/test_session_manager.py)使用真实的本机 WebRTC 和替代模型，验证会话及媒体边界。SIP 呼叫通过上面的独立脚本验收。

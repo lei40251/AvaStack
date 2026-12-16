@@ -166,7 +166,8 @@ def build(config, requested, docker_command=None, *, pull_base=False):
         run(["docker", "pull", PYTHON_IMAGE])
     print("构建目标: " + ", ".join(targets), flush=True)
     if "base" in targets:
-        run(["docker", "build", "--pull=false", "-t", BASE_IMAGE, "services/studio"])
+        run(["docker", "build", "--pull=false", "-f", "services/studio/docker/Dockerfile",
+             "-t", BASE_IMAGE, "services/studio"])
     services = [target for target in targets if target != "base"]
     if services:
         run((docker_command or compose()) + ["build", "--pull=false", *services])

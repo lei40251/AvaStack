@@ -15,7 +15,7 @@ from aiortc import AudioStreamTrack, RTCConfiguration, RTCPeerConnection, RTCSes
 from studio.__main__ import create_app
 from studio.config import Settings
 from studio.providers import Providers
-from studio.session_manager import SessionLimitReached, SessionManager
+from studio.session.manager import SessionLimitReached, SessionManager
 
 
 class SessionManagerTests(unittest.IsolatedAsyncioTestCase):

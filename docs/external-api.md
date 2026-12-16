@@ -2,7 +2,7 @@
 
 依据当前仓库实现整理。本文区分业务客户端接入 Studio 和模型服务替换两种方向；进程内接口见 [模块间文档](module-interfaces.md)。地址、端口随部署配置变化，以下 Studio 示例使用 http://127.0.0.1:29400；本机独立正式部署入口见 [README](../README.md#独立本地-qwen-部署)。
 
-详细索引：[逐接口说明](#26-逐接口使用说明) · [响应与事件字段](trace-schema.md) · [WS/SSE/媒体协议字段](protocol-reference.md) · [全部文档](README.md)
+详细索引：[逐接口说明](#26-逐接口使用说明) · [响应与事件字段](trace-schema.md) · [WS/SSE/媒体协议字段](protocol-reference.md) · [全部文档](../README.md#文档与测试)
 
 ## 1. 通用约定
 
@@ -277,7 +277,7 @@ iceServers 为数组；未配置 TURN_URL 时为空。iceTransportPolicy 仅在 
 
 每个会话使用一条 Renderer WebSocket 连接。Studio 每条二进制消息发送 640 字节的 16 kHz 单声道 s16le PCM（20 ms）。Renderer 每条返回消息对应两块音频，依次为从 0 开始的 4 字节大端序号、原样回传的 1280 字节 PCM 和一张 JPEG。Studio 校验序号和 PCM，将两个音频块与视频帧排到同一个 40 ms 播放时隙。模拟 Renderer 的测试画面亮度随 PCM 峰值变化。
 
-真实 Renderer 使用 `python -m studio.wav2lip_renderer <INT8 XML> <头像目录>`。它监听本机 29501，使用 OpenVINO `GPU`，每批推理两帧。运行环境需要将 `services` 加入 `PYTHONPATH`，并安装 Studio 依赖及 `openvino`、`opencv-python-headless`、`librosa` 和 `scipy`。头像目录使用 xavatar 的 `full_imgs`、`face_imgs` 和 `coords.pkl`，脸部裁图须为 256×256。Studio 在同一主机原生运行时，将 `STUDIO_DIRECT_RENDER_URL` 指向 `ws://127.0.0.1:29501/stream`。
+真实 Renderer 使用 `python -m studio.renderer.wav2lip_renderer <INT8 XML> <头像目录>`。它监听本机 29501，使用 OpenVINO `GPU`，每批推理两帧。运行环境需要将 `services` 加入 `PYTHONPATH`，并安装 Studio 依赖及 `openvino`、`opencv-python-headless`、`librosa` 和 `scipy`。头像目录使用 xavatar 的 `full_imgs`、`face_imgs` 和 `coords.pkl`，脸部裁图须为 256×256。Studio 在同一主机原生运行时，将 `STUDIO_DIRECT_RENDER_URL` 指向 `ws://127.0.0.1:29501/stream`。
 
 配置 `STUDIO_DIRECT_RENDER_URL` 后，对话模式默认复用会话级 Renderer 连接。收音、识别和等待回复时持续送静音，使用头像序列作为动态待机画面。播报时送 TTS PCM，由 Renderer 返回配对的口型帧。插话打断会丢弃旧回复尚未发送的音视频并恢复静音输入。设置 `STUDIO_RENDER_REPLY_STREAMING=0` 可使用原来的逐轮播放路径。
 
@@ -691,4 +691,4 @@ curl -fS http://127.0.0.1:18081/render -H 'Content-Type: audio/wav' \
 
 ## 5. 对接验收建议
 
-先确认健康检查、Origin/认证和 ICE，再验证真实音频经 ASR → LLM → TTS → WebRTC 回传；健康检查成功不能替代完整链路验收。覆盖手动或自动分轮、空语音、上游失败、结束后下载和主动断开。更换引擎须核对采样率/音色/长度限制，更换浏览器或升级 aiortc 须核对实际 SDP 和媒体收发。已有脚本见 [测试说明](../tests/README.md)。
+先确认健康检查、Origin/认证和 ICE，再验证真实音频经 ASR → LLM → TTS → WebRTC 回传；健康检查成功不能替代完整链路验收。覆盖手动或自动分轮、空语音、上游失败、结束后下载和主动断开。更换引擎须核对采样率/音色/长度限制，更换浏览器或升级 aiortc 须核对实际 SDP 和媒体收发。已有脚本见 [测试说明](testing.md)。

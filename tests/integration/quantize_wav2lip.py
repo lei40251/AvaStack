@@ -8,8 +8,8 @@ import nncf
 import numpy as np
 import openvino as ov
 
-from studio.direct import PCM_CHUNK, RATE
-from studio.wav2lip_renderer import Avatar, Mel, WINDOW_CHUNKS
+from studio.renderer.direct import PCM_CHUNK, RATE
+from studio.renderer.wav2lip_renderer import Avatar, Mel, WINDOW_CHUNKS
 
 
 def quantize(model_path, avatar_path, audio_path, output_path):

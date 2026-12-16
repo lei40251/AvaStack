@@ -175,7 +175,7 @@ async def verify(base, *, loopback=False, loopback_gain=0.25, tts_engine=None, c
 
 
 async def main(args):
-    from studio.wav2lip_renderer import Renderer
+    from studio.renderer.wav2lip_renderer import Renderer
 
     renderer = Renderer(args.model, args.avatar)
     app = web.Application()

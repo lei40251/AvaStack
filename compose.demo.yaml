@@ -117,7 +117,7 @@ services:
     # 显式构建时使用的上下文和参数，日常启动脚本禁止自动构建
     build:
       # 覆盖构建使用的 Dockerfile，路径相对已有构建上下文
-      dockerfile: Dockerfile.demo
+      dockerfile: docker/Dockerfile.demo
     # 容器网络模式；host 直接使用宿主网络，!reset 清除基础配置
     network_mode: !reset null
     # 容器运行 UID:GID，需与可写数据卷权限匹配

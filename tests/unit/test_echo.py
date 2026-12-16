@@ -3,7 +3,7 @@ from array import array
 from audioop import add, mul, rms
 from random import Random
 
-from studio.echo import PlaybackEcho, RATE, SEARCH_SAMPLES
+from studio.media.echo import PlaybackEcho, RATE, SEARCH_SAMPLES
 
 
 class PlaybackEchoTests(unittest.TestCase):
