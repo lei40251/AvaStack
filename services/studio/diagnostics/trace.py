@@ -1,35 +1,13 @@
-# 单轮对话的阶段事件、耗时与 RTP 计数快照
-# 实时响应可带文本预览，持久化结果记录结构化诊断；通过临时文件替换避免读取半份记录
+"""轮次事件、耗时、快照和原子写入。"""
+
 import asyncio
 import json
 import time
-from collections import Counter
-from operator import itemgetter
 from pathlib import Path
+from .statistics import RTP_COUNTERS, RTP_KEY, rtp_delta
 
-RTP_COUNTERS = ("packetsSent", "packetsReceived", "packetsLost")
-RTP_KEY = itemgetter("type", "kind", "ssrc")
 
 STAGES = ("asr", "llm", "tts", "render", "media")
-
-
-def rtp_delta(start, end):
-    """RTCP 报告源可由音视频共用。两端都能唯一定位的流才计算差值。"""
-    before = {RTP_KEY(row): row for row in start}
-    start_counts = Counter(map(RTP_KEY, start))
-    end_counts = Counter(map(RTP_KEY, end))
-    result = []
-    for row in end:
-        key = RTP_KEY(row)
-        delta = {name: row[name] for name in ("type", "kind", "ssrc")}
-        if start_counts[key] == end_counts[key] == 1:
-            baseline = before[key]
-            counters = {k: row[k] - baseline[k] for k in RTP_COUNTERS if k in row and k in baseline}
-            # 收发总数回退意味着基线不再可靠。迟到包可能单独使累计丢包数减少。
-            if counters.get("packetsSent", 0) >= 0 and counters.get("packetsReceived", 0) >= 0:
-                delta.update(counters)
-        result.append(delta)
-    return result
 
 
 class Trace:

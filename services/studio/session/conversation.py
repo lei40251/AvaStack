@@ -1,0 +1,285 @@
+"""轮次切换、打断、回复生成及播放调度。"""
+
+import asyncio
+import logging
+import time
+from yarl import URL
+
+from ..renderer.reply import RenderedReply, resample_reply
+from ..media.tracks import Playback
+from ..providers.client import ProviderError
+from .turn import INPUT_LIMIT, Turn
+
+
+LOG = logging.getLogger(__package__ + ".session")
+# 自动开轮的能量门槛和持续有声时长
+VAD_RMS = 350
+VAD_START_MS = 60
+
+
+class ConversationMixin:
+    def on_asr_segment(self, event):
+        if self.closed or self.capture_ended:
+            return
+        index = event.get("index")
+        kind = event.get("slice_type")
+        text = (event.get("text") or "").strip()
+        if type(index) is not int or index < self.asr_segment or kind not in (0, 1, 2) or not text:
+            return
+        if index > self.asr_segment:
+            self.asr_segment = index
+            if self.busy and self.turn.recording:
+                self.asr_turn = None
+                return
+            previous = self.job if self.busy else None
+            if previous is not None and self.turn.trace.status in ("processing", "playing"):
+                self.interrupt_reply(index)
+            self.asr_turn = self.open_turn(streaming=True, previous=previous)
+            self.asr_turn.trace.mark("asr.start", segment=index)
+            self.asr_turn.trace.mark("asr.first_text")
+        turn = self.asr_turn
+        if turn is None or not turn.recording:
+            return
+        if kind != 2:
+            turn.trace.asr_preview = (turn.trace.asr_preview + text)[-500:]
+            return
+        start, end = event.get("start_time"), event.get("end_time")
+        # 没有在线预览的极短分段可能沿用上一段的 start_time。
+        if turn.trace.asr_preview and type(start) is int and type(end) is int and 0 <= start <= end:
+            turn.total = (end - start) * 32
+        if turn.total > INPUT_LIMIT:
+            turn.end("duration_limit")
+            return
+        turn.trace.asr_preview = text[-500:]
+        turn.transcript.set_result(text)
+        turn.end("vad_silence")
+
+    def interrupt_reply(self, segment):
+        self.turn.trace.mark("reply.interrupted", segment=segment)
+        self.playback = None
+        if self.reply_stream is not None:
+            self.reply_stream.stop_reply(self.reply_stream.reply)
+        if self.turn.running:
+            self.job.cancel()
+
+    # 根据音量触发自动开轮，并记录最后有声时间用于延迟诊断
+    def process_input(self, data, sample_rate):
+        if not data:
+            return
+        if self.busy and not self.turn.recording:
+            return
+        samples = memoryview(data).cast("h")
+        voiced = sum(value * value for value in samples) >= len(samples) * VAD_RMS ** 2
+        if not self.busy:
+            # 回填触发前的几帧，避免连续有声判定截掉句首。
+            self.pre_roll.append(data)
+            self.voice_samples = self.voice_samples + len(samples) if voiced else 0
+            if self.voice_samples < VAD_START_MS * 16 or not self.connection.connected:
+                return
+            turn = self.open_turn(auto_endpoint=True)
+            turn.trace.mark("input.vad_start")
+            for part in self.pre_roll:
+                turn.push(part, sample_rate)
+            self.pre_roll.clear()
+            self.voice_samples = 0
+        else:
+            turn = self.turn
+            turn.push(data, sample_rate)
+        if not turn.recording:
+            return
+        if voiced:
+            turn.last_voice_ms = round((time.perf_counter() - turn.trace.started) * 1000, 2)
+
+    # 创建本轮状态与诊断，并记录开始时的 RTP 计数基线
+    def open_turn(self, *, auto_endpoint=False, streaming=False, previous=None):
+        self.turn = Turn(self.id, streaming=streaming)
+        self.job = asyncio.create_task(self.process(self.turn, auto_endpoint=auto_endpoint, previous=previous))
+        return self.turn
+
+    # 校验当前连接和录音状态，开始手动轮次并返回快照
+    def begin(self):
+        if self.direct is not None:
+            raise ValueError("原声直驱会话持续收音")
+        if self.streaming_asr:
+            raise ValueError("自动识别会话由 FunASR 分轮")
+        if not self.connection.connected or self.capture is None or self.capture.done():
+            raise ValueError("请等待音频输入和媒体连接")
+        if self.busy:
+            raise ValueError("上一轮还在处理")
+        return self.open_turn().trace.snapshot()
+
+    def schedule(self, trace, video, pcm, *, finished=True):
+        if video is not None and self.settings.demo_mode_picker and self.idle_video is None:
+            self.idle_video = video.frames[0]
+        self.playback = Playback(
+            starts=asyncio.get_running_loop().time() + 0.04,
+            pcm=pcm, video=video, trace=trace, finished=finished,
+        )
+        trace.status = "playing"
+        trace.mark("media.start")
+        trace.mark("media.scheduled")
+
+    async def render_output(self):
+        stream = self.reply_stream
+        url = URL(self.settings.direct_render_url).update_query(reply="1")
+        while True:
+            try:
+                stream.state = "connecting"
+                await stream.exchange(self.providers.http, url, stream.audio())
+            except Exception as error:
+                stream.state = "failed"
+                LOG.warning("Conversation Renderer for session %s ended: %s", self.id, type(error).__name__)
+                if stream.reply is not None:
+                    stream.reply.failed = True
+                    stream.reply.rendered.set()
+            finally:
+                stream.pairs.clear()
+                stream.tail = None
+            await asyncio.sleep(1)
+
+    async def stream_reply(self, text, trace):
+        stream = self.reply_stream
+        reply = stream.reply = RenderedReply(trace)
+        held_video_frames = stream.held_video_frames
+        sentences = asyncio.Queue(maxsize=2)
+        pcm = asyncio.Queue(maxsize=4)
+
+        async def synthesize():
+            await self.providers.synthesize_sentences(sentences, trace, on_chunk_async=pcm.put)
+            await pcm.put(None)
+
+        try:
+            trace.mark("render.start")
+            async with asyncio.TaskGroup() as group:
+                group.create_task(self.providers.queue_reply_sentences(text, trace, sentences))
+                group.create_task(synthesize())
+                group.create_task(reply.enqueue(resample_reply(pcm, self.settings.tts_sample_rate)))
+                group.create_task(stream.play_to_end(reply))
+            sent = {event["stage"] for event in trace.events}
+            if not {"media.audio_first_frame", "media.video_first_frame"} <= sent:
+                raise ProviderError("media_sender_inactive")
+            trace.mark("media.end", held_video_frames=stream.held_video_frames - held_video_frames)
+        finally:
+            stream.stop_reply(reply)
+
+    async def process(self, turn, *, auto_endpoint=False, previous=None):
+        """从识别到媒体回传运行一轮，并持久化最终诊断。"""
+        trace = turn.trace
+        stage = "asr"
+        try:
+            # 新轮已经可以接收 FunASR 结果，生成回复前等旧轮释放媒体资源。
+            if previous is not None:
+                await asyncio.gather(previous, return_exceptions=True)
+            if self.closed or self.turn is not turn:
+                raise asyncio.CancelledError
+            turn.running = True
+            async with asyncio.timeout(150):
+                trace.mark("media.rtp_start", streams=await self.connection.rtp_snapshot())
+                if turn.transcript is not None:
+                    text = await asyncio.shield(turn.transcript)
+                    if not text:
+                        raise ProviderError("asr_no_speech")
+                else:
+                    trace.mark("asr.start")
+                    on_endpoint = (lambda: turn.end("vad_silence")) if auto_endpoint else None
+                    text = await self.providers.recognize(turn.audio, trace, on_endpoint=on_endpoint)
+                if turn.overloaded:
+                    raise ProviderError("asr_input_overload")
+                trace.mark("asr.end", characters=len(text))
+                if self.reply_stream is not None:
+                    stage = "reply_stream"
+                    await self.stream_reply(text, trace)
+                    trace.status = "complete"
+                    return
+                render_video = self.video and bool(self.settings.render_url)
+                sentence_streaming = self.settings.tts_sentence_streaming and not render_video
+                if not sentence_streaming:
+                    stage = "llm"
+                    trace.mark("llm.start")
+                    reply = await self.providers.reply(text, trace)
+                    trace.mark("llm.end", characters=len(reply))
+                if not render_video:
+                    if self.video:
+                        stage = "render"
+                        trace.mark("render.start")
+                        if self.demo_video is None:
+                            self.demo_video = await self.providers.render(b"", trace)
+                        else:
+                            trace.mark("render.demo_video", cached=True)
+                        trace.mark("render.end", frames=len(self.demo_video.frames))
+                    pending = bytearray()
+
+                    # 把 TTS 接收中的 PCM 加入播放缓冲，允许尚未接收完就开始回传
+                    def receive_pcm(data):
+                        if self.turn is not turn:
+                            return
+                        # 播放轨读取同一个缓冲区，后续 PCM 可以边合成边追加。
+                        pending.extend(data)
+                        enough_pcm = sentence_streaming or len(pending) >= self.settings.tts_sample_rate * 24 // 100
+                        if self.playback is None and enough_pcm:
+                            self.schedule(trace, self.demo_video, pending, finished=False)
+
+                    stage = "tts"
+                    if sentence_streaming:
+                        # 有界队列让 LLM 的切句速度跟随 TTS 的消费速度。
+                        sentences = asyncio.Queue(maxsize=2)
+                        try:
+                            async with asyncio.TaskGroup() as group:
+                                llm = group.create_task(self.providers.queue_reply_sentences(text, trace, sentences))
+                                tts = group.create_task(self.providers.synthesize_sentences(sentences, trace, receive_pcm))
+                        except ExceptionGroup:
+                            if not llm.cancelled() and llm.exception() is not None:
+                                stage = "llm"
+                                llm.result()
+                            if not tts.cancelled():
+                                tts.result()
+                            raise
+                        pcm = pending
+                    else:
+                        trace.mark("tts.start")
+                        pcm = await self.providers.synthesize(reply, trace, receive_pcm)
+                        trace.mark("tts.end", bytes=len(pcm))
+                    if self.playback is None:
+                        self.schedule(trace, self.demo_video, pending)
+                    else:
+                        self.playback.finished = True
+                else:
+                    # 口型推理需要整轮 WAV，合成和渲染结束后再安排播放。
+                    stage = "tts"
+                    trace.mark("tts.start")
+                    pcm = await self.providers.synthesize(reply, trace)
+                    trace.mark("tts.end", bytes=len(pcm))
+                    stage = "render"
+                    trace.mark("render.start")
+                    video = await self.providers.render(pcm, trace)
+                    trace.mark("render.end", frames=len(video.frames))
+                    self.schedule(trace, video, pcm)
+                stage = "media"
+                audio_seconds = len(pcm) / (self.settings.tts_sample_rate * 2)
+                await asyncio.wait_for(self.playback.audio_done.wait(), max(17, audio_seconds + 2))
+                await asyncio.sleep(0.15)
+                sent = {event["stage"] for event in trace.events}
+                if "media.audio_first_frame" not in sent or (self.video and "media.video_first_frame" not in sent):
+                    raise ProviderError("media_sender_inactive")
+                trace.mark("media.end", underrun_frames=self.playback.underrun_frames)
+                trace.status = "complete"
+        except asyncio.CancelledError:
+            turn.end("cancelled")
+            trace.status = "cancelled"
+            trace.mark("cancelled", at=stage)
+            raise
+        except Exception as error:
+            turn.end("failed")
+            trace.status = "failed"
+            reason = str(error) if isinstance(error, ProviderError) else type(error).__name__
+            trace.mark("failure", at=stage, error=reason)
+            LOG.warning("Turn %s failed at %s (%s)", trace.identifier, stage, reason)
+        finally:
+            turn.running = False
+            self.playback = None
+            try:
+                trace.mark("media.rtp", streams=await self.connection.rtp_snapshot(), **self.connection.trace_fields())
+            except Exception:
+                LOG.exception("Unable to collect final RTP statistics")
+            await trace.save(self.settings.data_dir)
+            self.last_saved_turn = trace.identifier

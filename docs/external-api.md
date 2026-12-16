@@ -546,7 +546,7 @@ POST /api/sessions/0123456789abcdef0123456789abcdef/start
 
 ### 3.0 模型请求与响应参数来源
 
-这些参数由 Studio 的 [Providers](../services/studio/providers/client.py) 构造；业务客户端不需要从 start 请求提交模型参数。
+这些参数由 Studio 的 [ASR 客户端](../services/studio/providers/asr.py) 构造；业务客户端不需要从 start 请求提交模型参数。
 
 | 接口/参数 | 参数来源 | 谁继续使用 |
 | --- | --- | --- |
