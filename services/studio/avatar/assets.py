@@ -141,7 +141,7 @@ def create_avatar(root, name, data, suffix, *, xavatar_root, python, validate):
         try:
             result = subprocess.run(
                 [str(python or sys.executable), "-c", XAVATAR_GENERATE, media_arg, filename, identifier],
-                cwd=staging, env=env, capture_output=True, encoding="utf-8", errors="replace", timeout=300,
+                cwd=staging, env=env, check=False, capture_output=True, encoding="utf-8", errors="replace", timeout=300,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
         except FileNotFoundError as error:

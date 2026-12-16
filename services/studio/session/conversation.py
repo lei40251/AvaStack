@@ -3,15 +3,15 @@
 import asyncio
 import logging
 import time
+
 from yarl import URL
 
+from ..media.playback import Playback
+from ..providers.errors import ProviderError
 from ..renderer.reply import RenderedReply, resample_reply
-from ..media.tracks import Playback
-from ..providers.client import ProviderError
 from .turn import INPUT_LIMIT, Turn
 
-
-LOG = logging.getLogger(__package__ + ".session")
+LOG = logging.getLogger(__name__)
 # 自动开轮的能量门槛和持续有声时长
 VAD_RMS = 350
 VAD_START_MS = 60

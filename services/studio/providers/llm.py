@@ -6,7 +6,6 @@ from contextlib import aclosing
 
 from .errors import ProviderError
 
-
 SENTENCE_END = re.compile(r"[。！？!?；;\n]+|\.(?=\s)")
 CLAUSE_END = re.compile(r"[，、,：:\s]")
 MAX_SENTENCE_CHARS = 48

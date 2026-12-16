@@ -12,7 +12,7 @@ import av
 from aiohttp import web
 from aiortc import MediaStreamTrack
 import aiortc.rtcrtpsender as senders
-import studio.__main__ as main
+import studio.api.app as main
 from studio.config import Settings
 from studio.session import Session
 

@@ -2,13 +2,13 @@
 
 import asyncio
 import logging
+
 from aiortc.mediastreams import MediaStreamError
 
-from ..providers.client import ProviderError
+from ..providers.errors import ProviderError
 from .turn import BUFFERED_FRAMES
 
-
-LOG = logging.getLogger(__package__ + ".session")
+LOG = logging.getLogger(__name__)
 
 
 class AudioInputMixin:

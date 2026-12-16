@@ -3,7 +3,7 @@ import logging
 
 from aiortc import RTCConfiguration, RTCPeerConnection
 
-from .rtc_diagnostics import RtcDiagnostics
+from .capture import RtcDiagnostics
 
 
 class WebRTCConnection:

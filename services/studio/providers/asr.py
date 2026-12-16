@@ -7,7 +7,6 @@ import aiohttp
 
 from .errors import ProviderError
 
-
 ASR_END = {"is_speaking": False, "is_end": True}
 
 

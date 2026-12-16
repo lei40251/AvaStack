@@ -2,34 +2,29 @@
 
 import asyncio
 import logging
-import struct
 from collections import OrderedDict
 from dataclasses import dataclass, field
 
 from aiohttp import ClientWSTimeout, WSMsgType
 from av import CodecContext, Packet
 
+from .protocol import (
+    MAX_MESSAGE,
+    MAX_PLAYOUT_PAIRS,
+    PAIR_FPS,
+    PAIR_HEADER,
+    PAIR_SECONDS,
+    PCM_CHUNK,
+    VIDEO_CATCHUP_SLOTS,
+)
 
 LOG = logging.getLogger(__name__)
-RATE = 16000
-PCM_CHUNK = RATE // 50 * 2
-PAIR_HEADER = struct.Struct("!I")
-MAX_PENDING = 8
-MAX_PLAYOUT_PAIRS = 10
-MAX_MESSAGE = 1024 * 1024
-VIDEO_CATCHUP_SLOTS = 1
-PLAYOUT_LEAD_SLOTS = 4
-FIRST_REPLY_LEAD_SLOTS = 8
-REPLY_PLAYOUT_PAIRS = MAX_PLAYOUT_PAIRS + FIRST_REPLY_LEAD_SLOTS - PLAYOUT_LEAD_SLOTS
 # 渲染窗口需要 6 个时隙，另留 2 个时隙让输入和推理并行。
 DIRECT_PENDING = 8
 # 预留浏览器上行抖动及本机编码竞争的余量，音频和口型共用此延迟。
 DIRECT_LEAD_SLOTS = 14
 MAX_DIRECT_PAIRS = MAX_PLAYOUT_PAIRS + DIRECT_LEAD_SLOTS
 INPUT_GAP_SECONDS = 0.16
-PAIR_FPS = 25
-PAIR_SECONDS = 1 / PAIR_FPS
-STREAM_VIDEO_FPS = 20
 
 
 @dataclass
@@ -175,11 +170,3 @@ class DirectStream:
                 for task in tasks:
                     task.cancel()
                 await asyncio.gather(*tasks, return_exceptions=True)
-
-
-def __getattr__(name):
-    # 兼容原导入路径，避免 ReplyStream 继承 DirectStream 时产生循环导入。
-    if name in {"RenderedReply", "ReplyStream", "resample_reply"}:
-        from . import reply
-        return getattr(reply, name)
-    raise AttributeError(name)

@@ -1,14 +1,15 @@
 """下行媒体轨、音频帧构造与普通播放。"""
 
 import asyncio
-from audioop import max as pcm_peak, mul
+from audioop import max as pcm_peak
+from audioop import mul
 from fractions import Fraction
 
 from aiortc import MediaStreamTrack
 from av import AudioFrame, VideoFrame
 
-from ..renderer.direct import PAIR_FPS, STREAM_VIDEO_FPS, VIDEO_CATCHUP_SLOTS
-from .playback import DIRECT_VIDEO_LATE_SLOTS, Playback, StreamPlaybackMixin
+from ..renderer.protocol import PAIR_FPS, STREAM_VIDEO_FPS, VIDEO_CATCHUP_SLOTS
+from .playback import StreamPlaybackMixin
 
 
 class StudioTrack(StreamPlaybackMixin, MediaStreamTrack):

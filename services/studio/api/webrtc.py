@@ -13,14 +13,14 @@ from aiortc import RTCIceServer, RTCRtpSender, RTCSessionDescription
 from aiortc.sdp import SessionDescription
 from yarl import URL
 
-from ..renderer.direct import RATE
-from ..rtc.connection import WebRTCConnection
+from ..providers.errors import ProviderError
+from ..renderer.protocol import RATE
 from ..rtc.codec_policy import configure_audio_senders
+from ..rtc.connection import WebRTCConnection
+from ..rtc.extended_media import ExtendedMedia, RepairOptions
 from ..rtc.opus_receive import configure_audio_receivers
 from ..rtc.uplink_loss import UplinkLoss, configure_uplink_loss
 from ..rtc.video_resilience import configure_video_resilience
-from ..rtc.extended_media import ExtendedMedia, RepairOptions
-from ..providers.client import ProviderError
 from ..session.manager import SessionLimitReached
 
 

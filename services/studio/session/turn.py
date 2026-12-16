@@ -5,7 +5,6 @@ import uuid
 
 from ..diagnostics.trace import Trace
 
-
 # 16 kHz × 2 字节 × 15 秒，限制单轮输入 PCM 总量
 INPUT_LIMIT = 16000 * 2 * 15
 # 队列帧数上限之外另留终止标记位置，避免积压时无法结束消费

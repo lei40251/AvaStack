@@ -12,7 +12,8 @@ from aiortc.mediastreams import MediaStreamError
 from av import AudioFrame, VideoFrame
 
 from smoke_demo import Input
-from studio.renderer.direct import MAX_DIRECT_PAIRS, PCM_CHUNK, DirectStream
+from studio.renderer.direct import MAX_DIRECT_PAIRS, DirectStream
+from studio.renderer.protocol import PCM_CHUNK
 from studio.media import StudioTrack
 
 logging.getLogger("aiortc.rtcdtlstransport").setLevel(logging.WARNING)

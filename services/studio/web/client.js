@@ -1,5 +1,33 @@
 // 浏览器交互入口：维护一条当前 WebRTC 连接，并展示服务端轮次诊断与浏览器 RTP 统计
-// 所有新注释都独立成行，现有语句与响应字段保持原样
+// 根据状态文案更新颜色，独立于通话控制。
+(function () {
+  const status = document.getElementById("status");
+  const pill = status && status.closest(".status-pill");
+  function statusState(text) {
+    if (/失败|中断|断开|错误|超时|请重新连接/.test(text)) return "error";
+    if (/正在|直驱中|播放|处理|建立|权限|Renderer/.test(text)) return "active";
+    return "idle";
+  }
+  if (status && pill) {
+    const sync = () => { pill.dataset.state = statusState(status.textContent || ""); };
+    sync();
+    new MutationObserver(sync).observe(status, {childList: true, characterData: true, subtree: true});
+  }
+  for (const row of document.querySelectorAll("[data-stage]")) {
+    const cell = row.cells[1];
+    if (!cell) continue;
+    const sync = () => {
+      const text = cell.textContent || "";
+      row.dataset.state = /失败/.test(text) ? "failed"
+        : /完成/.test(text) ? "complete"
+        : /运行中/.test(text) ? "running"
+        : /已停止/.test(text) ? "stopped" : "idle";
+    };
+    sync();
+    new MutationObserver(sync).observe(cell, {childList: true, characterData: true, subtree: true});
+  }
+})();
+
 const el = id => document.getElementById(id);
 const themeMode = el("theme-mode");
 const themeButtons = document.querySelectorAll("[data-theme-btn]");

@@ -18,7 +18,6 @@ from .avatar import avatar_handlers
 from .diagnostics import diagnostic_handlers
 from .webrtc import offer_handler
 
-
 STATIC = Path(__file__).parents[1] / "web"
 
 
@@ -139,13 +138,17 @@ def create_app(settings):
     async def client(_):
         return web.FileResponse(STATIC / "client.js")
 
+    async def stylesheet(_):
+        return web.FileResponse(STATIC / "studio.css")
+
     async def audio_sample(request):
         mode = request.match_info["mode"]
         return web.FileResponse(STATIC.parent / "assets" / f"demo-{mode}.mp3")
 
     application.cleanup_ctx.append(lifespan)
     application.add_routes([
-        web.get("/", index), web.get("/client.js", client), web.get("/healthz", health),
+        web.get("/", index), web.get("/studio.css", stylesheet),
+        web.get("/client.js", client), web.get("/healthz", health),
         web.get(r"/samples/{mode:direct|conversation}.mp3", audio_sample),
         web.get("/api/demo", demo),
         web.get("/api/avatars", avatars), web.post("/api/avatars", upload_avatar),

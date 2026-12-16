@@ -110,7 +110,7 @@ def diagnostic_handlers(settings, sessions, capture_writers, find):
                 archive.close()
                 raise
 
-        # Shield packing so cancellation cannot leak the temporary file returned by the worker
+        # 请求取消时让打包线程完成，随后关闭它返回的临时文件。
         packing = asyncio.create_task(asyncio.to_thread(pack))
         try:
             archive, length = await asyncio.shield(packing)

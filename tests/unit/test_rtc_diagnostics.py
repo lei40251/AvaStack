@@ -17,9 +17,9 @@ from aiohttp.test_utils import TestClient, TestServer
 from aiortc import AudioStreamTrack, RTCConfiguration, RTCPeerConnection, RTCSessionDescription
 from aiortc.rtp import RtcpPacket, RtcpPsfbPacket, RtcpRrPacket, RtpPacket
 
-from studio.__main__ import create_app
+from studio.api.app import create_app
 from studio.config import Settings
-from studio.rtc.rtc_diagnostics import RtcDiagnostics
+from studio.rtc.capture import RtcDiagnostics
 
 
 # 解析 PCAPNG 包记录，提取测试需要的媒体字节
@@ -190,14 +190,14 @@ class RtcDiagnosticsTests(unittest.IsolatedAsyncioTestCase):
 
     # 验证达到写入限制或后台写入失败后仍能正常收尾
     async def test_limit_and_writer_failure_close_cleanly(self):
-        with patch("studio.rtc.rtc_diagnostics.LIMIT", 1):
+        with patch("studio.rtc.capture.LIMIT", 1):
             capture = RtcDiagnostics(self.directory, "limit")
             capture.event("second")
             await capture.close()
         manifest = json.loads((self.directory / "limit/rtc/manifest.json").read_text())
         self.assertTrue(manifest["truncated"])
 
-        with self.assertLogs("studio.rtc.rtc_diagnostics", level="ERROR"):
+        with self.assertLogs("studio.rtc.capture", level="ERROR"):
             capture = RtcDiagnostics(self.directory, "failure")
             capture.directory = self.directory / "missing"
             capture.sdp("offer", "v=0")

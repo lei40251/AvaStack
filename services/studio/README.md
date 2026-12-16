@@ -20,13 +20,12 @@ Demo 和离线构建分别使用 [Dockerfile.demo](docker/Dockerfile.demo) 和 [
 # 真实口型渲染，将示例路径替换为模型文件和头像目录
 python -m studio.renderer.wav2lip_renderer model.xml avatar_dir
 # 测试画面
-python -m studio.renderer.direct_renderer
+python -m studio.renderer.pattern_renderer
 ~~~
 
 ## 按功能阅读
 
 [源码学习指南](../../docs/studio.md) 按模块列出关键类、调用顺序与相关源码。
-
 
 - [api](./api/)　HTTP 与信令入口
 - [session](./session/)　会话与对话轮次
@@ -41,6 +40,9 @@ python -m studio.renderer.direct_renderer
 
 ## 从一轮对话入手
 
-从 API 的 offer() 进入 Session.receive()，沿 Providers 跟踪识别、生成和合成。流式回复由 ReplyStream 组织音画配对，再由 StudioTrack.recv() 交给发送器。原声直驱跳过识别、生成和合成。
+1. 从 [app.py](api/app.py) 的 create_app() 找到 /api/rtc，在 [webrtc.py](api/webrtc.py) 看 offer() 如何把媒体轨交给 Session。
+2. 打开 [lifecycle.py](session/lifecycle.py) 看会话状态，再到 [audio_input.py](session/audio_input.py) 跟踪 receive() 如何把音频帧转成 PCM。
+3. 在 [conversation.py](session/conversation.py) 找到 process() 和 stream_reply()，对照 [模型客户端](providers/client.py) 阅读识别、分句和合成。
+4. 对照 [渲染协议](renderer/protocol.py) 和 [播放时钟](media/playback.py)，跟踪 [StudioTrack](media/tracks.py) 如何取帧回传。原声直驱从 receive_direct() 跳过识别和合成。
 
 [模块接口与时序](../../docs/module-interfaces.md) · [测试说明](../../docs/testing.md)

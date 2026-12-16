@@ -21,9 +21,9 @@ from aiortc.codecs.vpx import Vp8Encoder
 from aiortc.mediastreams import MediaStreamError
 
 from smoke_demo import Input
-from studio.__main__ import create_app as studio_app
+from studio.api.app import create_app as studio_app
 from studio.config import Settings
-from studio.renderer.direct import STREAM_VIDEO_FPS
+from studio.renderer.protocol import STREAM_VIDEO_FPS
 from studio.media import StudioTrack
 from studio.renderer.wav2lip_renderer import STREAM_SIZE, Renderer, create_app as renderer_app
 

@@ -20,4 +20,4 @@ services:
   renderer-direct:
     image: xavatar-studio/studio:direct-local
     pull_policy: never
-    entrypoint: ["python", "-m", "studio.renderer.direct_renderer"]
+    entrypoint: ["python", "-m", "studio.renderer.pattern_renderer"]

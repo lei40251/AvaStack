@@ -4,6 +4,8 @@ from importlib import import_module
 
 
 def __getattr__(name):
-    if name in {"SipCall", "Trunk", "SipEndpoint", "SipMedia", "select_media"}:
+    if name in {"SipMedia", "select_media"}:
+        return getattr(import_module(".media", __name__), name)
+    if name in {"SipCall", "Trunk", "SipEndpoint"}:
         return getattr(import_module(".signaling", __name__), name)
     raise AttributeError(name)

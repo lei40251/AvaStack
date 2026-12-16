@@ -3,7 +3,6 @@
 from collections import Counter
 from operator import itemgetter
 
-
 RTP_COUNTERS = ("packetsSent", "packetsReceived", "packetsLost")
 RTP_KEY = itemgetter("type", "kind", "ssrc")
 

@@ -1,10 +1,7 @@
-"""兼容原模块路径，实际实现见 api/app.py。"""
+"""通过 python -m studio 启动服务。"""
 
-import sys
-
-from .api import app as _impl
+from .api.app import create_app as create_app
+from .api.app import main
 
 if __name__ == "__main__":
-    _impl.main()
-else:
-    sys.modules[__name__] = _impl
+    main()

@@ -5,10 +5,13 @@ from dataclasses import dataclass, field
 
 from av import AudioFrame, AudioResampler
 
-from .direct import (
-    DirectStream, FIRST_REPLY_LEAD_SLOTS, MAX_PENDING, PAIR_FPS, PAIR_SECONDS,
-    PCM_CHUNK, PLAYOUT_LEAD_SLOTS, RATE, REPLY_PLAYOUT_PAIRS,
-)
+from .direct import DirectStream
+from .protocol import MAX_PLAYOUT_PAIRS, PAIR_FPS, PAIR_SECONDS, PCM_CHUNK, RATE
+
+MAX_PENDING = 8
+PLAYOUT_LEAD_SLOTS = 4
+FIRST_REPLY_LEAD_SLOTS = 8
+REPLY_PLAYOUT_PAIRS = MAX_PLAYOUT_PAIRS + FIRST_REPLY_LEAD_SLOTS - PLAYOUT_LEAD_SLOTS
 
 
 @dataclass

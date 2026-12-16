@@ -19,9 +19,14 @@ from aiohttp import WSMsgType, web
 from librosa.filters import mel as mel_filters
 from scipy import fft, signal
 
-from ..avatar.assets import PHOTO_FORMATS, VIDEO_FORMATS, XAVATAR_DEFAULT_ROOT, create_avatar
+from ..avatar.assets import (
+    PHOTO_FORMATS,
+    VIDEO_FORMATS,
+    XAVATAR_DEFAULT_ROOT,
+    create_avatar,
+)
 from ..config import AVATAR_UPLOAD_MAX
-from .direct import MAX_MESSAGE, PAIR_HEADER, PCM_CHUNK, RATE
+from .protocol import MAX_MESSAGE, PAIR_HEADER, PCM_CHUNK, RATE
 
 LEFT = 3
 RIGHT = 8
@@ -368,7 +373,7 @@ def create_app(renderer, avatar_library=None, *, xavatar_root=XAVATAR_DEFAULT_RO
             except ImportError as error:
                 raise web.HTTPServiceUnavailable(text=str(error)) from error
             finally:
-                for _, field in form.items():
+                for field in form.values():
                     if isinstance(field, web.FileField):
                         field.file.close()
         return web.json_response(avatar, status=201)

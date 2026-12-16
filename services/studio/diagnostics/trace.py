@@ -4,8 +4,8 @@ import asyncio
 import json
 import time
 from pathlib import Path
-from .statistics import RTP_COUNTERS, RTP_KEY, rtp_delta
 
+from .statistics import rtp_delta
 
 STAGES = ("asr", "llm", "tts", "render", "media")
 

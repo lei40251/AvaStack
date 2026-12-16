@@ -8,7 +8,7 @@ import nncf
 import numpy as np
 import openvino as ov
 
-from studio.renderer.direct import PCM_CHUNK, RATE
+from studio.renderer.protocol import PCM_CHUNK, RATE
 from studio.renderer.wav2lip_renderer import Avatar, Mel, WINDOW_CHUNKS
 
 

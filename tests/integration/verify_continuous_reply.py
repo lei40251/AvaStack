@@ -15,7 +15,7 @@ from aiortc import RTCBundlePolicy, RTCConfiguration, RTCPeerConnection, RTCSess
 from av import AudioResampler
 
 from smoke_demo import Input
-from studio.__main__ import create_app
+from studio.api.app import create_app
 from studio.config import Settings
 
 

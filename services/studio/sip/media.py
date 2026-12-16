@@ -10,12 +10,16 @@ import av
 import pylibsrtp
 from aiortc import RTCRtpReceiver, RTCRtpSender, clock
 from aiortc.codecs.h264 import H264Encoder
-from aiortc.rtcrtpparameters import RTCRtpCodecParameters, RTCRtpReceiveParameters, RTCRtpSendParameters
+from aiortc.rtcrtpparameters import (
+    RTCRtpCodecParameters,
+    RTCRtpReceiveParameters,
+    RTCRtpSendParameters,
+)
 from aiortc.rtcrtpreceiver import RemoteStreamTrack
 from aiortc.rtp import RtcpPacket, RtpPacket, is_rtcp
 
-from ..renderer.direct import RATE
 from ..media.tracks import StudioTrack
+from ..renderer.protocol import RATE
 from ..rtc.opus_receive import _configure_receiver
 from ..rtc.video_send import VideoSendPolicy
 

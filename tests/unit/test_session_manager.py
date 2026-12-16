@@ -12,7 +12,7 @@ from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 from aiortc import AudioStreamTrack, RTCConfiguration, RTCPeerConnection, RTCSessionDescription
 
-from studio.__main__ import create_app
+from studio.api.app import create_app
 from studio.config import Settings
 from studio.providers import Providers
 from studio.session.manager import SessionLimitReached, SessionManager
@@ -32,6 +32,17 @@ class SessionManagerTests(unittest.IsolatedAsyncioTestCase):
         connection = SimpleNamespace(connected=True, close=AsyncMock(), trace_fields=dict,
                                      rtp_snapshot=AsyncMock(return_value=[]))
         return self.manager.create(lambda: connection, None, self.settings, **options)
+
+    async def test_demo_assets(self):
+        async with TestClient(TestServer(create_app(self.settings))) as client:
+            page = await (await client.get("/")).text()
+            for path, mime in (("/studio.css", "text/css"), ("/client.js", "javascript")):
+                self.assertIn(f'"{path}"', page)
+                response = await client.get(path)
+                self.assertEqual(response.status, 200)
+                self.assertIn(mime, response.content_type)
+                self.assertTrue(await response.read())
+            self.assertEqual((await client.get("/config.py")).status, 404)
 
     async def test_limit_isolation_reuse_and_shutdown(self):
         first = self.create(video=False)

@@ -6,8 +6,7 @@ from fractions import Fraction
 
 from av import VideoFrame
 
-from ..renderer.direct import PAIR_FPS, PCM_CHUNK, STREAM_VIDEO_FPS
-
+from ..renderer.protocol import PAIR_FPS, PCM_CHUNK, STREAM_VIDEO_FPS
 
 DIRECT_VIDEO_LATE_SLOTS = 2
 

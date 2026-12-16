@@ -3,7 +3,7 @@
 from aiohttp import WSMsgType, web
 from av import CodecContext, VideoFrame
 
-from .direct import PAIR_HEADER, PCM_CHUNK
+from .protocol import PAIR_HEADER, PCM_CHUNK
 
 
 async def render(request):

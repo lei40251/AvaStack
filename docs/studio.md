@@ -12,15 +12,15 @@
 
 ## session 会话与对话轮次
 
-[manager.py](../services/studio/session/manager.py) 的 SessionManager 管理并发上限、创建与回收。[session.py](../services/studio/session/session.py) 中 Session 对应一次连接，[turn.py](../services/studio/session/turn.py) 中 Turn 对应一轮对话。
+[manager.py](../services/studio/session/manager.py) 的 SessionManager 管理并发上限、创建与回收。[lifecycle.py](../services/studio/session/lifecycle.py) 中 Session 对应一次连接，[turn.py](../services/studio/session/turn.py) 中 Turn 对应一轮对话。
 
-从 [input.py](../services/studio/session/input.py) 的 receive() 跟踪音频输入，再读 [conversation.py](../services/studio/session/conversation.py) 的 on_asr_segment()、process() 和 stream_reply()。插话看 interrupt_reply()，断开看 close()。原声直驱走 receive_direct()。
+从 [audio_input.py](../services/studio/session/audio_input.py) 的 receive() 跟踪音频输入，再读 [conversation.py](../services/studio/session/conversation.py) 的 on_asr_segment()、process() 和 stream_reply()。插话看 interrupt_reply()，断开看 close()。原声直驱走 receive_direct()。
 
 ## rtc WebRTC 连接与传输
 
 [connection.py](../services/studio/rtc/connection.py) 的 WebRTCConnection 对接会话所需的连接状态、RTP 快照与关闭接口。
 
-协商策略看 [codec_policy.py](../services/studio/rtc/codec_policy.py)，上行解码看 [opus_receive.py](../services/studio/rtc/opus_receive.py) 和 [pcma_receive.py](../services/studio/rtc/pcma_receive.py)，下行发送看 [video_send.py](../services/studio/rtc/video_send.py)。部分扩展依赖 aiortc 私有接口，升级需复测。
+连接级抓包与信令记录见 [capture.py](../services/studio/rtc/capture.py)。协商策略看 [codec_policy.py](../services/studio/rtc/codec_policy.py)，上行解码看 [opus_receive.py](../services/studio/rtc/opus_receive.py) 和 [pcma_receive.py](../services/studio/rtc/pcma_receive.py)，下行发送看 [video_send.py](../services/studio/rtc/video_send.py)。部分扩展依赖 aiortc 私有接口，升级需复测。
 
 ## sip SIP 电话接入
 
@@ -44,9 +44,11 @@ ASR 输入为 16 kHz 单声道 S16LE，TTS 输出按配置采样率解释。详�
 
 ## renderer 流式驱动与口型渲染
 
+[protocol.py](../services/studio/renderer/protocol.py) 定义流式消息格式、音频块大小与音画节拍。
+
 [direct.py](../services/studio/renderer/direct.py) 中 DirectStream 处理原声直驱，[reply.py](../services/studio/renderer/reply.py) 中 ReplyStream 处理合成语音。两者把音频与返回的口型画面配对，供媒体轨读取。
 
-[direct_renderer.py](../services/studio/renderer/direct_renderer.py) 提供测试画面，[wav2lip_renderer.py](../services/studio/renderer/wav2lip_renderer.py) 运行独立的 OpenVINO 渲染服务。启动命令见 [Studio 入口](../services/studio/README.md)。
+[pattern_renderer.py](../services/studio/renderer/pattern_renderer.py) 提供测试画面，[wav2lip_renderer.py](../services/studio/renderer/wav2lip_renderer.py) 运行独立的 OpenVINO 渲染服务。启动命令见 [Studio 入口](../services/studio/README.md)。
 
 ## avatar 数字人素材管理
 
@@ -62,6 +64,6 @@ ASR 输入为 16 kHz 单声道 S16LE，TTS 输出按配置采样率解释。详�
 
 ## web Demo 浏览器前端
 
-[index.html](../services/studio/web/index.html) 提供页面，[client.js](../services/studio/web/client.js) 处理麦克风采集、WebRTC 协商、远端播放和会话控制。
+[index.html](../services/studio/web/index.html) 提供页面，[studio.css](../services/studio/web/studio.css) 定义布局和主题，[client.js](../services/studio/web/client.js) 处理麦克风采集、WebRTC 协商、远端播放和会话控制。
 
 从 getUserMedia()、addTrack() 和 createOffer() 跟到 /api/rtc，服务端由 [api/app.py](../services/studio/api/app.py) 接收。

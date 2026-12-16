@@ -1,7 +1,7 @@
 """同一事件循环内共享的会话容量、租期和回收入口。"""
 import asyncio
 
-from .session import Session
+from .lifecycle import Session
 
 
 class SessionLimitReached(Exception):

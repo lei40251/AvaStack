@@ -1,6 +1,6 @@
 # 轮次快照、事件与诊断文件字典
 
-本字典供 [外部 API](external-api.md) 和 [内部调用](module-interfaces.md) 共用，避免重复定义。依据 [diagnostics.py](../services/studio/diagnostics/trace.py)、[session.py](../services/studio/session/session.py)、[providers.py](../services/studio/providers/client.py)、[media.py](../services/studio/media/tracks.py) 与 [RTC 诊断](../services/studio/rtc/rtc_diagnostics.py)。
+本字典供 [外部 API](external-api.md) 和 [内部调用](module-interfaces.md) 共用，避免重复定义。依据 [trace.py](../services/studio/diagnostics/trace.py)、[lifecycle.py](../services/studio/session/lifecycle.py)、[client.py](../services/studio/providers/client.py)、[tracks.py](../services/studio/media/tracks.py) 与 [RTC 诊断](../services/studio/rtc/capture.py)。
 
 ## 1. 基础轮次快照
 
@@ -214,18 +214,18 @@ manifest.transports 每项的字段如下，均由 RtcDiagnostics.attach/state_c
 | audio.fec.reset | missing_packets=missing；reason='source_or_buffer_reset'；reason='timestamp_discontinuity_or_long_gap' | [opus_receive.py](../services/studio/rtc/opus_receive.py) |
 | audio.pcma.plc | lost_packets=step - 1；plc_samples=gap | [pcma_receive.py](../services/studio/rtc/pcma_receive.py) |
 | audio.pcma.reset | reason='long_gap_or_discontinuity' | [pcma_receive.py](../services/studio/rtc/pcma_receive.py) |
-| capture.closed | dropped_records=self.dropped；truncated=self.truncated | [rtc_diagnostics.py](../services/studio/rtc/rtc_diagnostics.py) |
-| capture.started | 无额外字段 | [rtc_diagnostics.py](../services/studio/rtc/rtc_diagnostics.py) |
+| capture.closed | dropped_records=self.dropped；truncated=self.truncated | [capture.py](../services/studio/rtc/capture.py) |
+| capture.started | 无额外字段 | [capture.py](../services/studio/rtc/capture.py) |
 | fec.recovered | fec='flexfec-03' if ctx.flex else 'ulpfec'；mid=ctx.t.mid；sequence=p.sequence_number | [extended_media.py](../services/studio/rtc/extended_media.py) |
 | red.recovered | mid=ctx.t.mid；payload_sha256=hashlib.sha256(recovered.payload).hexdigest()；sequence=recovered.sequence_number；ssrc=recovered.ssrc | [extended_media.py](../services/studio/rtc/extended_media.py) |
 | repair.negotiated | codec=self.primary.mimeType；flexfec_pt=self.flex.payloadType if self.flex else None；mid=t.mid；red_pt=self.red.payloadType if self.red else None；twcc=self.twcc；ulpfec_pt=self.ulp.payloadType if self.ulp else None | [extended_media.py](../services/studio/rtc/extended_media.py) |
 | repair.packet.error | detail=str(error) | [extended_media.py](../services/studio/rtc/extended_media.py) |
 | repair.summary | **ctx.stats；mid=ctx.t.mid | [extended_media.py](../services/studio/rtc/extended_media.py) |
 | video.send.summary | 每条视频轨关闭时汇总分片等待、重传和恢复关键帧请求，按 mid 区分 | [video_send.py](../services/studio/rtc/video_send.py) |
-| sdp.saved | file=name + '.sdp'；sha256=hashlib.sha256(text.encode()).hexdigest() | [rtc_diagnostics.py](../services/studio/rtc/rtc_diagnostics.py) |
-| send.error | detail=str(exc)；error=type(exc).__name__；transport=identifier | [rtc_diagnostics.py](../services/studio/rtc/rtc_diagnostics.py) |
-| transport.diagnostic | detail=message % args；transport=identifier | [rtc_diagnostics.py](../services/studio/rtc/rtc_diagnostics.py) |
-| transports.attached | streams=[{'mid': t.mid, 'kind': t.kind, 'transport': self.transports[t.sender.transport]} for t in pc.getTransceivers()] | [rtc_diagnostics.py](../services/studio/rtc/rtc_diagnostics.py) |
+| sdp.saved | file=name + '.sdp'；sha256=hashlib.sha256(text.encode()).hexdigest() | [capture.py](../services/studio/rtc/capture.py) |
+| send.error | detail=str(exc)；error=type(exc).__name__；transport=identifier | [capture.py](../services/studio/rtc/capture.py) |
+| transport.diagnostic | detail=message % args；transport=identifier | [capture.py](../services/studio/rtc/capture.py) |
+| transports.attached | streams=[{'mid': t.mid, 'kind': t.kind, 'transport': self.transports[t.sender.transport]} for t in pc.getTransceivers()] | [capture.py](../services/studio/rtc/capture.py) |
 | twcc.feedback.received | 视频调速采样，最多每 200 ms 一次。记录 packets、loss、delay_trend_ms、ack_bitrate、primary_bitrate、target_bitrate、effective_bitrates、state、video_budget | [twcc.py](../services/studio/rtc/twcc.py) |
 | twcc.feedback.sent | bytes=len(report) | [extended_media.py](../services/studio/rtc/extended_media.py) |
 | twcc.packet.error | detail=str(error) | [extended_media.py](../services/studio/rtc/extended_media.py) |

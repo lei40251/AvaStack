@@ -9,7 +9,7 @@
 | 调用方 → 被调用方 | 接口/实现 | 输入 → 输出 |
 | --- | --- | --- |
 | 浏览器 → Studio | [HTTP 入口](../services/studio/api/app.py)、[客户端](../services/studio/web/client.js) | SDP Offer、连接选项 → 会话 ID、SDP Answer |
-| aiortc → Session | [Session.attach/receive](../services/studio/session/input.py) | 音频 MediaStreamTrack → 16 kHz mono s16le PCM |
+| aiortc → Session | [Session.attach/receive](../services/studio/session/audio_input.py) | 音频 MediaStreamTrack → 16 kHz mono s16le PCM |
 | Session → Turn | Turn.push/end | PCM bytes → 有界音频队列，None 表示结束 |
 | Session → Providers | [模型适配层](../services/studio/providers/client.py) | 音频队列 → ASR 文本 → LLM 文本 → TTS PCM |
 | Providers → 模型服务 | WebSocket、HTTP/SSE、HTTP 表单 | 见下文服务契约及外部文档 |
