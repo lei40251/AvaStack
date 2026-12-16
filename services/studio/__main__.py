@@ -14,11 +14,13 @@ from pathlib import Path
 import aiohttp
 import av
 from aiohttp import web
-from aiortc import RTCConfiguration, RTCIceServer, RTCPeerConnection, RTCRtpSender, RTCSessionDescription
+from aiortc import RTCIceServer, RTCRtpSender, RTCSessionDescription
+from aiortc.sdp import SessionDescription
 from yarl import URL
 
 from .config import AVATAR_UPLOAD_MAX, Settings
 from .direct import RATE
+from .rtc.connection import WebRTCConnection
 from .rtc.codec_policy import configure_audio_senders
 from .rtc.opus_receive import configure_audio_receivers
 from .rtc.uplink_loss import UplinkLoss, configure_uplink_loss
@@ -26,14 +28,14 @@ from .rtc.video_resilience import configure_video_resilience
 from .rtc.extended_media import ExtendedMedia, RepairOptions
 from .media import StudioTrack
 from .providers import ProviderError, Providers
-from .session import Session
+from .session_manager import SessionLimitReached, SessionManager
 
 STATIC = Path(__file__).parent / "web"
 
 
 def create_app(settings):
     """绑定网页、WebRTC 信令和诊断接口，管理活动会话。"""
-    sessions = {}
+    sessions = SessionManager(settings.max_sessions)
     capture_writers = weakref.WeakValueDictionary()
     tts_providers = {}
     avatar_upload_lock = asyncio.Lock()
@@ -68,17 +70,27 @@ def create_app(settings):
             # 合成缓存按引擎隔离，同一句话也要使用所选音色合成。
             for engine, selected in tts_settings.items():
                 tts_providers[engine] = Providers(http, selected)
-            yield
-            await asyncio.gather(*(session.close() for session in list(sessions.values())),
-                                 return_exceptions=True)
+            sip = None
+            if settings.sip_port:
+                from .sip import SipEndpoint
+                sip = SipEndpoint(settings, sessions, tts_providers["melo"])
+                sip.start()
+            try:
+                yield
+            finally:
+                if sip:
+                    sip.accepting = False
+                await sessions.close_all()
+                if sip:
+                    await sip.stop()
 
     # 按路由中的会话标识查找对象，已回收的会话转换为 HTTP 404
     def find(request):
         identifier = request.match_info["session"]
-        try:
-            return sessions[identifier]
-        except KeyError:
-            raise web.HTTPNotFound(text="会话已结束") from None
+        session = sessions.get(identifier)
+        if session is None:
+            raise web.HTTPNotFound(text="会话已结束")
+        return session
 
     async def renderer_avatars(method="GET", *, data=None, content_type=None):
         if not settings.direct_render_url:
@@ -136,6 +148,17 @@ def create_app(settings):
         avatar = body.get("avatar", "")
         if not isinstance(avatar, str) or (avatar and not re.fullmatch(r"[0-9a-f]{32}", avatar)):
             raise web.HTTPBadRequest(text="头像标识无效")
+        # 轨道回调会在 setRemoteDescription 内启动采集，需提前确定是否启用渲染。
+        try:
+            media = SessionDescription.parse(body["sdp"]).media
+        except (ValueError, IndexError, AssertionError) as error:
+            raise web.HTTPBadRequest(text="SDP offer 无效") from error
+        kinds = {m.kind for m in media if m.port and m.direction != "inactive"}
+        has_video = "video" in kinds
+        if "audio" not in kinds:
+            raise web.HTTPBadRequest(text="需要音频轨")
+        if not has_video and (direct or avatar):
+            raise web.HTTPBadRequest(text="直驱或指定头像需要视频轨")
         if avatar:
             if not settings.direct_render_url or not (direct or settings.render_reply_streaming):
                 raise web.HTTPBadRequest(text="当前模式不支持选择头像")
@@ -154,27 +177,15 @@ def create_app(settings):
             repair_options = RepairOptions.parse(body.get("rtp_repair"))
         except ValueError as error:
             raise web.HTTPBadRequest(text=str(error)) from None
-        if len(sessions) >= 4:
-            raise web.HTTPServiceUnavailable(text="并发会话已满")
         ice = [RTCIceServer(**item) for item in settings.ice_servers("server", server=True)]
-        pc = RTCPeerConnection(RTCConfiguration(iceServers=ice))
-        session = Session(pc, providers, session_settings, auto=body.get("auto") is True, direct=direct)
-        sessions[session.id] = session
-        rtc = session.rtc
-        if rtc:
-            capture_writers[session.id] = rtc
-            rtc.event("offer.received", type=body["type"])
-            rtc.sdp("offer", body["sdp"])
-
-        # 等待一小时租期结束后回收会话，防止未主动断开的浏览器长期占用资源
-        async def expire():
-            # 浏览器未主动断开时，租期到达后也会回收会话。
-            await asyncio.sleep(3600)
-            current = sessions.pop(session.id, None)
-            if current:
-                await current.close()
-
-        lease = asyncio.create_task(expire())
+        try:
+            session = sessions.create(lambda: WebRTCConnection(ice), providers, session_settings,
+                                      auto=body.get("auto") is True, direct=direct, video=has_video,
+                                      lease_seconds=3600)
+        except SessionLimitReached:
+            raise web.HTTPServiceUnavailable(text="并发会话已满") from None
+        pc = session.connection.pc
+        rtc = None
 
         # 仅将浏览器的音频轨接入录音流程，其他类型不作为语音输入
         @pc.on("track")
@@ -185,14 +196,16 @@ def create_app(settings):
         # 连接失败或关闭时移除会话，取消租期任务并释放资源
         @pc.on("connectionstatechange")
         async def on_connection():
-            if pc.connectionState in ("failed", "closed"):
-                current = sessions.pop(session.id, None)
-                if current:
-                    if lease is not asyncio.current_task():
-                        lease.cancel()
-                    await current.close()
+            if pc.connectionState in ("failed", "closed") and not session.closed:
+                await sessions.close(session.id)
 
         try:
+            if settings.rtc_diagnostics:
+                rtc = session.connection.watch(settings.data_dir, session.id)
+                if rtc:
+                    capture_writers[session.id] = rtc
+                    rtc.event("offer.received", type=body["type"])
+                    rtc.sdp("offer", body["sdp"])
             codecs = RTCRtpSender.getCapabilities("video").codecs
             preferred = [codec for name in ("H264", "VP8", "rtx") for codec in codecs if codec.name == name]
             if direct:
@@ -204,9 +217,6 @@ def create_app(settings):
             await pc.setRemoteDescription(RTCSessionDescription(body["sdp"], body["type"]))
             if rtc:
                 rtc.event("setRemoteDescription.success")
-            offered = {item.kind for item in pc.getTransceivers() if item.mid is not None}
-            if not {"audio", "video"} <= offered:
-                raise web.HTTPBadRequest(text="需要音频和视频轨")
             idle_url = None
             if avatar:
                 stream_url = URL(session_settings.direct_render_url)
@@ -214,7 +224,7 @@ def create_app(settings):
                 idle_url = stream_url.with_scheme(scheme).with_name("idle").with_query(stream_url.query)
                 if not direct:
                     idle_url = idle_url.update_query(reply="1")
-            if idle_url or (not direct and settings.demo_mode_picker and settings.render_url):
+            if idle_url or (has_video and not direct and settings.demo_mode_picker and settings.render_url):
                 try:
                     session.idle_video = await providers.idle_video(idle_url)
                 except (aiohttp.ClientError, TimeoutError, av.FFmpegError, ProviderError) as error:
@@ -225,14 +235,16 @@ def create_app(settings):
                 # 补偿 MeloTTS 约 12 dB 的电平差，峰值仍由音轨限制。
                 gain *= 4.0
             pc.addTrack(StudioTrack(session, "audio", audio_rate, gain=gain))
-            pc.addTrack(StudioTrack(session, "video"))
-            if not direct:
-                video = next(item for item in pc.getTransceivers() if item.kind == "video")
-                video.setCodecPreferences(preferred)
+            if has_video:
+                pc.addTrack(StudioTrack(session, "video"))
+                if not direct:
+                    video = next(item for item in pc.getTransceivers() if item.kind == "video")
+                    video.setCodecPreferences(preferred)
             configure_audio_senders(pc, body["sdp"], settings, session.id, rtc)
             # 直驱即使未开启 FEC，也能跳过填充序号并保留紧接着的原声。
             configure_audio_receivers(pc, settings, rtc, reorder_opus=direct)
-            configure_video_resilience(pc, body["sdp"], rtc)
+            if has_video:
+                configure_video_resilience(pc, body["sdp"], rtc)
             extended = ExtendedMedia(pc, body["sdp"], repair_options, rtc)
             configure_uplink_loss(pc, uplink_loss, rtc)
             extended.install_receive()
@@ -252,9 +264,7 @@ def create_app(settings):
         except BaseException as error:
             if rtc:
                 rtc.event("negotiation.error", error=type(error).__name__, detail=str(error))
-            sessions.pop(session.id, None)
-            lease.cancel()
-            await session.close()
+            await sessions.close(session.id)
             raise
         return web.json_response({"session": session.id, "type": "answer",
                                   "sdp": pc.localDescription.sdp, "tts_engine": None if direct else engine})
@@ -344,8 +354,7 @@ def create_app(settings):
     # 区分连接活跃、后台写入未完成和可下载状态
     async def capture_status(request):
         directory = diagnostic_directory(request)
-        current = sessions.get(request.match_info["session"])
-        active = current is not None and not current.closed
+        active = request.match_info["session"] in sessions
         writer = capture_writers.get(request.match_info["session"])
         pending = bool(writer and writer.thread.is_alive())
         files = await asyncio.to_thread(session_files, directory)
@@ -357,9 +366,8 @@ def create_app(settings):
     async def export_session(request):
         directory = diagnostic_directory(request)
         identifier = request.match_info["session"]
-        current = sessions.get(identifier)
         writer = capture_writers.get(identifier)
-        if (current and not current.closed) or (writer and writer.thread.is_alive()):
+        if identifier in sessions or (writer and writer.thread.is_alive()):
             raise web.HTTPConflict(text="请先断开会话，等待诊断保存完成后下载")
 
         # 将白名单内的文件写入临时 ZIP，失败时立即关闭临时文件
@@ -405,9 +413,7 @@ def create_app(settings):
             archive.close()
 
     async def close(request):
-        session = sessions.get(request.match_info["session"])
-        if session:
-            await session.close()
+        await sessions.close(request.match_info["session"])
         return web.json_response({"closed": True})
 
     # 提供浏览器 ICE 配置，按运行开关决定是否仅允许中继候选

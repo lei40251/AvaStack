@@ -66,6 +66,13 @@ class Settings:
     render_reply_streaming: bool = True
     tts_moss_url: str = ""
     tts_kokoro_url: str = ""
+    # 同一 Studio 进程接纳的会话总数，包含协商和释放中的连接。
+    max_sessions: int = 4
+    # 首期 SIP 静态中继，只接收指定 IPv4 对端的 UDP 呼叫。端口 0 表示关闭。
+    sip_port: int = 0
+    sip_bind: str = "127.0.0.1"
+    sip_peer: str = "127.0.0.1"
+    sip_srtp: bool = False
 
     # 读取环境变量和密钥文件，校验范围后一次性创建运行配置
     @classmethod
@@ -87,6 +94,12 @@ class Settings:
         turn_secret = secret("turn_secret") if needs_turn else ""
         if needs_turn and not turn_secret:
             raise ValueError("TURN_URL requires the mounted turn_secret")
+        sip_srtp = os.getenv("STUDIO_SIP_SRTP", "0")
+        if sip_srtp not in ("0", "1"):
+            raise ValueError("STUDIO_SIP_SRTP must be 0 or 1")
+        max_sessions = int(os.getenv("STUDIO_MAX_SESSIONS", "4"))
+        if max_sessions < 1:
+            raise ValueError("STUDIO_MAX_SESSIONS must be positive")
         cache_size = int(os.getenv("STUDIO_TTS_CACHE_SIZE", "0"))
         if not 0 <= cache_size <= 32:
             raise ValueError("STUDIO_TTS_CACHE_SIZE must be between 0 and 32")
@@ -108,6 +121,11 @@ class Settings:
             raise ValueError("DashScope requires the mounted qwen_api_key")
         return cls(
             port=int(os.getenv("STUDIO_PORT", "29400")),
+            max_sessions=max_sessions,
+            sip_port=int(os.getenv("STUDIO_SIP_PORT", "0")),
+            sip_bind=os.getenv("STUDIO_SIP_BIND", "127.0.0.1"),
+            sip_peer=os.getenv("STUDIO_SIP_PEER", "127.0.0.1"),
+            sip_srtp=sip_srtp == "1",
             origin=origin,
             asr_url=os.getenv("ASR_URL", "ws://127.0.0.1:11095"),
             tts_url=os.getenv("TTS_URL", "http://127.0.0.1:15000"),

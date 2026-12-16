@@ -169,6 +169,9 @@ $settings = @{
     STUDIO_TTS_MOSS_URL = 'http://127.0.0.1:29608'
     STUDIO_TTS_KOKORO_URL = 'http://127.0.0.1:29609'
 }
+if ($env:STUDIO_SIP_PORT -and $env:STUDIO_SIP_PORT -ne '0') {
+    $settings.PYTHONPATH += ';' + (Join-Path $root '.local\pjsip\win')
+}
 $previous = @{}
 $processes = @()
 $ready = $false

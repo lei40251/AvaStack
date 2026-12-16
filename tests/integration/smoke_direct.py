@@ -25,11 +25,14 @@ async def verify_playout():
     video = StudioTrack(session, "video")
     first, second = b"\x01\x00" * 320, b"\x02\x00" * 320
     picture = VideoFrame(320, 180)
+    # 40 ms 配对时隙 14 不在 50 ms 采样点上，选择两者对齐的时隙 15。
+    stream.publish_audio(first + second)
     slot = stream.publish_audio(first + second)
+    assert slot == 15
     await stream.accept(first + second, picture, None, False, slot)
     stream.publish_audio(first + second)
     audio.direct_tick = slot * 2
-    video.direct_tick = slot
+    video.direct_tick = 12
     frame_a, frame_v = await asyncio.gather(audio.recv(), video.recv())
     frame_b = await audio.recv()
     assert frame_v is picture and frame_v.time == frame_a.time
@@ -38,16 +41,20 @@ async def verify_playout():
     assert bytes(frame_b.planes[0])[:PCM_CHUNK] == second
     first_pts = frame_v.pts
     held = await video.recv()
-    assert held is picture and held.pts - first_pts == 3600 and stream.held_video_frames == 1
+    assert held is picture and held.pts - first_pts == 4500 and stream.held_video_frames == 1
     assert bytes((await audio.recv()).planes[0])[:PCM_CHUNK] == first
     late = VideoFrame(320, 180)
-    stream.pairs[video.direct_tick - 1] = (first + second, late)
+    stream.pairs[16] = (first + second, late)
     assert await video.recv() is late
-    assert late.pts - first_pts == 7200 and stream.late_video_frames == 1
+    assert late.pts - first_pts == 9000 and stream.late_video_frames == 1
     recovered = VideoFrame(320, 180)
-    stream.pairs[video.direct_tick] = (first + second, recovered)
+    stream.pairs[18] = (first + second, recovered)
     assert await video.recv() is recovered
-    assert recovered.pts - first_pts == 10800 and stream.held_video_frames == 1
+    assert recovered.pts - first_pts == 13500 and stream.held_video_frames == 1
+    # 第 16 个视频 tick 对应时隙 20，应跳过时隙 19。
+    stream.pairs[19] = (first + second, late)
+    stream.pairs[20] = (first + second, picture)
+    assert await video.recv() is picture and picture.pts - first_pts == 18000
     for _ in range(MAX_DIRECT_PAIRS * 2):
         stream.publish_audio(first + second)
     assert len(stream.pairs) == MAX_DIRECT_PAIRS
@@ -143,7 +150,7 @@ async def main(base):
             async with http.get(url + "/trace") as response:
                 trace = await response.json()
                 assert trace["state"] == "streaming" and trace["pairs"] >= 10, trace
-                assert trace["buffered_pairs"] <= MAX_PLAYOUT_PAIRS, trace
+                assert trace["buffered_pairs"] <= MAX_DIRECT_PAIRS, trace
             assert counts["audio"] > 0 and counts["video"] > 0, counts
             print(trace, counts)
         finally:

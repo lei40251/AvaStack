@@ -16,7 +16,7 @@
 | modules | object，始终 | 固定五个键 asr/llm/tts/render/media，每项含 state/elapsed_ms |
 | slowest_completed_stage | string/null，始终 | 已完成 llm/tts/render/asr_tail 中耗时最大项；无候选 null |
 | events | array，始终 | 事件对象按追加顺序保存，详见第 4 节 |
-| rtp_delta | array，仅 media.rtp_start 和 media.rtp 都存在时 | 按 type/ssrc 匹配两次统计得到计数差值，可为空 |
+| rtp_delta | array，仅 media.rtp_start 和 media.rtp 都存在时 | 按 type/kind/ssrc 匹配两次统计得到计数差值，可为空 |
 | asr_preview | string，仅 snapshot(live=true) | 已确认离线段+当前在线片段的末尾最多 500 字符；初始空字符串 |
 | reply_preview | string，仅 snapshot(live=true) | LLM 增量累计的末尾最多 500 字符；初始空字符串 |
 
@@ -135,13 +135,15 @@ input.end.reason 当前来源包括 user、vad_silence、duration_limit、asr_ba
 | type | string | aiortc 统计类型，如 inbound-rtp/outbound-rtp/remote-inbound-rtp；仅采集以 rtp 结尾的类型 |
 | kind | string | aiortc 报告 audio/video；不是 HTTP 路由类型 |
 | ssrc | int，32 位标识 | 对应流 SSRC，不是 session/turn；由媒体层生成或从对端解析 |
-| packetsSent | int，可缺失 | aiortc 原始累计发送包数；delta 中为相同 type/ssrc 前后差值 |
+| packetsSent | int，可缺失 | aiortc 原始累计发送包数，delta 中为相同 type/kind/ssrc 前后差值 |
 | packetsReceived | int，可缺失 | 累计接收包数，delta 计算同上 |
 | packetsLost | int，可缺失 | aiortc 丢包估计；可随迟到包修正，不能假设 delta 永远非负 |
 | jitter | number，可缺失，仅 streams 中 | aiortc 原样值，单位跟该 report/实现有关；本 API 未标准化为 ms，不直接当毫秒显示 |
 | ice（media.rtp 事件） | string | aiortc ICE 状态，如 new/checking/completed/failed/closed；原样透传 |
 
-rtp_delta 每项始终由代码提取 type/kind/ssrc，计数键仅在前后快照都存在时生成；新流缺基线就可能只有标识。delta 不含 jitter。不能拿总包数替代本轮计数，也不能由 SDP 声明推断恢复成功。
+`rtp_delta` 按结束快照顺序返回。前后快照需各有一条相同 type/kind/ssrc 的记录，且累计收发数未回退，否则仅保留三项标识。只有两端都有的计数才求差，缺失不表示零。迟到包修正导致的负 `packetsLost` 差值会保留。delta 不含 jitter。
+
+aiortc 1.15.0 的 `remote-inbound-rtp` 使用 RTCP 报告发送者的 SSRC，音视频可共用该值。其 `packetsReceived` 是收到反馈时本地发包数减去对端报告的累计丢包数。反馈时间与轮次边界不一定对齐，不能直接用它和同轮 `outbound-rtp` 差值计算丢包率。旧文件可将两个事件的 streams 传给 `studio.diagnostics.rtp_delta` 重新计算。
 
 ## 5. 诊断 ZIP 中的文件
 
@@ -204,7 +206,7 @@ manifest.transports 每项的字段如下，均由 RtcDiagnostics.attach/state_c
 
 | event | 额外字段的产生表达式 | 实现来源 |
 | --- | --- | --- |
-| audio.decoder.configured | capacity=buffer.capacity；codec=parameters.codecs[0].mimeType；fec=bool(opus_pts) and parameters.codecs[0].mimeType.lower() == 'audio/opus'；opus_fec_available=bool(opus_pts)；pcma_plc=pcma_plc；reorder_packets=buffer.prefetch - 1 | [opus_receive.py](../services/studio/rtc/opus_receive.py) |
+| audio.decoder.configured | capacity 为缓冲包数上限，reorder_packets 为预取包数减一。codec 为首选编码。opus_fec_available 要求启用接收 FEC 且已登记 Opus PT，fec 还要求首选编码是 Opus。仅启用乱序缓冲时两者均为 false。pcma_plc 表示 PCMA 补偿开关 | [opus_receive.py](../services/studio/rtc/opus_receive.py) |
 | audio.decoder.error | error=str(error) | [opus_receive.py](../services/studio/rtc/opus_receive.py) |
 | audio.decoder.summary | **stats | [opus_receive.py](../services/studio/rtc/opus_receive.py) |
 | audio.encoder.configured | **fields | [codec_policy.py](../services/studio/rtc/codec_policy.py) |
@@ -219,11 +221,12 @@ manifest.transports 每项的字段如下，均由 RtcDiagnostics.attach/state_c
 | repair.negotiated | codec=self.primary.mimeType；flexfec_pt=self.flex.payloadType if self.flex else None；mid=t.mid；red_pt=self.red.payloadType if self.red else None；twcc=self.twcc；ulpfec_pt=self.ulp.payloadType if self.ulp else None | [extended_media.py](../services/studio/rtc/extended_media.py) |
 | repair.packet.error | detail=str(error) | [extended_media.py](../services/studio/rtc/extended_media.py) |
 | repair.summary | **ctx.stats；mid=ctx.t.mid | [extended_media.py](../services/studio/rtc/extended_media.py) |
+| video.send.summary | 每条视频轨关闭时汇总分片等待、重传和恢复关键帧请求，按 mid 区分 | [video_send.py](../services/studio/rtc/video_send.py) |
 | sdp.saved | file=name + '.sdp'；sha256=hashlib.sha256(text.encode()).hexdigest() | [rtc_diagnostics.py](../services/studio/rtc/rtc_diagnostics.py) |
 | send.error | detail=str(exc)；error=type(exc).__name__；transport=identifier | [rtc_diagnostics.py](../services/studio/rtc/rtc_diagnostics.py) |
 | transport.diagnostic | detail=message % args；transport=identifier | [rtc_diagnostics.py](../services/studio/rtc/rtc_diagnostics.py) |
 | transports.attached | streams=[{'mid': t.mid, 'kind': t.kind, 'transport': self.transports[t.sender.transport]} for t in pc.getTransceivers()] | [rtc_diagnostics.py](../services/studio/rtc/rtc_diagnostics.py) |
-| twcc.feedback.received | delay_trend_ms=round(trend * 1000, 3)；effective_bitrates=effective；loss=round(lost, 4)；packets=len(known)；target_bitrate=self.target | [twcc.py](../services/studio/rtc/twcc.py) |
+| twcc.feedback.received | 视频调速采样，最多每 200 ms 一次。记录 packets、loss、delay_trend_ms、ack_bitrate、primary_bitrate、target_bitrate、effective_bitrates、state、video_budget | [twcc.py](../services/studio/rtc/twcc.py) |
 | twcc.feedback.sent | bytes=len(report) | [extended_media.py](../services/studio/rtc/extended_media.py) |
 | twcc.packet.error | detail=str(error) | [extended_media.py](../services/studio/rtc/extended_media.py) |
 | video.encoder.bitrate | codec=self.primary.mimeType；encoded_bitrate=bitrate；mid=t.mid；target_bitrate=getattr(encoder, 'target_bitrate', None) | [extended_media.py](../services/studio/rtc/extended_media.py) |
@@ -234,6 +237,12 @@ manifest.transports 每项的字段如下，均由 RtcDiagnostics.attach/state_c
 - 弱网模拟 prefix 为 audio.loss 或 video.loss，分别产生 .configured/.injected/.summary。configured 含 mode/percent/burst_length/burst_interval/seed/warmup_packets=50；injected 含 mode/codec/sequence/ssrc/rtp_timestamp/lbrr；summary 含 mode 和 seen_packets/dropped_packets/lbrr_packets/accepted_lbrr_packets
 - RtcDiagnostics.watch 使用 connectionstatechange/iceconnectionstatechange/icegatheringstatechange 为 event，state 是 pc 对应状态字符串；transport 的 ice.statechange/dtls.statechange 还含 transport 索引与 selected_pairs
 - repair.summary 的共享 stats：red_sent/red_received/red_recovered/fec_sent/fec_received/fec_recovered，均为本媒体 Context 累计非负包计数，初始0；不代表本轮独立差值
+- video.send.summary 中 paced_packets 是实际执行等待的包数，pacing_ms 为累计等待毫秒，max_frame_wait_ms 为单帧累计等待最大值。调度可能超时，等待时间不等于端到端延迟。
+- skipped_before_encode 为临时预算生效时在编码前跳过的源视频帧数。浏览器解码和呈现阶段的丢帧另计。
+- twcc.feedback.received 的 packets 和 loss 按最近 600 ms 发送窗口去重计算，覆盖同一传输上的已匹配包。delay_trend_ms 为首尾两段相对时延中位数之差，正值表示排队可能增长。
+- 码率单位均为 bit/s。ack_bitrate 是平滑后的传输层确认吞吐估计，含音频和修复流量，受发送需求限制。primary_bitrate 仅估算主视频发送量，包含未确认包。两者使用估计包长。video_budget 是临时主视频预算，0 表示未启用。target_bitrate 取首个视频编码器接受的目标，effective_bitrates 列出各编码器目标。video.encoder.bitrate 的 encoded_bitrate 记录编解码器配置值，实际发包量需另查 RTP。
+- state 表示本次控制决策，hold 保持，congested 退让或限流，recover 恢复拥塞前目标，probe 有发送需求时尝试上调。受冷却时间和编码器上下限影响，决策不一定导致配置变化。
+- retransmitted 为准许的重传尝试数。retry_expired 包括历史缺失、超龄或达到次数上限的请求，retry_duplicate 为冷却期内重复请求，retry_limited 为超出字节预算的请求。recovery_keyframes 只计本地为放弃的媒体包触发的关键帧请求，不代表接收端已成功解码。
 - audio.decoder.summary 的 stats：fec_frames/plc_frames/plc_samples/decoded_packets/resets/errors，初始0，单位和内部解码接口一致；不等同网络丢包
 - video.feedback 的 fields 至少含 ssrc；nack 时含 lost（序号数组），remb 时含 estimated_bitrate（bit/s）；feedback 为 nack/pli/fir/remb，target_bitrate 可能 null
 - _stamp 自动附 utc_ns/elapsed_ns/session；event() 对任意可序列化 fields 透传，因此升级允许扩展字段。表外的 Offer/Answer/协商异常事件由 HTTP 入口产生，见第5节

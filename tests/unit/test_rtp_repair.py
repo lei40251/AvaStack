@@ -132,6 +132,7 @@ class RepairWireTests(unittest.TestCase):
         self.assertEqual(encoder.target_bitrate,850000)
         state.consume(wire,[sender])
         self.assertEqual(len(events),1)
+        self.assertEqual(state.loss_samples, 1)
 
 class RepairFrameBoundaryTests(unittest.IsolatedAsyncioTestCase):
     # 验证带内 FEC 只插在完整视频帧之后，不拆开帧内媒体序号
@@ -139,11 +140,12 @@ class RepairFrameBoundaryTests(unittest.IsolatedAsyncioTestCase):
         from collections import OrderedDict
         from aiortc.rtp import HeaderExtensionsMap
         from studio.rtc.extended_media import ExtendedMedia
+        from studio.rtc.video_send import VideoSendPolicy
         mapping=HeaderExtensionsMap()
         sender=SimpleNamespace(_ssrc=1,_RTCRtpSender__octet_count=0,_RTCRtpSender__packet_count=0)
         ctx=SimpleNamespace(sender=sender,primary=SimpleNamespace(payloadType=96),
             red=SimpleNamespace(payloadType=122),ulp=SimpleNamespace(payloadType=124),flex=None,
-            t=SimpleNamespace(kind="video"),twcc=False,offset=0,group=[],peer_loss=.2,map=mapping,
+            t=SimpleNamespace(kind="video"),video=VideoSendPolicy(False),twcc=False,offset=0,group=[],peer_loss=.2,map=mapping,
             history=OrderedDict(),stats=dict(red_sent=0,fec_sent=0),previous_audio=None,
             packet_bytes=lambda packet,zero=False:packet.serialize(mapping))
         media=ExtendedMedia.__new__(ExtendedMedia)

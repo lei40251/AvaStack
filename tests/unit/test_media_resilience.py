@@ -173,7 +173,8 @@ class SpeechTrack(AudioStreamTrack):
 class MediaNegotiationTests(unittest.IsolatedAsyncioTestCase):
     # 建立真实测试 PeerConnection 对并收集媒体与反馈观测数据
     async def pair(self, codec="opus", fec=True, advertised=True, h264=False,
-                   uplink_fec=False, uplink_loss=(), input_track=None, video_codec=None):
+                   uplink_fec=False, uplink_loss=(), input_track=None, video_codec=None,
+                   reorder_opus=False, diagnostics=None):
         video_codec = video_codec or ("H264" if h264 else None)
         client = RTCPeerConnection(RTCConfiguration(iceServers=[]))
         server = RTCPeerConnection(RTCConfiguration(iceServers=[]))
@@ -206,7 +207,7 @@ class MediaNegotiationTests(unittest.IsolatedAsyncioTestCase):
             server.addTrack(StudioTrack(SimpleNamespace(playback=None, direct=None, idle_video=None), "video"))
         settings = SimpleNamespace(opus_fec=fec, opus_packet_loss=10)
         configure_audio_senders(server, offer_sdp, settings, "test")
-        configure_audio_receivers(server, settings)
+        configure_audio_receivers(server, settings, diagnostics, reorder_opus=reorder_opus)
         configure_video_resilience(server, offer_sdp)
         transport = server.getTransceivers()[0].sender.transport
         client_transport = client.getTransceivers()[0].receiver.transport
@@ -255,6 +256,16 @@ class MediaNegotiationTests(unittest.IsolatedAsyncioTestCase):
             while server.connectionState != "connected":
                 await asyncio.sleep(0.01)
         return client, server, sent, feedback, dropped
+
+    async def test_reordering_alone_does_not_report_fec(self):
+        events = []
+        diagnostics = SimpleNamespace(event=lambda name, **fields: events.append((name, fields)))
+        _, server, *_ = await self.pair(fec=False, reorder_opus=True, diagnostics=diagnostics)
+        receiver = server.getTransceivers()[0].receiver
+        self.assertTrue(receiver._audio_recovery_buffer.opus_pts)
+        configured = next(fields for name, fields in events if name == "audio.decoder.configured")
+        self.assertFalse(configured["fec"])
+        self.assertFalse(configured["opus_fec_available"])
 
     # 验证 Opus 策略按发送器隔离，并同时遵守对端能力和本地开关
     async def test_opus_policy_is_per_sender_and_respects_peer_and_switch(self):

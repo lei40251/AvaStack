@@ -1,9 +1,10 @@
-# 传输级序号、TWCC 反馈报文与保守的码率调整
+# 传输级序号、TWCC 反馈报文与窗口带宽估算
 # 到达时间以 250 微秒差值编码；接收反馈去重后按丢包和延迟趋势调整实际视频编码器目标码率
-"""Transport-wide feedback wire format and conservative loss/delay AIMD"""
+"""Transport-wide feedback, acknowledged throughput and video rate control."""
 import struct
 import time
 from collections import OrderedDict
+from statistics import median
 
 
 # 按 RTCP 公共头中的长度拆出复合报文，检查版本与截断情况
@@ -93,14 +94,23 @@ class TwccState:
         self.last_report=time.monotonic()
         self.target=1000000
         self.last_loss=0.0
+        self.loss_samples=0
         self.last_adjust=0
         self.seen_feedback=OrderedDict()
+        self.window = OrderedDict()
+        self.last_arrival = None
+        self.ack_rate = 0
+        self.last_change = self.last_congestion = float("-inf")
+        self.recovery_target = 0
+        self.bad_windows = 0
+        self.video_budget = 0
+        self.budget_until = 0
 
     # 分配回绕的传输级序号，并记录发送时间和包长用于匹配反馈
-    def sent_packet(self,size):
+    def sent_packet(self,size, *, primary_video=True):
         seq=self.next_seq
         self.next_seq=(seq+1)&65535
-        self.sent[seq]=(time.monotonic(),size)
+        self.sent[seq]=(time.perf_counter(),size,primary_video)
         while len(self.sent)>4096:self.sent.popitem(last=False)
         return seq
 
@@ -112,7 +122,7 @@ class TwccState:
         if delta>=512:
             self.base=seq
             self.arrivals.clear()
-        self.arrivals.setdefault(seq,time.monotonic())
+        self.arrivals.setdefault(seq,time.perf_counter())
 
     # 保留末尾三个序号等待乱序，其余窗口生成反馈并推进报告起点
     def report(self,sender):
@@ -129,30 +139,122 @@ class TwccState:
         self.last_report=time.monotonic()
         return packet
 
-    # 去重并匹配发送历史，计算丢包和时延趋势，限频调整视频编码器码率
+    # 合并多个反馈窗口。发送端与接收端的时钟原点独立，只比较相对变化。
+    def _estimate(self):
+        samples = list(self.window.values())
+        span = samples[-1][0] - samples[0][0]
+        received = [s for s in samples if s[1] is not None]
+        loss = 1 - len(received) / len(samples)
+        trend = 0
+        primary = round(8 * sum(s[2] for s in samples[1:] if s[3]) / span) if span >= 0.15 else 0
+        if len(received) >= 4 and span >= 0.15:
+            # 吞吐按较长时间跨度计算，避免确认集中返回时高估可用带宽。
+            arrivals = [s[1] for s in received]
+            duration = max(span, max(arrivals) - min(arrivals))
+            rate = 8 * sum(s[2] for s in received[1:]) / duration
+            self.ack_rate = round(rate if not self.ack_rate else 0.6 * self.ack_rate + 0.4 * rate)
+            delays = [arrival - sent for sent, arrival, _, _ in received]
+            width = max(1, len(delays) // 4)
+            trend = median(delays[-width:]) - median(delays[:width])
+        return span, loss, trend, primary
+
+    def _adjust(self, encoders, now):
+        span, loss, trend, primary = self._estimate()
+        current = encoders[0].target_bitrate
+        target = current
+        mode = "hold"
+        warm = span >= 0.25 and len(self.window) >= 8
+        severe = loss >= 0.18 and len(self.window) >= 8
+        bad = warm and (loss >= 0.08 or trend > 0.025)
+        self.bad_windows = self.bad_windows + 1 if bad else 0
+        if severe or self.bad_windows >= 2:
+            self.last_congestion = now
+            self.recovery_target = max(self.recovery_target, current)
+            mode = "congested"
+            if now - self.last_change >= 0.45:
+                # 首份短反馈只做小幅退让，可靠的吞吐样本到达后再快速收敛。
+                target = int(current * 0.85)
+                if warm and self.ack_rate:
+                    ceiling = min(current * 0.75, self.ack_rate * 0.65) if severe else min(target, self.ack_rate * 0.78)
+                    target = int(max(current * 0.5, ceiling))
+            # 主流实际发送量仍超出预算时，留出音频、重传和校验包余量。
+            if warm and self.ack_rate and primary > self.ack_rate * 0.70:
+                self.video_budget = max(128000, int(self.ack_rate * 0.56))
+                self.budget_until = now + 1.25
+        elif (warm and loss < 0.025 and trend < 0.012 and now - self.last_congestion >= 1.2
+              and now - self.budget_until >= 0.75
+              and now - self.last_change >= 1.0):
+            # 恢复时回到拥塞前的工作点。低动态画面无需盲目上探。
+            if current < self.recovery_target:
+                mode = "recover"
+                target = min(self.recovery_target, int(current * 1.40))
+            elif primary >= current * 0.70:
+                mode = "probe"
+                target = int(current * 1.14)
+        # 达到预算后若仍有明显丢包，先保持限流，避免立即恢复满帧并再次排队。
+        if now < self.budget_until and loss >= 0.05:
+            self.budget_until = now + 1.25
+        if target != current:
+            for encoder in encoders:
+                encoder.target_bitrate = target
+            if encoders[0].target_bitrate != current:
+                self.last_change = now
+        # 使用编码器接受的值作为下一次调整起点，避免目标陷入编码器下限以下。
+        self.target = encoders[0].target_bitrate
+        if self.target >= self.recovery_target and mode != "congested":
+            self.recovery_target = 0
+        self.emit("twcc.feedback.received", packets=len(self.window), loss=round(loss,4),
+                  delay_trend_ms=round(trend*1000,3), target_bitrate=self.target,
+                  effective_bitrates=[e.target_bitrate for e in encoders], state=mode,
+                  ack_bitrate=self.ack_rate, primary_bitrate=primary,
+                  video_budget=self.video_budget if now < self.budget_until else 0)
+
+    def _unwrap(self, arrival):
+        # TWCC 的 24 位参考时间按 64 ms 循环。
+        period = (1 << 24) * 0.064
+        if self.last_arrival is not None:
+            arrival += round((self.last_arrival - arrival) / period) * period
+        self.last_arrival = arrival
+        return arrival
+
+    # 解析成功后才更新去重状态。重叠报告可修正迟到包，但不能重复计算吞吐。
     def consume(self,packet,senders):
+        reports=feedback_unpack(packet)
         key=(packet[12:16],packet[19])
         if key in self.seen_feedback:return
         self.seen_feedback[key]=True
         while len(self.seen_feedback)>256:self.seen_feedback.popitem(last=False)
-        reports=feedback_unpack(packet)
-        known=[(seq,arrival,self.sent.get(seq)) for seq,arrival in reports if seq in self.sent]
-        if not known:return
-        lost=sum(arrival is None for _,arrival,_ in known)/len(known)
-        self.last_loss=lost
-        received=[(arrival,meta[0]) for _,arrival,meta in known if arrival is not None]
-        trend=0
-        if len(received)>=2:
-            trend=(received[-1][0]-received[0][0])-(received[-1][1]-received[0][1])
-        now=time.monotonic()
+        now = time.perf_counter()
+        count = missing = 0
+        for seq, arrival in reports:
+            meta = self.sent.pop(seq, None)
+            if meta is None:
+                previous = self.window.get(seq)
+                if previous and previous[1] is None and arrival is not None:
+                    previous[1] = self._unwrap(arrival)
+                continue
+            if now - meta[0] > 3:
+                continue
+            sent, size = meta[:2]
+            last = next(reversed(self.window.values()))[0] if self.window else sent
+            if sent < last:
+                continue
+            if sent - last > 1:
+                self.window.clear()
+                self.ack_rate = self.bad_windows = 0
+                self.last_arrival = None
+            if arrival is not None:
+                arrival = self._unwrap(arrival)
+            self.window[seq] = [sent, arrival, size, meta[2] if len(meta) > 2 else True]
+            while len(self.window) > 4096 or sent - next(iter(self.window.values()))[0] > 0.6:
+                self.window.popitem(last=False)
+            count += 1
+            missing += arrival is None
+        if not count:return
+        self.last_loss=missing/count
+        self.loss_samples+=1
         if now-self.last_adjust<0.2:return
+        encoders = [s._RTCRtpSender__encoder for s in senders if hasattr(s._RTCRtpSender__encoder,"target_bitrate")]
+        if not encoders or not any(s[3] for s in self.window.values()):return
         self.last_adjust=now
-        self.target=int(max(64000,min(3000000,self.target*(0.85 if lost>0.1 or trend>0.015 else 1.03))))
-        effective=[]
-        for sender in senders:
-            encoder=sender._RTCRtpSender__encoder
-            if encoder is not None and hasattr(encoder,"target_bitrate"):
-                encoder.target_bitrate=self.target
-                effective.append(encoder.target_bitrate)
-        self.emit("twcc.feedback.received",packets=len(known),loss=round(lost,4),
-                  delay_trend_ms=round(trend*1000,3),target_bitrate=self.target,effective_bitrates=effective)
+        self._adjust(encoders, now)

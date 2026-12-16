@@ -75,6 +75,7 @@ docker compose -f compose.yaml -f compose.local-llm.yaml up -d --no-build --pull
 | 变量 | 基础 Compose 默认值 | 用途 |
 | --- | --- | --- |
 | `STUDIO_TTS_SENTENCE_STREAMING` | `1` | 兼容循环视频路径按句合成 |
+| `STUDIO_MAX_SESSIONS` | `4` | 单进程会话上限，正整数。包含协商和清理中的连接 |
 | `STUDIO_TTS_CACHE_SIZE` | `0` | TTS 结果缓存条数，上限 32 |
 | `STUDIO_DIRECT_RENDER_URL` | 空 | 会话级 Renderer WebSocket |
 | `STUDIO_RENDER_REPLY_STREAMING` | `1` | 配置上述 WebSocket 后，对话走会话级渲染和分句 TTS |

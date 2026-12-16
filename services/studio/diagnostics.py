@@ -3,11 +3,33 @@
 import asyncio
 import json
 import time
+from collections import Counter
+from operator import itemgetter
 from pathlib import Path
 
 RTP_COUNTERS = ("packetsSent", "packetsReceived", "packetsLost")
+RTP_KEY = itemgetter("type", "kind", "ssrc")
 
 STAGES = ("asr", "llm", "tts", "render", "media")
+
+
+def rtp_delta(start, end):
+    """RTCP 报告源可由音视频共用。两端都能唯一定位的流才计算差值。"""
+    before = {RTP_KEY(row): row for row in start}
+    start_counts = Counter(map(RTP_KEY, start))
+    end_counts = Counter(map(RTP_KEY, end))
+    result = []
+    for row in end:
+        key = RTP_KEY(row)
+        delta = {name: row[name] for name in ("type", "kind", "ssrc")}
+        if start_counts[key] == end_counts[key] == 1:
+            baseline = before[key]
+            counters = {k: row[k] - baseline[k] for k in RTP_COUNTERS if k in row and k in baseline}
+            # 收发总数回退意味着基线不再可靠。迟到包可能单独使累计丢包数减少。
+            if counters.get("packetsSent", 0) >= 0 and counters.get("packetsReceived", 0) >= 0:
+                delta.update(counters)
+        result.append(delta)
+    return result
 
 
 class Trace:
@@ -64,13 +86,7 @@ class Trace:
                   "started_utc_ms": self.utc_ms, "duration_ms": elapsed, "modules": modules,
                   "slowest_completed_stage": slowest, "events": list(self.events)}
         if "media.rtp_start" in by_stage and "media.rtp" in by_stage:
-            # 同一流按类型和 SSRC 匹配，用计数差值表示本轮变化。
-            before = {(row["type"], row["ssrc"]): row for row in by_stage["media.rtp_start"]["streams"]}
-            result["rtp_delta"] = []
-            for row in by_stage["media.rtp"]["streams"]:
-                baseline = before.get((row["type"], row["ssrc"]), {})
-                counters = {key: row[key] - baseline[key] for key in RTP_COUNTERS if key in row and key in baseline}
-                result["rtp_delta"].append({**{key: row[key] for key in ("type", "kind", "ssrc")}, **counters})
+            result["rtp_delta"] = rtp_delta(by_stage["media.rtp_start"]["streams"], by_stage["media.rtp"]["streams"])
         if live:
             result.update(asr_preview=self.asr_preview, reply_preview=self.reply_preview)
         return result

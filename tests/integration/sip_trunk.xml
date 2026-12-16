@@ -1,0 +1,36 @@
+<document type="freeswitch/xml">
+  <section name="configuration">
+    <configuration name="switch.conf"><settings>
+      <param name="rtp-start-port" value="26384"/>
+      <param name="rtp-end-port" value="26484"/>
+    </settings></configuration>
+    <configuration name="modules.conf"><modules>
+      <load module="mod_console"/>
+      <load module="mod_commands"/>
+      <load module="mod_dptools"/>
+      <load module="mod_dialplan_xml"/>
+      <load module="mod_sofia"/>
+    </modules></configuration>
+    <configuration name="sofia.conf"><profiles>
+      <profile name="studio"><settings>
+        <param name="sip-ip" value="127.0.0.1"/>
+        <param name="rtp-ip" value="127.0.0.1"/>
+        <param name="sip-port" value="15060"/>
+        <param name="context" value="local"/>
+        <param name="dialplan" value="XML"/>
+        <param name="auth-calls" value="false"/>
+        <param name="disable-register" value="true"/>
+        <param name="inbound-bypass-media" value="true"/>
+        <param name="inbound-codec-prefs" value="PCMA,H264"/>
+        <param name="outbound-codec-prefs" value="PCMA,H264"/>
+      </settings></profile>
+    </profiles></configuration>
+  </section>
+  <section name="dialplan"><context name="local">
+    <extension name="studio-trunk">
+      <condition field="destination_number" expression="^8001$">
+        <action application="bridge" data="sofia/studio/8001@127.0.0.1:15062"/>
+      </condition>
+    </extension>
+  </context></section>
+</document>

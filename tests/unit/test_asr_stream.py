@@ -34,10 +34,10 @@ class AsrStreamTests(unittest.IsolatedAsyncioTestCase):
                                        data_dir=Path(directory), render_url="", demo_mode_picker=True,
                                        tts_sentence_streaming=False, tts_sample_rate=22050)
             video = SimpleNamespace(frames=[object()])
-            pc = SimpleNamespace(getStats=AsyncMock(return_value={}), close=AsyncMock(),
-                                 iceConnectionState="connected")
+            connection = SimpleNamespace(rtp_snapshot=AsyncMock(return_value=[]), close=AsyncMock(),
+                                         connected=True, trace_fields=dict)
             providers = SimpleNamespace(reply=reply, synthesize=synthesize, render=AsyncMock(return_value=video))
-            session = Session(pc, providers, settings, auto=True)
+            session = Session(connection, providers, settings, auto=True)
             self.addAsyncCleanup(session.close)
             audio = StudioTrack(session, "audio")
 

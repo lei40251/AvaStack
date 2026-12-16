@@ -8,6 +8,7 @@ name: xavatar-studio-demo
 x-studio-demo-env: &studio-demo-env
   # Studio HTTP 绑定地址；演示容器绑定所有容器网卡以接受端口映射
   STUDIO_BIND_HOST: "0.0.0.0"
+  STUDIO_MAX_SESSIONS: "${STUDIO_MAX_SESSIONS:-4}"
   # 设为 1 时为新会话启用 RTC 信令日志和明文媒体抓包
   STUDIO_RTC_DIAGNOSTICS: "${STUDIO_RTC_DIAGNOSTICS:-0}"
   # 设为 1 时启用 Opus FEC 策略，发送仍须满足对端接收能力

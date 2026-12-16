@@ -10,7 +10,7 @@ import time
 from collections import OrderedDict
 from dataclasses import dataclass
 
-from aiortc import RTCSessionDescription
+from aiortc import RTCSessionDescription, clock
 from aiortc.rtp import HeaderExtensionsMap, RtpPacket, RtcpPacket, is_rtcp, wrap_rtx
 from aiortc.rtcrtpparameters import RTCRtcpFeedback, RTCRtpParameters
 from aiortc.sdp import SessionDescription, GroupDescription, SsrcDescription
@@ -18,6 +18,7 @@ from .rtp_repair import red_pack, red_unpack, red_sequence, fec_pack, FecCache
 from .twcc import TwccState, rtcp_parts
 from .opus_receive import opus_library
 from .repair_packetizer import reserve_repair_space
+from .video_send import VideoSendPolicy
 from aiortc.rtcrtpreceiver import StreamStatistics
 
 TWCC="http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01"
@@ -108,13 +109,20 @@ class Context:
              ulpfec_pt=self.ulp.payloadType if self.ulp else None,
              flexfec_pt=self.flex.payloadType if self.flex else None,twcc=self.twcc)
         if self.flex or self.ulp:reserve_repair_space(self.sender,self.primary.mimeType)
+        self.video = None
         if t.kind=="video":
+            self.video = VideoSendPolicy(options.video_fec == "auto", self.sender._send_keyframe)
             original_frame=self.sender._next_encoded_frame
             last_bitrate=None
             async def encoded(parameters):
                 nonlocal last_bitrate
+                if self.sender.track is not None and self.video.skip_frame():
+                    await self.sender.track.recv()
+                    return None
                 frame=await original_frame(parameters)
                 encoder=self.sender._RTCRtpSender__encoder
+                if frame is not None:
+                    self.video.start_frame(frame.payloads, getattr(encoder, "target_bitrate", None))
                 codec=getattr(encoder,"codec",None)
                 bitrate=getattr(codec,"bit_rate",None)
                 if bitrate is not None and bitrate!=last_bitrate:
@@ -170,6 +178,8 @@ class ExtendedMedia:
             finally:
                 for ctx in self.contexts:
                     self.emit("repair.summary",mid=ctx.t.mid,**ctx.stats)
+                    if ctx.video:
+                        self.emit("video.send.summary", mid=ctx.t.mid, **ctx.video.stats)
         pc.close=close
 
     # 在 SDP Answer 中补充 FlexFEC 的独立 SSRC 和 FEC-FR 关联
@@ -198,13 +208,23 @@ class ExtendedMedia:
                 try:
                     for raw in rtcp_parts(data):
                         if raw[1]==205 and raw[0]&31==15 and transport in self.states:
-                            self.states[transport].consume(raw,[c.sender for c in contexts if c.t.kind=="video"])
+                            state = self.states[transport]
+                            samples = state.loss_samples
+                            state.consume(raw,[c.sender for c in contexts if c.video and c.twcc])
+                            if state.loss_samples != samples:
+                                for ctx in contexts:
+                                    if ctx.video and ctx.twcc:
+                                        ctx.video.feedback(state.last_loss)
+                                        ctx.video.budget, ctx.video.budget_until = state.video_budget, state.budget_until
                         else:
                             if raw[1] in (200,201):
                                 for report in RtcpPacket.parse(raw):
                                     for item in getattr(report,"reports",[]):
                                         for ctx in contexts:
-                                            if item.ssrc==ctx.sender._ssrc:ctx.peer_loss=item.fraction_lost/256
+                                            if item.ssrc==ctx.sender._ssrc:
+                                                ctx.peer_loss=item.fraction_lost/256
+                                                if ctx.video:
+                                                    ctx.video.feedback(ctx.peer_loss)
                             other.append(raw)
                 except (ValueError,IndexError,struct.error) as error:
                     self.emit("twcc.packet.error",detail=str(error))
@@ -225,9 +245,12 @@ class ExtendedMedia:
                 await self.send_rtp(transport,ctx,p,wire)
             transport._send_rtp=send
             for ctx in contexts:
-                if not (ctx.red or ctx.flex or ctx.ulp):continue
+                if not (ctx.video or ctx.red):continue
                 async def retransmit(sequence,ctx=ctx,transport=transport):
                     raw=ctx.history.get(sequence)
+                    if ctx.video and not ctx.video.allow_retry(
+                            sequence, len(raw) + 2 if raw else 0, ctx.sender._RTCRtpSender__rtt):
+                        return
                     if raw is None:return
                     packet=RtpPacket.parse(raw,ctx.map)
                     # Match RTX apt to primary media; keep RED for repair packets
@@ -241,7 +264,7 @@ class ExtendedMedia:
                         packet=wrap_rtx(packet,payload_type=rtx_pt,
                             sequence_number=ctx.sender._RTCRtpSender__rtx_sequence_number,ssrc=ctx.sender._rtx_ssrc)
                         ctx.sender._RTCRtpSender__rtx_sequence_number=(packet.sequence_number+1)&65535
-                    # Wire packets are already RED-wrapped; only refresh TWCC on retransmission
+                    # 直接重发线路历史，刷新传输级序号和发送时间，不重复生成冗余。
                     wire=self.wires[transport]
                     await self._wire(transport,ctx,packet,wire)
                 ctx.sender._retransmit=retransmit
@@ -252,8 +275,10 @@ class ExtendedMedia:
 
     # 发送前刷新传输级序号，再按本媒体扩展映射序列化到原发送函数
     async def _wire(self,transport,ctx,p,wire):
+        if ctx.video and p.extensions.abs_send_time is not None:
+            p.extensions.abs_send_time = (clock.current_ntp_time() >> 14) & 0xFFFFFF
         if ctx.twcc and transport in self.states:
-            p.extensions.transport_sequence_number=self.states[transport].sent_packet(len(p.payload)+32)
+            p.extensions.transport_sequence_number=self.states[transport].sent_packet(len(p.payload)+32, primary_video=False)
         await wire(p.serialize(ctx.map))
 
     # 包装 RED 并记录线路包，在完整视频帧边界生成适量 FEC 修复包
@@ -261,9 +286,19 @@ class ExtendedMedia:
         if p.ssrc!=ctx.sender._ssrc or p.payload_type!=ctx.primary.payloadType:
             return await self._wire(transport,ctx,p,wire)
         p.sequence_number=(p.sequence_number+ctx.offset)&65535
+        if ctx.video:
+            await ctx.video.pace(len(p.payload) + 32)
+            if p.extensions.abs_send_time is not None:
+                p.extensions.abs_send_time = (clock.current_ntp_time() >> 14) & 0xFFFFFF
         if ctx.twcc:
-            p.extensions.transport_sequence_number=self.states[transport].sent_packet(len(p.payload)+32)
-        source=ctx.packet_bytes(p,zero=True)
+            p.extensions.transport_sequence_number=self.states[transport].sent_packet(len(p.payload)+32, primary_video=bool(ctx.video))
+        parity = 0
+        if ctx.flex or ctx.ulp:
+            loss = max(ctx.peer_loss, self.states[transport].last_loss if transport in self.states else 0)
+            parity = ctx.video.parity_rows(loss)
+            if not parity:
+                ctx.group.clear()
+        source=ctx.packet_bytes(p,zero=True) if parity else None
         original_length=len(p.payload)
         if ctx.red:
             previous=[]
@@ -277,10 +312,12 @@ class ExtendedMedia:
             ctx.stats["red_sent"]+=1
         raw=p.serialize(ctx.map)
         ctx.history[p.sequence_number]=raw
-        while len(ctx.history)>256:ctx.history.popitem(last=False)
+        if ctx.video:
+            ctx.video.remember(p.sequence_number)
+        while len(ctx.history)>VideoSendPolicy.HISTORY:ctx.history.popitem(last=False)
         await wire(raw)
         ctx.sender._RTCRtpSender__octet_count+=len(p.payload)-original_length
-        if ctx.flex or ctx.ulp:
+        if parity:
             ctx.group.append(source)
             ctx.group=ctx.group[-32:]
             # In-band ULPFEC must follow a complete frame, never split its media packets
@@ -288,12 +325,11 @@ class ExtendedMedia:
             if len(ctx.group)>=4 and p.marker:
                 group=ctx.group
                 ctx.group=[]
-                loss=max(ctx.peer_loss,self.states[transport].last_loss if transport in self.states else 0)
                 # Interleaving gives two-packet bursts independent parity equations
                 rows=[]
                 for start in range(0,len(group),4):
                     window=group[start:start+4]
-                    rows.extend([window[::2],window[1::2]] if loss>=0.08 and len(window)>1 else [window])
+                    rows.extend([window[::2],window[1::2]] if parity == 2 and len(window)>1 else [window])
                 for i,row in enumerate(rows):
                     repair=fec_pack(row,flex=bool(ctx.flex))
                     fec=RtpPacket(payload_type=ctx.flex.payloadType if ctx.flex else ctx.red.payloadType,
@@ -304,12 +340,14 @@ class ExtendedMedia:
                     else:
                         fec.payload=red_pack(ctx.ulp.payloadType,repair)
                         ctx.offset+=1
+                    await ctx.video.pace(len(fec.payload) + 32)
                     ctx.stats["fec_sent"]+=1
                     if not ctx.flex:
                         ctx.history[fec.sequence_number]=fec.serialize(ctx.map)
+                        ctx.video.remember(fec.sequence_number, media=False)
                         ctx.sender._RTCRtpSender__packet_count+=1
                         ctx.sender._RTCRtpSender__octet_count+=len(fec.payload)
-                    while len(ctx.history)>256:ctx.history.popitem(last=False)
+                    while len(ctx.history)>VideoSendPolicy.HISTORY:ctx.history.popitem(last=False)
                     await self._wire(transport,ctx,fec,wire)
 
     # 定位媒体上下文，识别填充、RTX、RED 与 FEC，将主媒体和恢复包交付接收器

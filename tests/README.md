@@ -24,6 +24,9 @@ PYTHONPATH=services python tests/integration/smoke_direct.py http://127.0.0.1:29
 
 ## 正式部署与弱网
 
+- [RTP 收发审查和弱网基线](rtp-baseline.md) 提供固定录音的包级测试、隔离 Chrome 测试、复现命令和首轮结果。
+- [第二阶段发送策略与对比](rtp-phase2.md) 记录视频分片节奏、重传控制、自动 FEC 的开销和 Chrome 恢复复测。
+- [第三阶段 TWCC 与拥塞恢复](rtp-phase3.md) 对比三阶段固定样本及 H.264、VP8 动态限速下的码率、跳帧和冻结。
 - `integration/verify_production.py --base <Studio URL>` 使用固定 WAV 验证分句播放与 Opus LBRR。
 - `browser/` 包含 Chrome 弱网测试。恢复效果应结合 SDP、RTP 计数、实际媒体与 [诊断日志](../docs/trace-schema.md)。
 - [历史联调记录](../docs/media-integration.md) 仅适用于其标明的环境和测试范围。

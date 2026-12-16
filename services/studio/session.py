@@ -14,8 +14,8 @@ from .diagnostics import Trace
 from .direct import DirectStream, RenderedReply, ReplyStream, resample_reply
 from .echo import PlaybackEcho
 from .media import Playback
+from .media_connection import MediaConnection
 from .providers import ProviderError
-from .rtc.rtc_diagnostics import RtcDiagnostics
 
 LOG = logging.getLogger(__name__)
 # 16 kHz × 2 字节 × 15 秒，限制单轮输入 PCM 总量
@@ -75,18 +75,12 @@ class Turn:
 
 
 class Session:
-    """管理一条 WebRTC 连接及其串行对话轮次。"""
+    """每条媒体连接独立持有输入、对话轮次和播放缓冲。"""
 
-    def __init__(self, pc, providers, settings, *, auto=False, direct=False):
+    def __init__(self, connection: MediaConnection, providers, settings, *, auto=False, direct=False, video=True):
         self.id = uuid.uuid4().hex
-        self.pc = pc
-        self.rtc = None
-        if settings.rtc_diagnostics:
-            try:
-                self.rtc = RtcDiagnostics(settings.data_dir, self.id)
-                self.rtc.watch(pc)
-            except OSError:
-                LOG.exception("Unable to enable RTC diagnostics for %s", self.id)
+        self.connection = connection
+        self.video = video
         self.providers = providers
         self.settings = settings
         self.direct = None
@@ -97,7 +91,7 @@ class Session:
             self.direct = DirectStream(video_delay=delay_ms / 1000)
         self.reply_stream = (
             ReplyStream(video_delay=settings.direct_video_delay_ms / 1000)
-            if not direct and getattr(settings, "render_reply_streaming", False) and settings.direct_render_url else None
+            if video and not direct and getattr(settings, "render_reply_streaming", False) and settings.direct_render_url else None
         )
         self.auto = auto and not direct
         self.streaming_asr = self.auto and settings.asr_session_streaming
@@ -261,7 +255,7 @@ class Session:
             # 回填触发前的几帧，避免连续有声判定截掉句首。
             self.pre_roll.append(data)
             self.voice_samples = self.voice_samples + len(samples) if voiced else 0
-            if self.voice_samples < VAD_START_MS * 16 or self.pc.connectionState != "connected":
+            if self.voice_samples < VAD_START_MS * 16 or not self.connection.connected:
                 return
             turn = self.open_turn(auto_endpoint=True)
             turn.trace.mark("input.vad_start")
@@ -289,22 +283,14 @@ class Session:
             raise ValueError("原声直驱会话持续收音")
         if self.streaming_asr:
             raise ValueError("自动识别会话由 FunASR 分轮")
-        if self.pc.connectionState != "connected" or self.capture is None or self.capture.done():
-            raise ValueError("请等待麦克风和 WebRTC 连接")
+        if not self.connection.connected or self.capture is None or self.capture.done():
+            raise ValueError("请等待音频输入和媒体连接")
         if self.busy:
             raise ValueError("上一轮还在处理")
         return self.open_turn().trace.snapshot()
 
-    # 提取连接当前的 RTP 计数，供诊断计算本轮变化量
-    async def rtp_snapshot(self):
-        fields = ("type", "kind", "ssrc", "packetsSent", "packetsReceived", "packetsLost", "jitter")
-        reports = await self.pc.getStats()
-        return [{key: getattr(row, key) for key in fields if hasattr(row, key)}
-                for row in reports.values() if row.type.endswith("rtp")]
-
-    # 为已结束的录音安排异步处理任务，并维护任务引用以便清理
     def schedule(self, trace, video, pcm, *, finished=True):
-        if self.settings.demo_mode_picker and self.idle_video is None:
+        if video is not None and self.settings.demo_mode_picker and self.idle_video is None:
             self.idle_video = video.frames[0]
         self.playback = Playback(
             starts=asyncio.get_running_loop().time() + 0.04,
@@ -369,7 +355,7 @@ class Session:
                 raise asyncio.CancelledError
             turn.running = True
             async with asyncio.timeout(150):
-                trace.mark("media.rtp_start", streams=await self.rtp_snapshot())
+                trace.mark("media.rtp_start", streams=await self.connection.rtp_snapshot())
                 if turn.transcript is not None:
                     text = await asyncio.shield(turn.transcript)
                     if not text:
@@ -386,20 +372,22 @@ class Session:
                     await self.stream_reply(text, trace)
                     trace.status = "complete"
                     return
-                sentence_streaming = self.settings.tts_sentence_streaming and not self.settings.render_url
+                render_video = self.video and bool(self.settings.render_url)
+                sentence_streaming = self.settings.tts_sentence_streaming and not render_video
                 if not sentence_streaming:
                     stage = "llm"
                     trace.mark("llm.start")
                     reply = await self.providers.reply(text, trace)
                     trace.mark("llm.end", characters=len(reply))
-                if not self.settings.render_url:
-                    stage = "render"
-                    trace.mark("render.start")
-                    if self.demo_video is None:
-                        self.demo_video = await self.providers.render(b"", trace)
-                    else:
-                        trace.mark("render.demo_video", cached=True)
-                    trace.mark("render.end", frames=len(self.demo_video.frames))
+                if not render_video:
+                    if self.video:
+                        stage = "render"
+                        trace.mark("render.start")
+                        if self.demo_video is None:
+                            self.demo_video = await self.providers.render(b"", trace)
+                        else:
+                            trace.mark("render.demo_video", cached=True)
+                        trace.mark("render.end", frames=len(self.demo_video.frames))
                     pending = bytearray()
 
                     # 把 TTS 接收中的 PCM 加入播放缓冲，允许尚未接收完就开始回传
@@ -452,7 +440,7 @@ class Session:
                 await asyncio.wait_for(self.playback.audio_done.wait(), max(17, audio_seconds + 2))
                 await asyncio.sleep(0.15)
                 sent = {event["stage"] for event in trace.events}
-                if not {"media.audio_first_frame", "media.video_first_frame"} <= sent:
+                if "media.audio_first_frame" not in sent or (self.video and "media.video_first_frame" not in sent):
                     raise ProviderError("media_sender_inactive")
                 trace.mark("media.end", underrun_frames=self.playback.underrun_frames)
                 trace.status = "complete"
@@ -471,7 +459,7 @@ class Session:
             turn.running = False
             self.playback = None
             try:
-                trace.mark("media.rtp", ice=self.pc.iceConnectionState, streams=await self.rtp_snapshot())
+                trace.mark("media.rtp", streams=await self.connection.rtp_snapshot(), **self.connection.trace_fields())
             except Exception:
                 LOG.exception("Unable to collect final RTP statistics")
             await trace.save(self.settings.data_dir)
@@ -482,6 +470,12 @@ class Session:
         if self.closed:
             return
         self.closed = True
+        try:
+            await self._stop_tasks()
+        finally:
+            await self.connection.close()
+
+    async def _stop_tasks(self):
         if self.turn:
             self.turn.end("session_closed")
         if self.capture and not self.capture.done():
@@ -505,8 +499,3 @@ class Session:
                 trace.mark("cancelled", at="media")
             await trace.save(self.settings.data_dir)
             self.last_saved_turn = trace.identifier
-        try:
-            await self.pc.close()
-        finally:
-            if self.rtc:
-                await self.rtc.close()

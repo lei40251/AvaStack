@@ -162,9 +162,9 @@ sequenceDiagram
 | --- | --- | --- |
 | settings | 启动入口调用 Settings.load()，读取环境变量/密钥并校验 | create_app、Providers、Session、RTC 策略 |
 | http / providers | HTTP 应用生命周期创建共享 aiohttp.ClientSession，再创建 Providers(http, settings) | 所有会话复用 Providers 与连接池 |
-| pc | offer 处理函数用服务端 ICE 配置创建 RTCPeerConnection | Session.pc、RTC 扩展与音视频轨注册 |
+| pc | WebRTCConnection 用服务端 ICE 配置创建 RTCPeerConnection | RTC 扩展与媒体轨注册，Session 通过 MediaConnection 获取状态和统计 |
 | Session.auto | rtc 请求的 auto，仅 true 开启 | Session.receive/process_input 判断录音模式 |
-| Session.id | Session 构造时 uuid.uuid4().hex | sessions 字典键、rtc 响应、Turn、诊断目录 |
+| Session.id | Session 构造时 uuid.uuid4().hex | SessionManager 的会话键、rtc 响应、Turn、诊断目录 |
 | track | aiortc 的 track 回调提供远端音频 MediaStreamTrack | Session.attach，再由 receive 调用 track.recv |
 | data / input_rate | data 来自 receive 重采样后 PCM；input_rate 来自原始 frame.sample_rate | Turn.push；后者用于诊断 |
 | turn / audio | Session.open_turn() 创建 Turn(self.id)；Turn 创建有界 audio 队列 | Session.process(turn)，再交 Providers.recognize |
@@ -267,13 +267,16 @@ Session.close() 幂等结束录音、取消采集/处理任务、保存诊断、
 
 ### 7.1 配置和对象创建
 
+会话管理与 SIP 独立通话的分阶段接入范围见 [SIP 接入计划](sip-plan.md)。
+
 | 接口 | 功能/调用方 | 参数含义、来源、约束 | 返回与副作用 |
 | --- | --- | --- | --- |
 | Settings.load() | 程序启动构造配置 | 无参数；读取环境和 STUDIO_SECRETS_DIR 中的密钥；详细默认/范围见第 8 节 | Settings 不可变实例；范围/依赖不满足抛 ValueError，数值字符串无法转换也失败 |
 | Settings.ice_servers(session_id, *, server=False) | ICE HTTP 路由或 offer 为媒体栈取得配置 | session_id:str，此项目分别传用途常量 browser/server，不是 Session.id；server:bool，true 时应用服务端 TURN 覆盖 | list<dict>，空或单项；无 URL 返回 []；有 URL 计算临时凭据，不测试连通性 |
 | create_app(settings) | 入口创建 HTTP 应用 | settings:Settings，上一步实例；必须有可写 data_dir 和正确服务配置 | aiohttp Application，闭包持有 sessions/capture_writers；生命周期中创建共享 HTTP/Providers，退出关闭会话 |
 | Providers(http, settings) | 应用生命周期调用 | http:共享 aiohttp.ClientSession，total=75s；settings:同一配置实例 | Providers；创建按文本键的进程内 OrderedDict 缓存，所有会话共用 |
-| Session(pc, providers, settings, *, auto=False) | offer 新连接创建 | pc:当前 RTCPeerConnection；providers:共享实例；settings:同上；auto:从 body.get("auto") is True 得到 | Session；生成 id，初始化采集/VAD/播放状态；诊断开启时创建 writer |
+| [SessionManager](../services/studio/session_manager.py).create(connect, providers, settings, *, auto, direct, video, lease_seconds) | 接入端在事件循环内创建会话 | connect 是无参连接工厂，WebRTC 租期 3600 秒 | 满载时抛 SessionLimitReached。close(id) 合并重复释放，清理完成后归还名额 |
+| Session(connection, providers, settings, *, auto=False, direct=False, video=True) | SessionManager 创建 | [MediaConnection](../services/studio/media_connection.py) 由接入端实现，Providers 可共享 | 独立采集、VAD、播放和轮次状态。纯音频对话跳过头像、视频渲染和视频首帧检查 |
 | Turn(session) | Session.open_turn 创建轮次 | session:str，Session.id，正常 32 位 hex；不是 Session 对象 | Turn；创建 Trace、101 容量队列、15 秒 end 定时器 |
 | Trace(session, identifier) | Turn 构造诊断 | 两个 str；前者连接 ID，后者新生成轮次 UUID | Trace；初始 recording，记录 UTC/单调起点，追加 input.start |
 
@@ -287,12 +290,12 @@ Settings 构造器允许代码直接传字段，只有 load() 执行环境变量
 | Session.receive(track) | 后台消费输入轨 | track:attach 传入；recv 产 av.AudioFrame，带 sample_rate | 无返回值；重采样 mono/s16/16000，转 bytes；MediaStreamError 结束输入，ValueError/RuntimeError 标 overload；finally capture_ended=true |
 | Session.process_input(data, sample_rate) | 自动模式每个重采样块 | data:bytes，mono/s16le/16k，应为偶数字节；sample_rate:int 原轨率，只作 push 诊断 | 无返回值；RMS/VAD 达门槛 open_turn；忙且已结束录音就忽略新输入，不打断回复 |
 | Session.open_turn() | begin 或自动 VAD | 无参数；调用方应先确认可开始，方法本身不重复校验 busy | 返回新 Turn；清 silence_samples，替换 self.turn，创建 process Task |
-| Session.begin() | HTTP start 调用 | 无参数；使用当前 pc/capture/job | 返回基础快照；未 connected/采集无效/上一轮忙抛 ValueError，路由转 409 |
+| Session.begin() | HTTP start 调用 | 无参数；使用当前 connection/capture/job | 返回基础快照；未 connected/采集无效/上一轮忙抛 ValueError，路由转 409 |
 | Turn.push(data, input_rate) | receive 或 VAD 回填 | data:16k mono s16le bytes；input_rate:int 原轨 Hz；数据按剩余额度截断；首块记录 input.first_frame | 无返回值；已结束则忽略；100 项积压时 overload 并 end；total 达 480000 则 end(duration_limit) |
 | Turn.end(reason="user") | stop、VAD、定时器或退出 | reason:str，由调用点提供固定原因；HTTP 不能随意传 reason；枚举见诊断字典 | 无返回值；仅首次有效，取消定时器、processing、记录 input.end，put_nowait(None) |
 | Session.busy | 查询任务是否进行中 | property，无参数，读取 self.job | bool；Task 未 done 为 true，不从 status 判断 |
-| Session.rtp_snapshot() | process 起点与 finally | 无参数，await pc.getStats() | list<dict>，仅选 type 以 rtp 结尾报告，字段原样取值；计数/单位见诊断字典 |
-| Session.close() | DELETE、连接 failed/closed、租期/应用退出 | 无参数，使用本对象资源 | 幂等；结束输入、取消/等待任务、补存诊断、关闭 pc/rtc；返回 None，IO 等异常可传播 |
+| WebRTCConnection.rtp_snapshot() | process 起点与 finally | 无参数，await pc.getStats() | list<dict>，仅选 type 以 rtp 结尾报告，字段原样取值；计数/单位见诊断字典 |
+| Session.close() | DELETE、连接 failed/closed、租期/应用退出 | 无参数，使用本对象资源 | 幂等；结束输入、取消/等待任务、补存诊断、通过 connection.close() 释放传输及诊断；返回 None，IO 等异常可传播 |
 
 输入队列不按“每项固定 20 ms”作保证，100 项是块数限制；maxsize=101 是为 None 留位置。自动检测持续有声/静音按重采样后的样本数换算，不能将原始 input_rate 再用于这些 PCM 的时长计算。
 
@@ -389,6 +392,7 @@ queue_reply_sentences 的切句参数是模块常量，不从调用者传入：�
 | turn_secret 文件 → turn_secret | str/空，strip | 只在浏览器或服务端配置需要 TURN 时读取，必须非空 |
 | STUDIO_ICE_RELAY_ONLY → browser_ice_relay_only | bool/false，仅 "1" | true 必须同时有 TURN_URL，否则 ValueError |
 | STUDIO_DATA_DIR → data_dir | Path//data | 持久化轮次和抓包，生命周期创建目录，权限异常会导致失败 |
+| STUDIO_MAX_SESSIONS → max_sessions | 正整数，默认 4 | 进程内共享的接入上限，包含协商与清理中的会话。模型服务并发能力需单独验证 |
 | STUDIO_TTS_CACHE_SIZE → tts_cache_size | int/0，0–32 | 0 关闭 LRU；Demo 明确 16 |
 | STUDIO_TTS_MAX_AUDIO_SECONDS → tts_max_audio_seconds | int/15，1–60 | 每次 TTS 响应字节上限；Kokoro Demo 60 |
 | STUDIO_TTS_SENTENCE_STREAMING → tts_sentence_streaming | bool/false，仅 "1" | 正式 Compose 默认 1；RENDER_URL 非空仍走整段 |
@@ -418,7 +422,8 @@ queue_reply_sentences 的切句参数是模块常量，不从调用者传入：�
 | ExtendedMedia.answer(description) | RTCSessionDescription，由 pc.createAnswer 返回 | 返回同类型、修改 SDP；启用 FlexFEC 时加独立 SSRC 和 FEC-FR |
 | install_receive() / install_send() | 无参数，使用构造时 pc/contexts | None；分别包装当前 transport/发送器的收发路径；send 安装还启动反馈 task |
 | receive_rtp(transport, contexts, data, arrival, original) | transport:当前 DTLS；contexts:该 transport 媒体上下文；data:解密 RTP bytes；arrival:底层到达 ms；original:原回调 | await None；识别 padding/RTX/RED/FEC，恢复或交付原媒体；不接受 SRTP 密文字节 |
-| send_rtp(transport, ctx, p, wire) | ctx:单媒体 Context；p:aiortc.RtpPacket；wire:原始异步发送函数 | await None；RED/FEC 编包、历史与序号更新后发送；p 可能被就地修改 |
+| send_rtp(transport, ctx, p, wire) | ctx:单媒体 Context；p:aiortc.RtpPacket；wire:原始异步发送函数 | 视频分片在当前帧预算内等待，发送前更新传输时间与序号。RED/FEC 封包可能就地修改 p，返回 await None |
+| VideoSendPolicy | 每条视频轨独立持有，自动模式接收 RTCP、TWCC 和重传信号 | 计算视频发送节奏、重传预算与 FEC 保护等级。临时带宽预算生效时按帧大小在编码前跳帧，最多连续两帧。音频和 RTCP 不进入视频等待路径 |
 
 Connection 的 Context 不等于业务 session，transport 也可能被多轨共用；不要为每个 HTTP 请求重新安装包装。
 
@@ -448,10 +453,10 @@ Connection 的 Context 不等于业务 session，transport 也可能被多轨共
 | feedback_pack(arrivals, base, end, sender, count) | arrivals:dict<uint16,float秒>，接收单调时间；base/end:uint16；sender:uint32；count:int | RTCP bytes；窗口1–512；无任何到达返回 b""；delta 超 int16 范围 ValueError；count 截为8位 |
 | feedback_unpack(raw) | TWCC RTCP bytes | list<(seq,arrival秒或None)>；限制4096状态；错格式/截断 ValueError |
 | TwccState(emit) | emit:同步函数，通常 writer.event 或空函数 | 状态对象，初始 target=1000000，维护发送/到达/去重缓存 |
-| sent_packet(size) | size:int，发送端估计包长，当前 len(payload)+32 | 返回 uint16 transport 序号，记时间和长度，最多4096项 |
+| sent_packet(size, *, primary_video=True) | size:int，当前 len(payload)+32。音频、重传和独立修复包传 False | 返回 uint16 transport 序号，记录发送时间、估计包长和主视频标志，最多 4096 项 |
 | received(seq) | seq:uint16，从 RTP 扩展解析 | None，记录首次到达，丢弃旧窗口，跨度>=512重建基线 |
 | report(sender) | sender:uint32，当前 contexts[0].sender._ssrc | RTCP bytes 或 b""，保留末尾3个序号等乱序，并推进基线 |
-| consume(packet, senders) | packet:反馈 RTCP bytes；senders:当前视频发送器列表 | None，去重并计算丢包/趋势，限频修改 encoder.target_bitrate、发诊断事件 |
+| consume(packet, senders) | packet:反馈 RTCP bytes；senders:该 transport 下协商 TWCC 的视频发送器列表 | None，去重并估算窗口吞吐、丢包和排队趋势。按编码器接受的码率调整目标，更新 video_budget 和 budget_until，发诊断事件 |
 
 ### 9.4 RTC 诊断入口
 

@@ -351,9 +351,11 @@ def _configure_receiver(receiver, diagnostics, opus_fec=True, pcma_plc=True, *, 
         receiver.transport._register_rtp_receiver(receiver, parameters)
         receiver._RTCRtpReceiver__rtcp_task = asyncio.ensure_future(receiver._run_rtcp())
         receiver._RTCRtpReceiver__started = True
+        # 直驱可只启用乱序缓冲，不能把已登记的 Opus PT 当作 FEC 已启用。
+        fec_available = opus_fec and bool(opus_pts)
         emit("audio.decoder.configured", codec=parameters.codecs[0].mimeType,
-             fec=bool(opus_pts) and parameters.codecs[0].mimeType.lower() == "audio/opus",
-             opus_fec_available=bool(opus_pts), pcma_plc=pcma_plc,
+             fec=fec_available and parameters.codecs[0].mimeType.lower() == "audio/opus",
+             opus_fec_available=fec_available, pcma_plc=pcma_plc,
              reorder_packets=buffer.prefetch - 1, capacity=buffer.capacity)
 
     # 先把有界缓冲尾部送入解码队列，再调用原有停止标记与线程回收逻辑

@@ -1,0 +1,13 @@
+"""会话只依赖连接状态、诊断和释放接口，媒体帧由各接入端收发。"""
+from typing import Protocol
+
+
+class MediaConnection(Protocol):
+    @property
+    def connected(self) -> bool: ...
+
+    def trace_fields(self) -> dict: ...
+
+    async def rtp_snapshot(self) -> list[dict]: ...
+
+    async def close(self) -> None: ...

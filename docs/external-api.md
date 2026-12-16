@@ -202,7 +202,7 @@ async function stopTurn(session, request) {
 | GET /healthz | 无 | {"ready":true}，只表示 HTTP 服务就绪 | 不验证整条模型链路 |
 | GET /api/demo | 无 | mode_picker、tts_engines | 403 Origin |
 | GET /api/ice | 无 | ICE 配置，见下文 | 403 Origin |
-| POST /api/rtc | JSON Offer，见下文 | session、type、sdp | 400 参数/缺音视频轨；503 会话满 |
+| POST /api/rtc | JSON Offer，见下文 | session、type、sdp | 400 参数或媒体轨不匹配；503 会话满 |
 | POST /api/sessions/{session}/start | 无请求体 | 轮次快照，不带预览 | 404 会话结束；409 未连接麦克风或上一轮忙 |
 | POST /api/sessions/{session}/stop | 无请求体 | 当前轮次快照，不带预览 | 404；409 当前没有轮次 |
 | GET /api/sessions/{session}/trace | 无 | 实时快照与会话字段 | 404 会话结束 |
@@ -237,7 +237,7 @@ iceServers 为数组；未配置 TURN_URL 时为空。iceTransportPolicy 仅在 
 | 字段 | 类型 | 必填/默认 | 约束及含义 |
 | --- | --- | --- | --- |
 | type | string | 必填 | 必须为 offer |
-| sdp | string | 必填 | 合法 SDP，必须含 audio 和 video transceiver；浏览器音频 sendrecv，视频 recvonly |
+| sdp | string | 必填 | 对话可仅提供 sendrecv 音频轨，支持下行视频时增加 recvonly 视频轨。直驱或指定头像必须提供视频轨 |
 | mode | string | 否，conversation | direct 启用服务端原声直驱，要求配置 STUDIO_DIRECT_RENDER_URL |
 | auto | boolean | 否，false | 仅 JSON true 开启自动分轮；手动模式调用 start/stop |
 | tts_engine | string | 否，melo | 对话会话使用的语音引擎。可用值由 `/api/demo` 的 `tts_engines` 返回；支持 `melo`、`moss`、`kokoro`。原声直驱不使用 TTS。 |
@@ -256,7 +256,7 @@ iceServers 为数组；未配置 TURN_URL 时为空。iceTransportPolicy 仅在 
 
 | rtp_repair 字段 | 类型 | 默认 | 允许值/含义 |
 | --- | --- | --- | --- |
-| video_fec | string | auto | auto / off / ulpfec / flexfec |
+| video_fec | string | auto | auto 按协商能力和近期反馈调整视频冗余，无损时可暂停发纠错包。off 关闭视频 FEC，保留已协商的 NACK/RTX。ulpfec / flexfec 指定纠错方式，需对端支持 |
 | audio_red | boolean | true | 允许协商音频 RED |
 | twcc | boolean | true | 允许协商传输反馈 |
 
@@ -267,7 +267,7 @@ iceServers 为数组；未配置 TURN_URL 时为空。iceTransportPolicy 仅在 
 {"session":"0123456789abcdef0123456789abcdef","type":"answer","sdp":"<完整 Answer SDP>","tts_engine":"melo"}
 ```
 
-最多 4 个活动会话，每个最长一小时。信令接口等待完整 Answer；未提供单独 trickle ICE candidate 路由。客户端应等本地 ICE gathering 完成后提交 Offer，再 setRemoteDescription(answer)。媒体通过浏览器 track 事件接收；结束必须 DELETE 会话并关闭本地 PeerConnection/麦克风。
+每个 Studio 进程默认接纳 4 个会话，可用正整数 `STUDIO_MAX_SESSIONS` 调整。协商和释放期间也占用名额。WebRTC 会话最长一小时，纯音频对话跳过渲染。信令接口等待完整 Answer；未提供单独 trickle ICE candidate 路由。客户端应等本地 ICE gathering 完成后提交 Offer，再 setRemoteDescription(answer)。媒体通过浏览器 track 事件接收；结束必须 DELETE 会话并关闭本地 PeerConnection/麦克风。
 
 调用顺序：获取 ICE → 创建音频上行与音视频下行 transceiver → gathering 完成 → POST Offer → 应用 Answer → 连接就绪 → 自动对话或 start/stop → trace 轮询 → 下载已保存轮次 → DELETE → 等 capture 可用 → 下载 ZIP。当前网页 trace 轮询间隔为 400 ms。
 
@@ -310,7 +310,7 @@ iceServers 为数组；未配置 TURN_URL 时为空。iceTransportPolicy 仅在 
 | slowest_completed_stage | string/null | 已完成 llm/tts/render/asr_tail 中最大耗时项，不是严格因果瓶颈判断 |
 | events | array | {ms, stage, ...}；ms 相对本轮起点，额外字段随事件变化 |
 | asr_preview / reply_preview | string | 仅实时 trace 返回，最多保留末尾 500 字符 |
-| rtp_delta | array，可缺失 | 按 type/ssrc 匹配前后 RTP 计数；含 type、kind、ssrc 及可用计数差值 |
+| rtp_delta | array，可缺失 | 按 type/kind/ssrc 唯一匹配前后快照，含三项标识及可用计数差值。缺基线、匹配不唯一或收发总数回退时仅返回标识 |
 
 duration_ms 的键可含 asr、llm、tts、render、media、after_input_to_asr、after_voice_to_audio、after_input_to_audio、after_input_to_video。分句模式阶段有重叠，不应相加作为总耗时；首帧指标为服务端交帧时间，不是扬声器实际出声时间。
 
@@ -362,11 +362,11 @@ curl -fS "$BASE/api/sessions/$SESSION/capture.zip" -o session.zip
 
 #### POST /api/rtc：根据 Offer 建立一个 WebRTC 会话
 
-- **功能/时机**：在获取麦克风、添加音频轨及下行视频 transceiver、完成本地 Offer/ICE gathering 后调用一次
+- **功能/时机**：在获取麦克风、添加音频轨及所需的下行视频 transceiver、完成本地 Offer/ICE gathering 后调用一次
 - **请求位置**：Content-Type: application/json，Body 为第 2.3 节对象；无 session 路径参数、无 query
 - **输入来源**：type/sdp 来自 peer.localDescription；auto 来自接入方式；uplink_loss/rtp_repair 来自用户或集成配置
 - **参数范围**：字段表见第 2.3 节；更详细的逐字段处理、未知字段行为见 [信令字段](protocol-reference.md#1-http-信令和连接选项)
-- **副作用**：创建 RTCPeerConnection 与 Session、注册音频采集、添加下行音视频轨、安装 RTC 包装、创建一小时回收任务
+- **副作用**：创建 RTCPeerConnection 与 Session、注册音频采集、按协商添加下行轨、安装 RTC 包装、创建一小时回收任务
 - **成功响应**：200 JSON；此时还应等待 PeerConnection connected，不能立即假设 start 一定成功
 
 | 字段 | 类型/范围 | 由来与用途 |
@@ -375,7 +375,7 @@ curl -fS "$BASE/api/sessions/$SESSION/capture.zip" -o session.zip
 | type | string，固定 answer | HTTP 处理函数写入；传给 setRemoteDescription |
 | sdp | string，当前连接完整 Answer | aiortc createAnswer 与本地 ICE 收集后读取 pc.localDescription.sdp；原样用于 setRemoteDescription |
 
-错误：400 顶层对象/type/sdp、扩展选项或缺音视频轨；503 活动会话达到 4 个；请求 JSON 文本本身无法解析、非法 SDP、协商不兼容、依赖异常等不保证是 400，可能为框架 500。setLocalDescription 限 20 秒，超时会清理新会话；客户端失败后应清理本地轨和 PeerConnection，重新创建 Offer 再连接。当前无单独追加 candidate、恢复旧 session 或修改 auto 的接口。实现：`__main__.py:offer`。
+错误：400 顶层对象/type/sdp、扩展选项或缺少模式要求的媒体轨；503 已达到会话上限；请求 JSON 文本本身无法解析、非法 SDP、协商不兼容、依赖异常等不保证是 400，可能为框架 500。setLocalDescription 限 20 秒，超时会清理新会话；客户端失败后应清理本地轨和 PeerConnection，重新创建 Offer 再连接。当前无单独追加 candidate、恢复旧 session 或修改 auto 的接口。实现：`__main__.py:offer`。
 
 #### POST /api/sessions/{session}/start：在已有连接上开始一轮手动录音
 
@@ -394,7 +394,7 @@ curl -fS "$BASE/api/sessions/$SESSION/capture.zip" -o session.zip
 POST /api/sessions/0123456789abcdef0123456789abcdef/start
 ```
 
-返回中的 `turn` 是本次新生成的轮次 ID；同一 session 下次 start 会生成另一个 turn。404 文本“会话已结束”；409 文本“请等待麦克风和 WebRTC 连接”或“上一轮还在处理”。409 不表示应重新创建会话，先检查当前连接、采集和 busy；避免重复 start。实现：`__main__.py:start → Session.begin → open_turn`。
+返回中的 `turn` 是本次新生成的轮次 ID；同一 session 下次 start 会生成另一个 turn。404 文本“会话已结束”；409 文本“请等待音频输入和媒体连接”或“上一轮还在处理”。409 不表示应重新创建会话，先检查当前连接、采集和 busy；避免重复 start。实现：`__main__.py:start → Session.begin → open_turn`。
 
 #### POST /api/sessions/{session}/stop：结束当前轮次的输入
 
