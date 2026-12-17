@@ -134,21 +134,14 @@ def create_app(settings):
     async def index(_):
         return web.FileResponse(STATIC / "index.html")
 
-    # 返回前端脚本文件，交互逻辑不内嵌到页面模板中
-    async def client(_):
-        return web.FileResponse(STATIC / "client.js")
-
-    async def stylesheet(_):
-        return web.FileResponse(STATIC / "studio.css")
-
     async def audio_sample(request):
         mode = request.match_info["mode"]
         return web.FileResponse(STATIC.parent / "assets" / f"demo-{mode}.mp3")
 
     application.cleanup_ctx.append(lifespan)
     application.add_routes([
-        web.get("/", index), web.get("/studio.css", stylesheet),
-        web.get("/client.js", client), web.get("/healthz", health),
+        web.get("/", index), web.static("/static", STATIC),
+        web.get("/healthz", health),
         web.get(r"/samples/{mode:direct|conversation}.mp3", audio_sample),
         web.get("/api/demo", demo),
         web.get("/api/avatars", avatars), web.post("/api/avatars", upload_avatar),

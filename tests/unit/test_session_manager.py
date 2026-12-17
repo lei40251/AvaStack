@@ -36,13 +36,14 @@ class SessionManagerTests(unittest.IsolatedAsyncioTestCase):
     async def test_demo_assets(self):
         async with TestClient(TestServer(create_app(self.settings))) as client:
             page = await (await client.get("/")).text()
-            for path, mime in (("/studio.css", "text/css"), ("/client.js", "javascript")):
+            for path, mime in (("/static/studio.css", "text/css"), ("/static/client.js", "javascript")):
                 self.assertIn(f'"{path}"', page)
                 response = await client.get(path)
                 self.assertEqual(response.status, 200)
                 self.assertIn(mime, response.content_type)
                 self.assertTrue(await response.read())
-            self.assertEqual((await client.get("/config.py")).status, 404)
+            for path in ("/config.py", "/static/config.py", "/studio.css", "/client.js"):
+                self.assertEqual((await client.get(path)).status, 404)
 
     async def test_limit_isolation_reuse_and_shutdown(self):
         first = self.create(video=False)

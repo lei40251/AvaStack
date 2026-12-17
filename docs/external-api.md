@@ -538,7 +538,7 @@ POST /api/sessions/0123456789abcdef0123456789abcdef/start
 
 #### Demo 页面与示例音频
 
-`GET /` 、`GET /studio.css` 与 `GET /client.js` 加载页面、样式与脚本。`GET /samples/direct.mp3` 与 `GET /samples/conversation.mp3` 返回内置示例录音，不创建会话。`GET /api/demo` 返回模式切换是否启用以及可选 TTS 引擎 ID。
+`GET /` 、`GET /static/studio.css` 与 `GET /static/client.js` 加载页面、样式与脚本。`GET /samples/direct.mp3` 与 `GET /samples/conversation.mp3` 返回内置示例录音，不创建会话。`GET /api/demo` 返回模式切换是否启用以及可选 TTS 引擎 ID。
 
 ## 3. 替换或直接调用模型服务
 
