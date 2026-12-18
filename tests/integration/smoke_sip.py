@@ -15,14 +15,14 @@ import wave
 from dataclasses import replace
 
 import aiohttp
-from studio.providers import Providers
+from studio.providers import ModelClients
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
 from studio.config import Settings
-from studio.session.manager import SessionManager
-from studio.sip import SipEndpoint
+from studio.session.session_manager import SessionManager
+from studio.sip.signaling import SipEndpoint
 
 HOST = "127.0.0.1"
 
@@ -65,7 +65,11 @@ async def main(http, trunk):
         settings = Settings(port=0, origin="", asr_url="", tts_url="", tts_sample_rate=22050, tts_speaker="",
                             render_url="", llm_url="", llm_model="", llm_key="", turn_url="", turn_secret="",
                             data_dir=Path(tmp), sip_port=dest[1], asr_session_streaming=True, sip_srtp=secure)
-        providers = SimpleNamespace(stream_recognize=recognize, reply=reply, synthesize=speak)
+        providers = SimpleNamespace(
+            asr=SimpleNamespace(stream_recognize=recognize),
+            llm=SimpleNamespace(reply=reply),
+            tts=SimpleNamespace(synthesize=speak),
+        )
         if trunk:
             dest = (HOST, 15060)
             settings = replace(settings, sip_port=15062, asr_url="ws://127.0.0.1:29605",
@@ -78,7 +82,7 @@ async def main(http, trunk):
                 settings = replace(settings, direct_render_url=os.environ["STUDIO_DIRECT_RENDER_URL"])
                 decoder, encoded, pictures = H264Decoder(), bytearray(), []
                 screen.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1024 * 1024)
-            providers = Providers(http, settings)
+            providers = ModelClients(http, settings)
             with wave.open(str(Path(__file__).parents[1] / "fixtures/smoke-input.wav")) as source:
                 assert source.getnchannels() == 1 and source.getsampwidth() == 2
                 pcm, _ = audioop.ratecv(source.readframes(source.getnframes()), 2, 1, source.getframerate(), 8000, None)
@@ -189,7 +193,7 @@ async def main(http, trunk):
                     print("SRTP authenticated, SRTCP", type(reports[0]).__name__)
                 session = call.session
                 key = session.id
-                turn = session.turn
+                turn = session.current_turn
                 stats = await call.rtp_snapshot()
                 print("RTP", stats, "caller packets/peak RMS", received, peak)
                 del call, session

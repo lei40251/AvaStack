@@ -67,14 +67,13 @@ const ttsOptions = el("tts-options");
 const avatarPanel = el("avatar-panel");
 const avatarSelect = el("avatar-select");
 const avatarForm = el("avatar-form");
-let avatarLibraryReady = false;
-let avatarUploadBusy = false;
+const avatars = { ready: false, uploading: false };
 const availableTts = new Set(demo.tts_engines ?? ["melo"]);
 for (const input of ttsOptions.querySelectorAll("input")) {
     input.closest("label").hidden = !availableTts.has(input.value);
 }
-let direct = new URLSearchParams(location.search).get("mode") === "direct";
-mode.value = direct ? "direct" : "conversation";
+let isDirectMode = new URLSearchParams(location.search).get("mode") === "direct";
+mode.value = isDirectMode ? "direct" : "conversation";
 if (demo.mode_picker) el("demo-modes").hidden = false;
 function syncModeButtons() {
     for (const button of modeButtons) {
@@ -91,20 +90,20 @@ for (const button of modeButtons) {
 }
 
 function showMode() {
-    const avatar = direct || demo.mode_picker;
-    modeIntro.textContent = direct ? "戴耳机后开麦，听原声回传。" : conversationIntro;
+    const avatar = isDirectMode || demo.mode_picker;
+    modeIntro.textContent = isDirectMode ? "戴耳机后开麦，听原声回传。" : conversationIntro;
     el("video").muted = !avatar;
     el("audio").hidden = avatar;
-    ttsOptions.hidden = direct || availableTts.size < 2;
+    ttsOptions.hidden = isDirectMode || availableTts.size < 2;
     syncAvatarControls();
-    for (const section of document.querySelectorAll("[data-conversation]")) section.hidden = direct;
+    for (const section of document.querySelectorAll("[data-conversation]")) section.hidden = isDirectMode;
     syncModeButtons();
 }
 
 function syncAvatarControls() {
-    avatarPanel.hidden = !avatarLibraryReady || !(direct || demo.avatar_reply);
-    avatarSelect.disabled = mode.disabled || avatarUploadBusy;
-    el("avatar-fields").disabled = mode.disabled || avatarUploadBusy;
+    avatarPanel.hidden = !avatars.ready || !(isDirectMode || demo.avatar_reply);
+    avatarSelect.disabled = mode.disabled || avatars.uploading;
+    el("avatar-fields").disabled = mode.disabled || avatars.uploading;
 }
 
 async function loadAvatars() {
@@ -113,7 +112,7 @@ async function loadAvatars() {
         const catalog = await request("/api/avatars");
         for (const {id, name} of catalog.avatars) avatarSelect.add(new Option(name, id));
         el("avatar-upload").hidden = !catalog.upload;
-        avatarLibraryReady = true;
+        avatars.ready = true;
         syncAvatarControls();
     } catch {
         // 模拟或旧版 Renderer 可以继续使用默认头像。
@@ -122,10 +121,10 @@ async function loadAvatars() {
 
 avatarForm.addEventListener("submit", async (event) => {
     event.preventDefault();
-    if (mode.disabled || avatarUploadBusy) return;
+    if (mode.disabled || avatars.uploading) return;
     const data = new FormData(avatarForm);
     const message = el("avatar-status");
-    avatarUploadBusy = true;
+    avatars.uploading = true;
     el("connect").disabled = el("sample-input").disabled = true;
     syncAvatarControls();
     message.textContent = "正在制作头像…";
@@ -139,7 +138,7 @@ avatarForm.addEventListener("submit", async (event) => {
     } catch (error) {
         message.textContent = `制作失败。${error.message}`;
     } finally {
-        avatarUploadBusy = false;
+        avatars.uploading = false;
         el("connect").disabled = el("sample-input").disabled = false;
         syncAvatarControls();
     }
@@ -148,7 +147,7 @@ avatarForm.addEventListener("submit", async (event) => {
 showMode();
 void loadAvatars();
 mode.addEventListener("change", () => {
-    direct = mode.value === "direct";
+    isDirectMode = mode.value === "direct";
     showMode();
 });
 const states = {waiting: "等待", running: "运行中", complete: "完成", failed: "失败", stopped: "已停止"};
@@ -157,20 +156,29 @@ const rtpRows = document.querySelectorAll("[data-rtp]");
 // 按报告 ID 保存前次计数，用相邻快照差值计算近期丢包率
 const previousReports = new Map();
 
-let peer, inputStream, sampleContext, session, timer;
-let nextSampleRound;
-let sampleEnded = false;
+// 单次连接持有的媒体资源和轮询状态。
+const call = {
+    peer: undefined,
+    inputStream: undefined,
+    sessionId: undefined,
+    refreshTimer: undefined,
+    refreshing: false,
+};
+const sample = {
+    context: undefined,
+    nextRound: undefined,
+    ended: false,
+};
 const sampleRoundSeconds = 5;
 const sampleRoundCount = 3;
 // 保留最近八个格式合法的会话 ID，供抓包与日志下载使用
-let rememberedSessions = [];
+const diagnostics = { sessionIds: [], downloading: false };
 try {
     const stored = JSON.parse(localStorage.getItem("studio.diagnostic.sessions") || "[]");
-    if (Array.isArray(stored)) rememberedSessions = stored.filter(id => /^[0-9a-f]{32}$/.test(id)).slice(0, 8);
+    if (Array.isArray(stored)) diagnostics.sessionIds = stored.filter(id => /^[0-9a-f]{32}$/.test(id)).slice(0, 8);
 } catch {
     // 本地存储不可用时，仍可下载本次打开页面后建立的会话。
 }
-let refreshing = false;
 
 // 只有文本变化才更新 DOM，减少周期刷新时的重复写入
 function write(element, text) {
@@ -258,22 +266,20 @@ function show(view, browser) {
 
 // 去重并限制历史会话数量；localStorage 不可用时继续保留内存中的历史
 function remember(identifier) {
-    rememberedSessions = [identifier, ...rememberedSessions.filter(id => id !== identifier)].slice(0, 8);
+    diagnostics.sessionIds = [identifier, ...diagnostics.sessionIds.filter(id => id !== identifier)].slice(0, 8);
     try {
-        localStorage.setItem("studio.diagnostic.sessions", JSON.stringify(rememberedSessions));
+        localStorage.setItem("studio.diagnostic.sessions", JSON.stringify(diagnostics.sessionIds));
     } catch {
         // 页面仍保留内存中的会话列表。
     }
 }
 
-let captureDownloading = false
-
 // 生成会话抓包选择列表，标记当前连接并刷新下载状态
 function showCaptureSessions() {
     const select = el("capture-sessions")
     const selected = select.value
-    const options = rememberedSessions.map(id =>
-        new Option((id === session ? "当前连接 · " : "历史会话 · ") + id.slice(0, 8),
+    const options = diagnostics.sessionIds.map(id =>
+        new Option((id === call.sessionId ? "当前连接 · " : "历史会话 · ") + id.slice(0, 8),
             id, false, id === selected))
     select.replaceChildren(...(options.length ? options : [new Option("暂无会话", "")]))
     select.disabled = !options.length
@@ -285,7 +291,7 @@ async function updateCapture() {
     const identifier = el("capture-sessions").value
     const button = el("capture-download")
     button.disabled = true
-    button.textContent = identifier && identifier === session
+    button.textContent = identifier && identifier === call.sessionId
         ? "断开并下载" : "下载抓包和日志"
     if (!identifier) {
         write(el("capture-status"), "")
@@ -294,7 +300,7 @@ async function updateCapture() {
     try {
         const info = await request("/api/sessions/" + identifier + "/capture")
         if (identifier !== el("capture-sessions").value) return
-        button.disabled = captureDownloading || !(info.available || info.pending || identifier === session)
+        button.disabled = diagnostics.downloading || !(info.available || info.pending || identifier === call.sessionId)
         write(el("capture-status"), info.pending ? "诊断正在保存，请稍后下载" : "")
     } catch (error) {
         if (identifier === el("capture-sessions").value) write(el("capture-status"), error.message)
@@ -304,11 +310,11 @@ async function updateCapture() {
 // 当前连接先断开，再有界轮询后台写入完成，最后通过附件链接下载 ZIP
 async function downloadCapture() {
     const identifier = el("capture-sessions").value
-    if (!identifier || captureDownloading) return
-    captureDownloading = true
+    if (!identifier || diagnostics.downloading) return
+    diagnostics.downloading = true
     el("capture-download").disabled = true
     try {
-        if (identifier === session) await disconnect()
+        if (identifier === call.sessionId) await disconnect()
         write(el("capture-status"), "正在准备会话诊断")
         let info
         for (let attempt = 0; attempt < 100; attempt++) {
@@ -327,44 +333,44 @@ async function downloadCapture() {
     } catch (error) {
         write(el("capture-status"), "下载失败：" + error.message)
     } finally {
-        captureDownloading = false
+        diagnostics.downloading = false
         el("capture-download").disabled = false
     }
 }
 
 // 避免重叠轮询，并发获取轮次和浏览器统计；连接已更换时丢弃旧响应
 async function refresh() {
-    if (!session || refreshing) return;
-    const current = peer;
-    const identifier = session;
-    refreshing = true;
+    if (!call.sessionId || call.refreshing) return;
+    const current = call.peer;
+    const identifier = call.sessionId;
+    call.refreshing = true;
     try {
         const [view, reports] = await Promise.all([
             request("/api/sessions/" + identifier + "/trace"), current.getStats()
         ]);
-        if (current !== peer) return;
+        if (current !== call.peer) return;
         const browser = browserStats(current, reports);
         show(view, browser);
-        if (current.connectionState === "connected") nextSampleRound?.(view);
-        if (direct && current.connectionState === "connected") {
+        if (current.connectionState === "connected") sample.nextRound?.(view);
+        if (isDirectMode && current.connectionState === "connected") {
             if (view.state === "failed" || view.state === "closed") status("Renderer 已断开，请重新连接");
             else if (view.state === "recovering") status("正在恢复口型渲染");
-            else if (sampleEnded) status("示例录音输入结束");
-            else if (!sampleContext && !view.input_ready) status("正在准备麦克风");
-            else if (!sampleContext && view.pairs) status("原声直驱中，可以说话");
+            else if (sample.ended) status("示例录音输入结束");
+            else if (!sample.context && !view.input_ready) status("正在准备麦克风");
+            else if (!sample.context && view.pairs) status("原声直驱中，可以说话");
             else status(view.pairs ? "原声直驱中" : "等待 Renderer 首帧");
-        } else if (view.capture_ended) status(sampleContext ? "示例录音输入已停止" : "麦克风已停止，请重新连接");
+        } else if (view.capture_ended) status(sample.context ? "示例录音输入已停止" : "麦克风已停止，请重新连接");
         else if (current.connectionState === "connected") {
             if (view.status === "failed") status("本轮失败，等待下一句");
             else if (view.busy && view.status === "recording") status("正在听");
             else if (view.busy && view.status === "processing") status("正在处理");
             else if (view.busy && view.status === "playing") status("正在播放");
-            else status(sampleContext ? (sampleEnded ? "示例录音输入结束" : "正在输入示例录音") : "等待说话");
+            else status(sample.context ? (sample.ended ? "示例录音输入结束" : "正在输入示例录音") : "等待说话");
         }
     } catch (error) {
-        if (current === peer) status("状态更新失败 " + error.message);
+        if (current === call.peer) status("状态更新失败 " + error.message);
     } finally {
-        refreshing = false;
+        call.refreshing = false;
     }
 }
 
@@ -388,18 +394,19 @@ async function gatherIce(connection) {
 
 // 先释放音频输入，再通知服务端关闭会话和刷新诊断列表。
 async function disconnect() {
-    const previous = session;
-    session = undefined;
-    clearInterval(timer);
-    const old = peer;
-    peer = undefined;
+    const previous = call.sessionId;
+    call.sessionId = undefined;
+    clearInterval(call.refreshTimer);
+    call.refreshTimer = undefined;
+    const old = call.peer;
+    call.peer = undefined;
     old?.close();
-    inputStream?.getTracks().forEach(track => track.stop());
-    inputStream = undefined;
-    const context = sampleContext;
-    sampleContext = undefined;
-    nextSampleRound = undefined;
-    sampleEnded = false;
+    call.inputStream?.getTracks().forEach(track => track.stop());
+    call.inputStream = undefined;
+    const context = sample.context;
+    sample.context = undefined;
+    sample.nextRound = undefined;
+    sample.ended = false;
     el("audio").srcObject = el("video").srcObject = null;
     await context?.close();
     el("connect").disabled = false;
@@ -419,7 +426,7 @@ async function disconnect() {
 
 // 麦克风和示例录音共用同一个 WebRTC 信令和音轨入口。
 async function connect(sampleMode) {
-    if (avatarUploadBusy) return;
+    if (avatars.uploading) return;
     el("connect").disabled = true;
     el("sample-input").disabled = true;
     mode.disabled = true;
@@ -433,13 +440,13 @@ async function connect(sampleMode) {
         if (sampleMode) {
             status("正在加载示例录音");
             const context = new AudioContext({sampleRate: 48000});
-            sampleContext = context;
+            sample.context = context;
             await context.resume();
             const response = await fetch(`/samples/${sampleMode}.mp3`);
             if (!response.ok) throw new Error("无法加载示例录音");
             const pcm = await context.decodeAudioData(await response.arrayBuffer());
             const destination = context.createMediaStreamDestination();
-            inputStream = destination.stream;
+            call.inputStream = destination.stream;
             // 录音结束后仍持续送静音，直到断开，给 FunASR 足够时间判定句尾。
             const silence = context.createConstantSource();
             silence.offset.value = 0;
@@ -459,7 +466,7 @@ async function connect(sampleMode) {
                 offset += duration;
                 if (offset >= pcm.duration) {
                     source.onended = () => {
-                        if (sampleContext === context) sampleEnded = true;
+                        if (sample.context === context) sample.ended = true;
                     };
                 }
             };
@@ -467,7 +474,7 @@ async function connect(sampleMode) {
                 play(1.5);
                 if (!multiRound) return;
                 let previousTurn;
-                nextSampleRound = (view) => {
+                sample.nextRound = (view) => {
                     if (offset >= pcm.duration || view.busy || !view.turn || view.turn === previousTurn
                         || !["complete", "failed"].includes(view.status)) return;
                     previousTurn = view.turn;
@@ -477,15 +484,15 @@ async function connect(sampleMode) {
         } else {
             if (!navigator.mediaDevices?.getUserMedia) throw new Error("请使用本机地址或 HTTPS 访问麦克风");
             status("等待麦克风权限");
-            inputStream = await navigator.mediaDevices.getUserMedia({
+            call.inputStream = await navigator.mediaDevices.getUserMedia({
                 audio: {echoCancellation: true, noiseSuppression: true, autoGainControl: true}
             });
         }
         const config = await request("/api/ice");
         const current = new RTCPeerConnection(config);
-        const avatarMedia = direct || demo.mode_picker ? new MediaStream() : null;
-        peer = current;
-        current.addTrack(inputStream.getAudioTracks()[0], inputStream);
+        const avatarMedia = isDirectMode || demo.mode_picker ? new MediaStream() : null;
+        call.peer = current;
+        current.addTrack(call.inputStream.getAudioTracks()[0], call.inputStream);
         const videoTransceiver = current.addTransceiver("video", {direction: "recvonly"})
         const audioCodec = el("audio-codec").value
         const videoCodec = el("video-codec").value
@@ -506,7 +513,7 @@ async function connect(sampleMode) {
             }
         });
         current.addEventListener("connectionstatechange", () => {
-            if (current !== peer) return;
+            if (current !== call.peer) return;
             if (current.connectionState === "connected" && startSample) {
                 startSample();
                 startSample = undefined;
@@ -529,17 +536,17 @@ async function connect(sampleMode) {
         const repairMode = el("rtp-repair").value
         const rtpRepair = {video_fec: repairMode, audio_red: repairMode !== "off", twcc: repairMode !== "off"}
         const answer = await request("/api/rtc", "POST", {type, sdp,
-            mode: direct ? "direct" : "conversation", auto: !direct, uplink_loss: uplinkLoss, rtp_repair: rtpRepair,
+            mode: isDirectMode ? "direct" : "conversation", auto: !isDirectMode, uplink_loss: uplinkLoss, rtp_repair: rtpRepair,
             tts_engine: ttsOptions.querySelector(":checked").value,
             avatar: avatarPanel.hidden ? "" : avatarSelect.value})
-        session = answer.session;
-        remember(session);
+        call.sessionId = answer.session;
+        remember(call.sessionId);
         showCaptureSessions()
-        el("capture-sessions").value = session
+        el("capture-sessions").value = call.sessionId
         updateCapture()
         await current.setRemoteDescription({type: answer.type, sdp: answer.sdp});
         el("disconnect").disabled = false;
-        timer = setInterval(refresh, 400);
+        call.refreshTimer = setInterval(refresh, 400);
         await refresh();
     } catch (error) {
         await disconnect().catch(() => {});
@@ -548,7 +555,7 @@ async function connect(sampleMode) {
 }
 
 el("connect").addEventListener("click", () => connect());
-el("sample-input").addEventListener("click", () => connect(direct ? "direct" : "conversation"));
+el("sample-input").addEventListener("click", () => connect(isDirectMode ? "direct" : "conversation"));
 
 el("disconnect").addEventListener("click", () => {
     disconnect().then(() => status("已断开")).catch(error => status(error.message));
@@ -558,5 +565,5 @@ el("capture-download").addEventListener("click", downloadCapture)
 showCaptureSessions()
 // 离开页面时尝试用 keepalive 请求回收服务端会话，不阻塞页面退出
 window.addEventListener("pagehide", () => {
-    if (session) fetch("/api/sessions/" + session, {method: "DELETE", keepalive: true}).catch(() => {});
+    if (call.sessionId) fetch("/api/sessions/" + call.sessionId, {method: "DELETE", keepalive: true}).catch(() => {});
 });

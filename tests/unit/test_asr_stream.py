@@ -9,7 +9,7 @@ from aiohttp import ClientSession, WSMsgType, web
 from aiohttp.test_utils import TestServer
 
 from studio.media import StudioTrack
-from studio.providers import Providers
+from studio.providers import ModelClients
 from studio.session import Session
 
 
@@ -36,7 +36,11 @@ class AsrStreamTests(unittest.IsolatedAsyncioTestCase):
             video = SimpleNamespace(frames=[object()])
             connection = SimpleNamespace(rtp_snapshot=AsyncMock(return_value=[]), close=AsyncMock(),
                                          connected=True, trace_fields=dict)
-            providers = SimpleNamespace(reply=reply, synthesize=synthesize, render=AsyncMock(return_value=video))
+            providers = SimpleNamespace(
+                llm=SimpleNamespace(reply=reply),
+                tts=SimpleNamespace(synthesize=synthesize),
+                renderer=SimpleNamespace(render=AsyncMock(return_value=video)),
+            )
             session = Session(connection, providers, settings, auto=True)
             self.addAsyncCleanup(session.close)
             audio = StudioTrack(session, "audio")
@@ -45,16 +49,16 @@ class AsrStreamTests(unittest.IsolatedAsyncioTestCase):
                 session.on_asr_segment({"index": 0, "slice_type": 2, "text": "先讲一个故事"})
                 self.assertEqual(await submitted.get(), "先讲一个故事")
                 await entered_tts.wait()
-                old_turn, old_job = session.turn, session.job
+                old_turn, old_job = session.current_turn, session.turn_task
                 await asyncio.sleep(max(0, session.playback.starts - asyncio.get_running_loop().time()))
                 self.assertTrue(bytes((await audio.recv()).planes[0]).strip(b"\0"))
 
                 session.on_asr_segment({"index": 1, "slice_type": 0, "text": " "})
-                self.assertIs(session.turn, old_turn)
+                self.assertIs(session.current_turn, old_turn)
                 self.assertIsNotNone(session.playback)
 
                 session.on_asr_segment({"index": 1, "slice_type": 0, "text": "等一下"})
-                new_turn = session.turn
+                new_turn = session.current_turn
                 self.assertIsNot(new_turn, old_turn)
                 self.assertTrue(new_turn.recording)
                 self.assertIsNone(session.playback)
@@ -79,11 +83,11 @@ class AsrStreamTests(unittest.IsolatedAsyncioTestCase):
             raise RuntimeError("FunASR unavailable")
 
         settings = SimpleNamespace(rtc_diagnostics=False, asr_session_streaming=True)
-        session = Session(None, SimpleNamespace(stream_recognize=unavailable), settings, auto=True)
+        session = Session(None, SimpleNamespace(asr=SimpleNamespace(stream_recognize=unavailable)), settings, auto=True)
         with self.assertLogs("studio.session", level="WARNING"):
             session.attach(None)
             await session.asr_task
-        await asyncio.gather(session.capture, return_exceptions=True)
+        await asyncio.gather(session.audio_capture_task, return_exceptions=True)
         self.assertTrue(session.capture_ended)
 
     async def test_multiple_segments_then_eof_only_on_disconnect(self):
@@ -112,9 +116,9 @@ class AsrStreamTests(unittest.IsolatedAsyncioTestCase):
         app.router.add_get("/", recognize)
         audio = asyncio.Queue()
         async with TestServer(app) as server, ClientSession() as http:
-            providers = Providers(http, SimpleNamespace(asr_url=server.make_url("/")))
+            providers = ModelClients(http, SimpleNamespace(asr_url=server.make_url("/")))
             async with asyncio.timeout(5), asyncio.TaskGroup() as group:
-                group.create_task(providers.stream_recognize(audio, "session", received.put_nowait))
+                group.create_task(providers.asr.stream_recognize(audio, "session", received.put_nowait))
                 for index in range(2):
                     audio.put_nowait(bytes(1920))
                     self.assertEqual((await received.get())["index"], index)

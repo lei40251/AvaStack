@@ -14,8 +14,11 @@ from aiortc import AudioStreamTrack, RTCConfiguration, RTCPeerConnection, RTCSes
 
 from studio.api.app import create_app
 from studio.config import Settings
-from studio.providers import Providers
-from studio.session.manager import SessionLimitReached, SessionManager
+from studio.providers.asr_client import ASRClient
+from studio.providers.llm_client import LLMClient
+from studio.providers.renderer_client import RendererClient
+from studio.providers.tts_client import TTSClient
+from studio.session.session_manager import SessionLimitReached, SessionManager
 
 
 class SessionManagerTests(unittest.IsolatedAsyncioTestCase):
@@ -49,7 +52,7 @@ class SessionManagerTests(unittest.IsolatedAsyncioTestCase):
         first = self.create(video=False)
         second = self.create()
         self.assertNotEqual(first.id, second.id)
-        self.assertIsNot(first.resampler, second.resampler)
+        self.assertIsNot(first.audio_input.resampler, second.audio_input.resampler)
         first.pre_roll.append(b"first")
         self.assertFalse(second.pre_roll)
         factory = Mock()
@@ -146,9 +149,9 @@ class SessionManagerTests(unittest.IsolatedAsyncioTestCase):
         async with TestClient(TestServer(create_app(settings))) as client:
             response = await client.post("/api/rtc", json=dict(offer, mode="direct"))
             self.assertEqual(response.status, 400)
-            with patch.object(Providers, "render") as render, patch.object(Providers, "idle_video") as idle, \
-                    patch.object(Providers, "recognize", recognize), patch.object(Providers, "reply", return_value="你好"), \
-                    patch.object(Providers, "synthesize", synthesize):
+            with patch.object(RendererClient, "render") as render, patch.object(RendererClient, "idle_video") as idle, \
+                    patch.object(ASRClient, "recognize", recognize), patch.object(LLMClient, "reply", return_value="你好"), \
+                    patch.object(TTSClient, "synthesize", synthesize):
                 response = await client.post("/api/rtc", json=offer)
                 self.assertEqual(response.status, 200, await response.text())
                 answer = await response.json()

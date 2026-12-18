@@ -159,7 +159,7 @@ sequenceDiagram
 | duration_ms | Trace.snapshot() 根据阶段起止事件计算差值，缺少事件就不生成对应指标 |
 | modules.*.state / elapsed_ms | Trace.snapshot() 根据起止事件、失败阶段和轮次状态推导 |
 | slowest_completed_stage | 从已完成阶段耗时中选最大项 |
-| asr_preview / reply_preview | Providers 解析 ASR 结果和 LLM 增量后更新，snapshot(live=true) 才附带 |
+| asr_preview / reply_preview | ModelClients 解析 ASR 结果和 LLM 增量后更新，snapshot(live=true) 才附带 |
 | rtp_delta[].type / kind / ssrc / 计数 | aiortc getStats() 的本轮前后快照匹配并求差，字段可能不齐 |
 | turns 列表字段 | 从磁盘轮次 JSON 中提取 turn/status/started_utc_ms |
 | capture.active / pending / available / capture | HTTP 入口检查活动会话、抓包写线程和允许下载的文件计算 |
@@ -212,7 +212,7 @@ async function stopTurn(session, request) {
 | GET /api/sessions/{session}/capture | 无 | active、pending、available、capture 布尔值 | 404 ID 格式非法 |
 | GET /api/sessions/{session}/capture.zip | 无 | application/zip 附件 studio-<session>.zip | 409 会话活动/仍在写入；404 无文件或 ID 非法 |
 
-所有 /api/* 路由均受 Origin 检查。stop 只要求 session.turn 存在；重复结束调用不会另建轮次。下载及列表接口读落盘文件，会话结束后仍可使用；若没有任何轮次或抓包文件，capture.available 保持 false，ZIP 返回 404；trace/start/stop 仅限活动会话。
+所有 /api/* 路由均受 Origin 检查。stop 只要求 session.current_turn 存在；重复结束调用不会另建轮次。下载及列表接口读落盘文件，会话结束后仍可使用；若没有任何轮次或抓包文件，capture.available 保持 false，ZIP 返回 404；trace/start/stop 仅限活动会话。
 
 ### 2.2 ICE 配置
 
@@ -402,8 +402,8 @@ POST /api/sessions/0123456789abcdef0123456789abcdef/start
 - **请求**：session 为 rtc 返回的活动会话 ID，URL 路径/string/必填；无 query、无需 Body；不接收指定 turn 的能力
 - **响应**：200 基础轮次快照，不含实时预览和会话附加字段；首次正常结束录音后 status=processing，但不代表 ASR/LLM/TTS 已完成
 - **重复调用**：如果已有 turn 但录音已结束，Turn.end() 不重复投递 None，返回该轮当前状态，可能 playing/complete/failed/cancelled
-- **错误**：404 会话不存在；409 文本“当前没有录音”只在 session.turn 为 None 时触发；实际并不要求 turn.recording 仍为 true
-- **来源/副作用**：处理函数调用当前 session.turn.end()，默认 reason=user；系统超时/VAD 也可能更早结束输入
+- **错误**：404 会话不存在；409 文本“当前没有录音”只在 session.current_turn 为 None 时触发；实际并不要求 turn.recording 仍为 true
+- **来源/副作用**：处理函数调用当前 session.current_turn.end()，默认 reason=user；系统超时/VAD 也可能更早结束输入
 - **实现**：`__main__.py:stop → Turn.end`；完成情况继续查 trace，不应把 stop 的 HTTP 耗时当整轮耗时
 
 #### GET /api/sessions/{session}/trace：查询当前轮次处理进度和实时诊断
@@ -431,7 +431,7 @@ POST /api/sessions/0123456789abcdef0123456789abcdef/start
 | --- | --- | --- |
 | session / turn | Trace 保存的会话 ID/当前轮次 ID | 验证当前页面对应哪轮；不是新连接标识 |
 | status | 当前轮次状态机状态 | recording 收音；processing 输入已结束；playing 已安排播放；complete/failed/cancelled 为轮次结果 |
-| asr_preview / reply_preview | Providers 更新的识别/回复预览，末尾最多 500 字符 | 用于实时字幕；不是完整持久化转写或永久聊天记录 |
+| asr_preview / reply_preview | ModelClients 更新的识别/回复预览，末尾最多 500 字符 | 用于实时字幕；不是完整持久化转写或永久聊天记录 |
 | modules | Trace 根据各阶段 start/end/failure 事件计算 | 展示阶段等待、运行、完成或失败；LLM/TTS 可同时 running |
 | duration_ms / events / slowest_completed_stage / rtp_delta | 阶段时间、事件及 RTP 差值 | 定位等待和错误；逐字段定义与计算式见诊断字典 |
 | auto | Session.auto；当前连接建立时的模式 | 判断是否还需业务手动 start/stop |
@@ -546,11 +546,11 @@ POST /api/sessions/0123456789abcdef0123456789abcdef/start
 
 ### 3.0 模型请求与响应参数来源
 
-这些参数由 Studio 的 [ASR 客户端](../services/studio/providers/asr.py) 构造；业务客户端不需要从 start 请求提交模型参数。
+这些参数由 Studio 的 [ASR 客户端](../services/studio/providers/asr_client.py) 构造；业务客户端不需要从 start 请求提交模型参数。
 
 | 接口/参数 | 参数来源 | 谁继续使用 |
 | --- | --- | --- |
-| ASR_URL / LLM_BASE_URL / TTS_URL / RENDER_URL | 部署方配置环境变量，经 Settings.load() 读取；Compose 可注入/覆盖 | Providers 构造连接地址 |
+| ASR_URL / LLM_BASE_URL / TTS_URL / RENDER_URL | 部署方配置环境变量，经 Settings.load() 读取；Compose 可注入/覆盖 | ModelClients 构造连接地址 |
 | ASR mode / wav_format | recognize() 固定为 2pass / pcm | FunASR 选择处理模式与输入格式 |
 | ASR wav_name | 当前 Trace.identifier，即 turn ID | FunASR 标记本轮音频；不是 session ID |
 | ASR audio_fs | recognize() 固定 16000；Session 已将输入重采样到此值 | FunASR 解释 PCM |
@@ -567,7 +567,7 @@ POST /api/sessions/0123456789abcdef0123456789abcdef/start
 | TTS tts_text | 普通/渲染模式为完整 reply；分句模式为句子队列消费的 sentence | TTS 合成文本 |
 | TTS spk_id | Settings.tts_speaker，来自 TTS_SPEAKER | TTS 校验音色集合，不能由 ASR 文本推导 |
 | TTS PCM 响应 | TTS 引擎推理，公共层转换成 22050 Hz mono s16le | Studio 按 Settings.tts_sample_rate 播放，或包装 WAV |
-| Renderer Content-Type | Providers.render() 固定 audio/wav | Renderer 校验请求格式 |
+| Renderer Content-Type | ModelClients.renderer.render() 固定 audio/wav | Renderer 校验请求格式 |
 | Renderer WAV Body | render() 用整轮 TTS PCM 包装；声道 1、样本宽 2，采样率来自 TTS_SAMPLE_RATE | Renderer 生成口型视频 |
 | Content-Length | 当前 Studio 的 HTTP 客户端按已序列化 JSON/WAV 字节长度生成；直接调用方须提供正确长度 | 本地 Qwen/Renderer 校验大小，不是音频时长或字符数 |
 | Renderer MP4 响应 | 渲染运行时根据 WAV、部署的权重与形象素材生成 | Studio 解码为 RenderedVideo |

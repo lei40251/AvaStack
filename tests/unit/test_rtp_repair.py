@@ -145,7 +145,7 @@ class RepairFrameBoundaryTests(unittest.IsolatedAsyncioTestCase):
         sender=SimpleNamespace(_ssrc=1,_RTCRtpSender__octet_count=0,_RTCRtpSender__packet_count=0)
         ctx=SimpleNamespace(sender=sender,primary=SimpleNamespace(payloadType=96),
             red=SimpleNamespace(payloadType=122),ulp=SimpleNamespace(payloadType=124),flex=None,
-            t=SimpleNamespace(kind="video"),video=VideoSendPolicy(False),twcc=False,offset=0,group=[],peer_loss=.2,map=mapping,
+            transceiver=SimpleNamespace(kind="video"),video=VideoSendPolicy(False),twcc=False,offset=0,group=[],peer_loss=.2,map=mapping,
             history=OrderedDict(),stats=dict(red_sent=0,fec_sent=0),previous_audio=None,
             packet_bytes=lambda packet,zero=False:packet.serialize(mapping))
         media=ExtendedMedia.__new__(ExtendedMedia)

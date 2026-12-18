@@ -9,12 +9,12 @@ from aiohttp import ClientWSTimeout, WSMsgType
 from av import CodecContext, Packet
 
 from .protocol import (
-    MAX_MESSAGE,
+    MAX_MESSAGE_BYTES,
     MAX_PLAYOUT_PAIRS,
     PAIR_FPS,
     PAIR_HEADER,
     PAIR_SECONDS,
-    PCM_CHUNK,
+    PCM_CHUNK_BYTES,
     VIDEO_CATCHUP_SLOTS,
 )
 
@@ -81,7 +81,7 @@ class DirectStream:
                         source = await track.recv()
                 except TimeoutError:
                     # 上行暂时无音频也继续驱动原头像，收到 PCM 后恢复直驱。
-                    enqueue(bytes(pending).ljust(2 * PCM_CHUNK, b"\0"))
+                    enqueue(bytes(pending).ljust(2 * PCM_CHUNK_BYTES, b"\0"))
                     pending.clear()
                     self.idle_input_pairs += 1
                     self.live_input_pairs = 0
@@ -90,9 +90,9 @@ class DirectStream:
                 deadline = clock.time() + INPUT_GAP_SECONDS
                 for frame in resampler.resample(source):
                     pending.extend(bytes(frame.planes[0])[:frame.samples * 2])
-                    while len(pending) >= 2 * PCM_CHUNK:
-                        pcm = bytes(pending[:2 * PCM_CHUNK])
-                        del pending[:2 * PCM_CHUNK]
+                    while len(pending) >= 2 * PCM_CHUNK_BYTES:
+                        pcm = bytes(pending[:2 * PCM_CHUNK_BYTES])
+                        del pending[:2 * PCM_CHUNK_BYTES]
                         enqueue(pcm)
                         self.live_input_pairs += 1
 
@@ -129,7 +129,7 @@ class DirectStream:
         decoder = CodecContext.create("mjpeg", "r")
         decoder.thread_count = 1
         async with asyncio.timeout(5):
-            ws = await http.ws_connect(url, heartbeat=15, max_msg_size=MAX_MESSAGE,
+            ws = await http.ws_connect(url, heartbeat=15, max_msg_size=MAX_MESSAGE_BYTES,
                                        timeout=ClientWSTimeout(ws_close=2))
         async with ws:
             self.state = "streaming"
@@ -138,8 +138,8 @@ class DirectStream:
                 async for pcm, reply, ending, slot in audio:
                     async with asyncio.timeout(2):
                         await pending.put((pcm, reply, ending, slot))
-                    await ws.send_bytes(pcm[:PCM_CHUNK])
-                    await ws.send_bytes(pcm[PCM_CHUNK:])
+                    await ws.send_bytes(pcm[:PCM_CHUNK_BYTES])
+                    await ws.send_bytes(pcm[PCM_CHUNK_BYTES:])
 
             async def receive():
                 index = 0

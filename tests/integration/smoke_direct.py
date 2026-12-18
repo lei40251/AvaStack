@@ -12,8 +12,8 @@ from aiortc.mediastreams import MediaStreamError
 from av import AudioFrame, VideoFrame
 
 from smoke_demo import Input
-from studio.renderer.direct import MAX_DIRECT_PAIRS, DirectStream
-from studio.renderer.protocol import PCM_CHUNK
+from studio.renderer.direct_stream import MAX_DIRECT_PAIRS, DirectStream
+from studio.renderer.protocol import PCM_CHUNK_BYTES
 from studio.media import StudioTrack
 
 logging.getLogger("aiortc.rtcdtlstransport").setLevel(logging.WARNING)
@@ -21,7 +21,7 @@ logging.getLogger("aiortc.rtcdtlstransport").setLevel(logging.WARNING)
 
 async def verify_playout():
     stream = DirectStream()
-    session = SimpleNamespace(direct=stream)
+    session = SimpleNamespace(direct_stream=stream)
     audio = StudioTrack(session, "audio", 16000)
     video = StudioTrack(session, "video")
     first, second = b"\x01\x00" * 320, b"\x02\x00" * 320
@@ -38,12 +38,12 @@ async def verify_playout():
     frame_b = await audio.recv()
     assert frame_v is picture and frame_v.time == frame_a.time
     assert frame_b.pts - frame_a.pts == 320
-    assert bytes(frame_a.planes[0])[:PCM_CHUNK] == first
-    assert bytes(frame_b.planes[0])[:PCM_CHUNK] == second
+    assert bytes(frame_a.planes[0])[:PCM_CHUNK_BYTES] == first
+    assert bytes(frame_b.planes[0])[:PCM_CHUNK_BYTES] == second
     first_pts = frame_v.pts
     held = await video.recv()
     assert held is picture and held.pts - first_pts == 4500 and stream.held_video_frames == 1
-    assert bytes((await audio.recv()).planes[0])[:PCM_CHUNK] == first
+    assert bytes((await audio.recv()).planes[0])[:PCM_CHUNK_BYTES] == first
     late = VideoFrame(320, 180)
     stream.pairs[16] = (first + second, late)
     assert await video.recv() is late
@@ -63,7 +63,7 @@ async def verify_playout():
     late_picture = VideoFrame(320, 180)
     delayed = DirectStream(origin=asyncio.get_running_loop().time() - 0.085, video_delay=0.03)
     delayed.pairs[0] = (first + second, late_picture)
-    catchup = StudioTrack(SimpleNamespace(direct=delayed), "video")
+    catchup = StudioTrack(SimpleNamespace(direct_stream=delayed), "video")
     assert await catchup.recv() is late_picture
     assert late_picture.pts == 0
 

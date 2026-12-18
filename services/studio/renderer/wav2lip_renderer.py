@@ -26,7 +26,7 @@ from ..avatar.assets import (
     create_avatar,
 )
 from ..config import AVATAR_UPLOAD_MAX
-from .protocol import MAX_MESSAGE, PAIR_HEADER, PCM_CHUNK, RATE
+from .protocol import MAX_MESSAGE_BYTES, PAIR_HEADER, PCM_CHUNK_BYTES, SAMPLE_RATE
 
 LEFT = 3
 RIGHT = 8
@@ -119,7 +119,7 @@ class Avatar:
 
 class Mel:
     def __init__(self):
-        self.basis = mel_filters(sr=RATE, n_fft=800, n_mels=80, fmin=55, fmax=7600)
+        self.basis = mel_filters(sr=SAMPLE_RATE, n_fft=800, n_mels=80, fmin=55, fmax=7600)
         self.window = signal.windows.hann(800, sym=False).astype(np.float32)
 
     def __call__(self, pcm):
@@ -150,7 +150,7 @@ class Renderer:
         self.model = core.compile_model(model, "GPU", {
             "PERFORMANCE_HINT": "LATENCY", "NUM_STREAMS": "2", "INFERENCE_PRECISION_HINT": ov.Type.f16,
         })
-        self.render(self.model.create_infer_request(), self.prepare(0), bytes(WINDOW_CHUNKS * PCM_CHUNK))
+        self.render(self.model.create_infer_request(), self.prepare(0), bytes(WINDOW_CHUNKS * PCM_CHUNK_BYTES))
 
     def prepare(self, sequence, first=0, *, avatar=None):
         avatar = avatar if avatar is not None else self.avatar
@@ -175,8 +175,8 @@ class Renderer:
         if idle_frames:
             # 静音帧沿用同一头像序列，避免推理窗口残留的语音驱动待机口型。
             originals = [frame[0] for frame in batch[0]]
-            voiced = [rms(pcm[start:start + 2 * PCM_CHUNK], 2) >= IDLE_RMS
-                      for start in (LEFT * PCM_CHUNK, (LEFT + 2) * PCM_CHUNK)]
+            voiced = [rms(pcm[start:start + 2 * PCM_CHUNK_BYTES], 2) >= IDLE_RMS
+                      for start in (LEFT * PCM_CHUNK_BYTES, (LEFT + 2) * PCM_CHUNK_BYTES)]
             if any(voiced):
                 canvases = [rendered if use_lip else original for rendered, use_lip, original in
                             zip(self.compose(request, batch, pcm, blend_mouth=blend_mouth),
@@ -187,7 +187,7 @@ class Renderer:
             canvases = self.compose(request, batch, pcm, blend_mouth=blend_mouth)
         for canvas in canvases:
             success, encoded = cv2.imencode(".jpg", stream_frame(canvas), [cv2.IMWRITE_JPEG_QUALITY, 85])
-            if not success or encoded.nbytes + PAIR_HEADER.size + 2 * PCM_CHUNK >= MAX_MESSAGE:
+            if not success or encoded.nbytes + PAIR_HEADER.size + 2 * PCM_CHUNK_BYTES >= MAX_MESSAGE_BYTES:
                 raise ValueError("Avatar frame exceeds the Renderer JPEG message limit")
             pictures.append(encoded.tobytes())
         return pictures
@@ -202,13 +202,13 @@ class Renderer:
             audio = np.frombuffer(source.readframes(samples), dtype="<i2")
             if len(audio) != samples:
                 raise ValueError("Incomplete WAV data")
-        if rate != RATE:
-            divisor = gcd(rate, RATE)
-            audio = signal.resample_poly(audio.astype(np.float32), RATE // divisor, rate // divisor)
+        if rate != SAMPLE_RATE:
+            divisor = gcd(rate, SAMPLE_RATE)
+            audio = signal.resample_poly(audio.astype(np.float32), SAMPLE_RATE // divisor, rate // divisor)
         pcm = np.rint(audio).clip(-32768, 32767).astype("<i2").tobytes()
-        frame_bytes = 2 * PCM_CHUNK
+        frame_bytes = 2 * PCM_CHUNK_BYTES
         frames = (len(pcm) + frame_bytes - 1) // frame_bytes
-        pcm = bytes(LEFT * PCM_CHUNK) + pcm + bytes(WINDOW_CHUNKS * PCM_CHUNK)
+        pcm = bytes(LEFT * PCM_CHUNK_BYTES) + pcm + bytes(WINDOW_CHUNKS * PCM_CHUNK_BYTES)
         inference = self.model.create_infer_request()
         output = io.BytesIO()
         with av.open(output, "w", format="mp4") as video:
@@ -217,7 +217,7 @@ class Renderer:
             stream.pix_fmt = "yuv420p"
             for index in range(0, frames, 2):
                 start = index * frame_bytes
-                window = pcm[start:start + WINDOW_CHUNKS * PCM_CHUNK]
+                window = pcm[start:start + WINDOW_CHUNKS * PCM_CHUNK_BYTES]
                 for offset, picture in enumerate(self.compose(inference, self.prepare(index), window)):
                     if index + offset >= frames:
                         break
@@ -242,10 +242,10 @@ class Renderer:
 
     async def stream(self, request, *, avatar=None):
         avatar = avatar if avatar is not None else self.avatar
-        ws = web.WebSocketResponse(max_msg_size=PCM_CHUNK + 1, heartbeat=15)
+        ws = web.WebSocketResponse(max_msg_size=PCM_CHUNK_BYTES + 1, heartbeat=15)
         await ws.prepare(request)
         inference = self.model.create_infer_request()
-        chunks = [bytes(PCM_CHUNK)] * LEFT
+        chunks = [bytes(PCM_CHUNK_BYTES)] * LEFT
         sequence = 0
         prepared = asyncio.Queue(maxsize=4)
         reply = request.query.get("reply") == "1"
@@ -255,7 +255,7 @@ class Renderer:
         async def emit(count):
             nonlocal sequence
             batch = await prepared.get()
-            window = b"".join(chunks).ljust(WINDOW_CHUNKS * PCM_CHUNK, b"\0")
+            window = b"".join(chunks).ljust(WINDOW_CHUNKS * PCM_CHUNK_BYTES, b"\0")
             pictures = await asyncio.to_thread(render, inference, batch, window)
             for offset, picture in enumerate(pictures[:count]):
                 pcm = b"".join(chunks[LEFT + 2 * offset:LEFT + 2 * offset + 2])
@@ -279,7 +279,7 @@ class Renderer:
                             await emit(min(2, (len(chunks) - LEFT) // 2))
                         await ws.send_str("done")
                         break
-                    if message.type != WSMsgType.BINARY or len(message.data) != PCM_CHUNK:
+                    if message.type != WSMsgType.BINARY or len(message.data) != PCM_CHUNK_BYTES:
                         await ws.close(code=1003)
                         break
                     chunks.append(message.data)

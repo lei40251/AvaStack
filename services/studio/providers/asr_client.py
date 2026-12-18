@@ -12,9 +12,14 @@ ASR_END = {"is_speaking": False, "is_end": True}
 
 def asr_start(wav_name):
     return {
-        "mode": "2pass", "wav_name": wav_name, "is_speaking": True,
-        "wav_format": "pcm", "audio_fs": 16000, "chunk_size": [5, 10, 5],
-        "chunk_interval": 10, "itn": False,
+        "mode": "2pass",
+        "wav_name": wav_name,
+        "is_speaking": True,
+        "wav_format": "pcm",
+        "audio_fs": 16000,
+        "chunk_size": [5, 10, 5],
+        "chunk_interval": 10,
+        "itn": False,
     }
 
 
@@ -29,14 +34,18 @@ async def send_asr_pcm(ws, audio):
         await ws.send_bytes(pending)
 
 
-class ASRMixin:
+class ASRClient:
+    def __init__(self, http, settings):
+        self.http = http
+        self.settings = settings
+
     async def stream_recognize(self, audio, session_id, on_segment):
         """持续发送会话 PCM，仅在收到输入结束标记后发送 FunASR EOF。"""
-        async with self.http.ws_connect(self.settings.asr_url, heartbeat=30,
-                                        max_msg_size=256 * 1024) as ws:
+        async with self.http.ws_connect(self.settings.asr_url, heartbeat=30, max_msg_size=256 * 1024) as ws:
             await ws.send_json(asr_start(session_id))
             stopping = asyncio.Event()
             async with asyncio.timeout(None) as deadline:
+
                 async def send():
                     await send_asr_pcm(ws, audio)
                     stopping.set()
@@ -68,6 +77,7 @@ class ASRMixin:
             first = True
             partial = ""
             async with asyncio.timeout(None) as deadline:
+
                 async def send_audio():
                     await send_asr_pcm(ws, audio)
                     stopping.set()
@@ -96,13 +106,19 @@ class ASRMixin:
                             segments.append(text)
                             partial = ""
                             # 输入仍打开时，带文本的非终稿离线段表示 FunASR 已检测到句尾。
-                            if on_endpoint is not None and not stopping.is_set() and event.get("is_final") is False:
+                            if (
+                                on_endpoint is not None
+                                and not stopping.is_set()
+                                and event.get("is_final") is False
+                            ):
                                 on_endpoint()
                                 on_endpoint = None
                         if text:
                             trace.asr_preview = ("".join(segments) + partial)[-500:]
-                        if stopping.is_set() and event.get("is_final") and (
-                            event.get("is_end") or mode != "2pass-online"
+                        if (
+                            stopping.is_set()
+                            and event.get("is_final")
+                            and (event.get("is_end") or mode != "2pass-online")
                         ):
                             finalized = True
                             break

@@ -34,7 +34,7 @@ class Turn:
             self.overloaded = True
             self.end("asr_backpressure")
             return
-        data = data[:INPUT_LIMIT - self.total]
+        data = data[: INPUT_LIMIT - self.total]
         if not self.total:
             self.trace.mark("input.first_frame", input_rate=input_rate)
         self.audio.put_nowait(data)

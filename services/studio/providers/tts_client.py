@@ -1,9 +1,16 @@
 """分句合成、PCM 回调与语音缓存。"""
 
+from collections import OrderedDict
+
 from .errors import ProviderError
 
 
-class TTSMixin:
+class TTSClient:
+    def __init__(self, http, settings):
+        self.http = http
+        self.settings = settings
+        self.tts_cache = OrderedDict()
+
     # 依次消费分句队列并合成 PCM，使文本生成与语音合成可以衔接运行
     async def synthesize_sentences(self, sentences, trace, on_pcm=None, *, on_chunk_async=None):
         total_bytes = 0
@@ -11,7 +18,9 @@ class TTSMixin:
             first = total_bytes == 0
             if first:
                 trace.mark("tts.start")
-            pcm = await self.synthesize(sentence, trace, mark_first_bytes=first, on_chunk_async=on_chunk_async)
+            pcm = await self.synthesize(
+                sentence, trace, mark_first_bytes=first, on_chunk_async=on_chunk_async
+            )
             total_bytes += len(pcm)
             if on_pcm is not None:
                 on_pcm(pcm)

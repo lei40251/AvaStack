@@ -12,9 +12,9 @@
 
 ## session 会话与对话轮次
 
-[manager.py](../services/studio/session/manager.py) 的 SessionManager 管理并发上限、创建与回收。[lifecycle.py](../services/studio/session/lifecycle.py) 中 Session 对应一次连接，[turn.py](../services/studio/session/turn.py) 中 Turn 对应一轮对话。
+[session_manager.py](../services/studio/session/session_manager.py) 的 SessionManager 管理并发上限、创建与回收。[session.py](../services/studio/session/session.py) 中 Session 对应一次连接，[turn.py](../services/studio/session/turn.py) 中 Turn 对应一轮对话。
 
-从 [audio_input.py](../services/studio/session/audio_input.py) 的 receive() 跟踪音频输入，再读 [conversation.py](../services/studio/session/conversation.py) 的 on_asr_segment()、process() 和 stream_reply()。插话看 interrupt_reply()，断开看 close()。原声直驱走 receive_direct()。
+从 [audio_input.py](../services/studio/session/audio_input.py) 的 receive() 跟踪音频输入，在 Session.on_asr_segment() 看分段和打断，再读 [conversation.py](../services/studio/session/conversation.py) 的 process_turn() 和 stream_reply()。插话看 interrupt_reply()，断开看 close()。原声直驱走 receive_direct()。
 
 ## rtc WebRTC 连接与传输
 
@@ -32,13 +32,13 @@
 
 [connection.py](../services/studio/media/connection.py) 定义 MediaConnection 协议，供会话查询连接状态、读取 RTP 统计和关闭连接。[echo.py](../services/studio/media/echo.py) 处理播放回声。
 
-[tracks.py](../services/studio/media/tracks.py) 中 StudioTrack.recv() 向发送器提供音频或视频帧。阅读 [playback.py](../services/studio/media/playback.py) 中的 Playback 和 recv_direct() 时关注共用时钟、时隙选择与迟到帧处理。
+[tracks.py](../services/studio/media/tracks.py) 中 StudioTrack.recv() 向发送器提供音频或视频帧。普通播放状态见 [playback.py](../services/studio/media/playback.py) 的 Playback。流式播放看 StudioTrack.recv_stream_frame() 如何选择时隙和处理迟到帧。
 
 ## providers 模型服务客户端
 
-[client.py](../services/studio/providers/client.py) 中 Providers 封装 ASR、LLM、TTS 和整轮渲染请求，调用异常通过 ProviderError 传递。
+[model_clients.py](../services/studio/providers/model_clients.py) 中 ModelClients 封装 ASR、LLM、TTS 和整轮渲染请求，调用异常通过 ProviderError 传递。
 
-按 [asr.py](../services/studio/providers/asr.py) 的识别结果、[llm.py](../services/studio/providers/llm.py) 的流式分句、[tts.py](../services/studio/providers/tts.py) 的语音合成顺序阅读。[render.py](../services/studio/providers/render.py) 处理待机画面和整轮渲染，[errors.py](../services/studio/providers/errors.py) 定义服务异常。
+按 [asr_client.py](../services/studio/providers/asr_client.py) 的识别结果、[llm_client.py](../services/studio/providers/llm_client.py) 的流式分句、[tts_client.py](../services/studio/providers/tts_client.py) 的语音合成顺序阅读。[renderer_client.py](../services/studio/providers/renderer_client.py) 处理待机画面和整轮渲染，[errors.py](../services/studio/providers/errors.py) 定义服务异常。
 
 ASR 输入为 16 kHz 单声道 S16LE，TTS 输出按配置采样率解释。详见 [服务接口](module-interfaces.md)。
 
@@ -46,7 +46,7 @@ ASR 输入为 16 kHz 单声道 S16LE，TTS 输出按配置采样率解释。详�
 
 [protocol.py](../services/studio/renderer/protocol.py) 定义流式消息格式、音频块大小与音画节拍。
 
-[direct.py](../services/studio/renderer/direct.py) 中 DirectStream 处理原声直驱，[reply.py](../services/studio/renderer/reply.py) 中 ReplyStream 处理合成语音。两者把音频与返回的口型画面配对，供媒体轨读取。
+[direct_stream.py](../services/studio/renderer/direct_stream.py) 中 DirectStream 处理原声直驱，[reply_stream.py](../services/studio/renderer/reply_stream.py) 中 ReplyStream 处理合成语音。两者把音频与返回的口型画面配对，供媒体轨读取。
 
 [pattern_renderer.py](../services/studio/renderer/pattern_renderer.py) 提供测试画面，[wav2lip_renderer.py](../services/studio/renderer/wav2lip_renderer.py) 运行独立的 OpenVINO 渲染服务。启动命令见 [Studio 入口](../services/studio/README.md)。
 

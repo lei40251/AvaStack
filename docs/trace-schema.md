@@ -1,6 +1,6 @@
 # 轮次快照、事件与诊断文件字典
 
-本字典供 [外部 API](external-api.md) 和 [内部调用](module-interfaces.md) 共用，避免重复定义。依据 [trace.py](../services/studio/diagnostics/trace.py)、[lifecycle.py](../services/studio/session/lifecycle.py)、[client.py](../services/studio/providers/client.py)、[tracks.py](../services/studio/media/tracks.py) 与 [RTC 诊断](../services/studio/rtc/capture.py)。
+本字典供 [外部 API](external-api.md) 和 [内部调用](module-interfaces.md) 共用，避免重复定义。依据 [trace.py](../services/studio/diagnostics/trace.py)、[session.py](../services/studio/session/session.py)、[model_clients.py](../services/studio/providers/model_clients.py)、[tracks.py](../services/studio/media/tracks.py) 与 [RTC 诊断](../services/studio/rtc/capture.py)。
 
 ## 1. 基础轮次快照
 
@@ -24,7 +24,7 @@
 | --- | --- | --- |
 | recording | Trace 初始化；正在接收本轮输入，ASR 可已运行 | 手动模式可 stop，自动模式等待 VAD |
 | processing | Turn.end；输入已结束，模型可能继续运行 | 继续查询；不能据此认为已有完整回复 |
-| playing | Session.schedule；已安排 Playback | 可能与 LLM/TTS 重叠，继续等待 busy=false |
+| playing | Conversation.schedule；已安排 Playback | 可能与 LLM/TTS 重叠，继续等待 busy=false |
 | complete | audio_done 后等待 150 ms、检查两种媒体首帧事件成功 | 等 saved_turn 指向本轮后下载 |
 | failed | 捕获处理异常 | 从 failure.at/error 查看原因；HTTP trace 仍可 200 |
 | cancelled | 任务取消或关闭时未完成 | 停止本轮 UI 等待；可能只有部分事件和耗时 |
@@ -113,7 +113,7 @@ input.last_voice 虽在 input.end 前才补入，ms 代表更早有声帧的时�
 | tts.cache_hit | 无 | synthesize 按完整文本命中 LRU；可能每句均有事件 |
 | tts.end | bytes:int，非负 | 完整 PCM 字节数；分句时为各句累积总量 |
 | render.start | 无 | 准备本轮视频前 |
-| render.demo_video | cached:true 可选 | 无 Renderer：首次调用 Providers.render 不带 cached；Session 复用时带 true |
+| render.demo_video | cached:true 可选 | 无 Renderer：首次调用 ModelClients.renderer.render 不带 cached；Session 复用时带 true |
 | render.first_bytes | 无 | 收到外部 MP4 首块；默认内置视频路径没有 |
 | render.end | frames:int，视频帧数 | 视频已准备/解码完成 |
 | media.start / media.scheduled | 无 | schedule 连续记录，播放 starts 实际安排在约 40 ms 后 |

@@ -38,7 +38,7 @@ class VideoProbe:
         self.codec = None
 
     def install(self):
-        recv = StudioTrack.recv_direct
+        recv = StudioTrack.recv_stream_frame
         async def record_studio(track):
             frame = await recv(track)
             if track.kind == "video":
@@ -54,7 +54,7 @@ class VideoProbe:
                 return packets, pts
             return record_encode
 
-        return (patch.object(StudioTrack, "recv_direct", record_studio),
+        return (patch.object(StudioTrack, "recv_stream_frame", record_studio),
                 patch.object(H264Encoder, "encode", record_encoder(H264Encoder.encode)),
                 patch.object(Vp8Encoder, "encode", record_encoder(Vp8Encoder.encode)))
 

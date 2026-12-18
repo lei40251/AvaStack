@@ -96,7 +96,7 @@ if os.getenv("FEC_ONLY") == "1":
         original_install(self)
         async def no_rtx(sequence):pass
         for ctx in self.contexts:
-            if ctx.t.kind=="video":
+            if ctx.transceiver.kind=="video":
                 ctx.sender._retransmit=no_rtx
     ExtendedMedia.install_send=install
 

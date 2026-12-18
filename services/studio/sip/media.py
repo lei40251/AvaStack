@@ -19,7 +19,7 @@ from aiortc.rtcrtpreceiver import RemoteStreamTrack
 from aiortc.rtp import RtcpPacket, RtpPacket, is_rtcp
 
 from ..media.tracks import StudioTrack
-from ..renderer.protocol import RATE
+from ..renderer.protocol import SAMPLE_RATE
 from ..rtc.opus_receive import _configure_receiver
 from ..rtc.video_send import VideoSendPolicy
 
@@ -237,7 +237,7 @@ class SipMedia:
                     await receiver._handle_rtcp_packet(packet)
 
     async def run(self, session):
-        rate = RATE if session.reply_stream else session.settings.tts_sample_rate
+        rate = SAMPLE_RATE if session.reply_stream else session.settings.tts_sample_rate
         track = StudioTrack(session, self.kind, rate)
         if self.kind == "video":
             # 编码落后时直接取当前时隙，避免追赶已从口型缓冲移除的旧帧。

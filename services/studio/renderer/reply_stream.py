@@ -5,8 +5,14 @@ from dataclasses import dataclass, field
 
 from av import AudioFrame, AudioResampler
 
-from .direct import DirectStream
-from .protocol import MAX_PLAYOUT_PAIRS, PAIR_FPS, PAIR_SECONDS, PCM_CHUNK, RATE
+from .direct_stream import DirectStream
+from .protocol import (
+    MAX_PLAYOUT_PAIRS,
+    PAIR_FPS,
+    PAIR_SECONDS,
+    PCM_CHUNK_BYTES,
+    SAMPLE_RATE,
+)
 
 MAX_PENDING = 8
 PLAYOUT_LEAD_SLOTS = 4
@@ -30,11 +36,11 @@ class RenderedReply:
         pending = bytearray()
         async for chunk in audio:
             pending.extend(chunk)
-            while len(pending) >= 2 * PCM_CHUNK:
-                await self.pcm.put(bytes(pending[:2 * PCM_CHUNK]))
-                del pending[:2 * PCM_CHUNK]
+            while len(pending) >= 2 * PCM_CHUNK_BYTES:
+                await self.pcm.put(bytes(pending[:2 * PCM_CHUNK_BYTES]))
+                del pending[:2 * PCM_CHUNK_BYTES]
         if pending:
-            await self.pcm.put(bytes(pending).ljust(2 * PCM_CHUNK, b"\0"))
+            await self.pcm.put(bytes(pending).ljust(2 * PCM_CHUNK_BYTES, b"\0"))
         await self.pcm.put(None)
 
 
@@ -51,7 +57,7 @@ class ReplyStream(DirectStream):
     async def audio(self):
         clock = asyncio.get_running_loop()
         deadline = clock.time()
-        silence = bytes(2 * PCM_CHUNK)
+        silence = bytes(2 * PCM_CHUNK_BYTES)
         while True:
             await asyncio.sleep(max(0, deadline - clock.time()))
             deadline = max(deadline + PAIR_SECONDS, clock.time() + PAIR_SECONDS / 2)
@@ -102,7 +108,7 @@ class ReplyStream(DirectStream):
             reply.trace.status = "playing"
         if reply is not None and reply.voiced_slot is None:
             for half in range(2):
-                samples = memoryview(pcm[half * PCM_CHUNK:(half + 1) * PCM_CHUNK]).cast("h")
+                samples = memoryview(pcm[half * PCM_CHUNK_BYTES:(half + 1) * PCM_CHUNK_BYTES]).cast("h")
                 if max(map(abs, samples)) > 230:
                     reply.voiced_slot = slot
                     reply.voiced_half = half
@@ -124,7 +130,7 @@ class ReplyStream(DirectStream):
 
 
 async def resample_reply(queue, rate):
-    resampler = AudioResampler(format="s16", layout="mono", rate=RATE)
+    resampler = AudioResampler(format="s16", layout="mono", rate=SAMPLE_RATE)
     remainder = b""
     while (chunk := await queue.get()) is not None:
         data = remainder + chunk

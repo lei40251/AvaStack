@@ -20,11 +20,16 @@ class RenderedVideo:
     loop: bool = False
 
 
-class RenderMixin:
+class RendererClient:
+    def __init__(self, http, settings):
+        self.http = http
+        self.settings = settings
+
     # 读取会话待机画面，供首个流式渲染结果到达前使用。
     async def idle_video(self, url=None):
-        async with self.http.get(url or self.settings.render_url + "/idle",
-                                 timeout=aiohttp.ClientTimeout(total=2)) as response:
+        async with self.http.get(
+            url or self.settings.render_url + "/idle", timeout=aiohttp.ClientTimeout(total=2)
+        ) as response:
             response.raise_for_status()
             data = await response.read()
         video = await asyncio.to_thread(decode_video, data, native_size=True)
@@ -69,8 +74,13 @@ def decode_video(data, *, loop=False, native_size=False):
         for frame in container.decode(stream):
             if len(frames) >= int(fps * 15) + 2:
                 break
-            frames.append(frame.reformat(width=frame.width if native_size else 480,
-                                         height=frame.height if native_size else 270, format="yuv420p"))
+            frames.append(
+                frame.reformat(
+                    width=frame.width if native_size else 480,
+                    height=frame.height if native_size else 270,
+                    format="yuv420p",
+                )
+            )
     if not frames:
         raise ProviderError("render_no_frames")
     return RenderedVideo(frames, fps, loop=loop)

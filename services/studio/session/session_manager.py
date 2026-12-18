@@ -2,7 +2,7 @@
 
 import asyncio
 
-from .lifecycle import Session
+from .session import Session
 
 
 class SessionLimitReached(Exception):
@@ -34,9 +34,7 @@ class SessionManager:
             raise SessionLimitReached
         if direct and not video:
             raise ValueError("直驱模式需要视频轨")
-        session = Session(
-            connect(), providers, settings, auto=auto, direct=direct, video=video
-        )
+        session = Session(connect(), providers, settings, auto=auto, direct=direct, video=video)
         self._sessions[session.id] = session
         if lease_seconds is not None:
             self._leases[session.id] = asyncio.get_running_loop().call_later(
@@ -77,6 +75,4 @@ class SessionManager:
             await asyncio.shield(task)
 
     async def close_all(self):
-        await asyncio.gather(
-            *(self.close(key) for key in list(self._sessions)), return_exceptions=True
-        )
+        await asyncio.gather(*(self.close(key) for key in list(self._sessions)), return_exceptions=True)

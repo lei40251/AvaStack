@@ -153,7 +153,7 @@ class VideoSendTests(unittest.IsolatedAsyncioTestCase):
         sender = SimpleNamespace(_ssrc=1, _rtx_ssrc=2, _RTCRtpSender__rtx_sequence_number=65535,
                                  _RTCRtpSender__rtt=None, _RTCRtpSender__octet_count=0)
         codec = SimpleNamespace(mimeType="video/rtx", payloadType=97, parameters={"apt": 96})
-        ctx = SimpleNamespace(t=SimpleNamespace(kind="video", _codecs=[codec]), sender=sender,
+        ctx = SimpleNamespace(transceiver=SimpleNamespace(kind="video", _codecs=[codec]), sender=sender,
                               primary=SimpleNamespace(payloadType=96), video=self.policy, twcc=False,
                               red=None, flex=None, ulp=None, offset=0, history=OrderedDict(), map=HeaderExtensionsMap())
         media = ExtendedMedia.__new__(ExtendedMedia)

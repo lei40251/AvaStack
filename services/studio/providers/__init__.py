@@ -1,5 +1,5 @@
 """模型客户端与服务协议。"""
 
-from .client import Providers
+from .model_clients import ModelClients
 
-__all__ = ["Providers"]
+__all__ = ["ModelClients"]

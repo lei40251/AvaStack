@@ -2,7 +2,7 @@
 
 本文按“字段含义、来源、范围、消费方式”描述当前集成，供 [外部 API](external-api.md) 与 [内部接口](module-interfaces.md) 引用。**固定值**指当前 Studio 实际发送值；**协议可能支持**不代表项目已经暴露为可配置参数；未校验的字段不虚构上限或默认值。
 
-源码依据：[Studio 路由](../services/studio/api/app.py)、[Providers](../services/studio/providers/client.py)、[配置](../services/studio/config.py)、[TTS 公共层](../services/common/tts/tts_common.py)、[Qwen](../services/qwen/server.py)、[Renderer](../services/renderer/service.py)、[RTC](../services/studio/rtc/)。
+源码依据：[Studio 路由](../services/studio/api/app.py)、[ModelClients](../services/studio/providers/model_clients.py)、[配置](../services/studio/config.py)、[TTS 公共层](../services/common/tts/tts_common.py)、[Qwen](../services/qwen/server.py)、[Renderer](../services/renderer/service.py)、[RTC](../services/studio/rtc/)。
 
 ## 1. HTTP 信令和连接选项
 
@@ -71,7 +71,7 @@
 | wav_name | string，当前 turn ID 或 session ID | 逐轮连接用 turn ID，Demo 自动长连接用 session ID | Studio 固定 32 位小写十六进制；FunASR 一般作为标识回显，无业务方可配长度范围 |
 | is_speaking | boolean，true | 表示开始/继续提供输入，由 recognize 生成 | 后续 false 是当前 C++ 服务端实际识别的输入结束条件 |
 | wav_format | string，固定 pcm | 表明 Body 为裸 PCM；配合 Session 已转换的音频 | 当前实时部署只接 PCM，不发送 wav/mp3/mp4，不用带 WAV 头的字节替代 |
-| audio_fs | integer，固定 16000，Hz | Session.receive 重采样目标，Providers 同步写 16000 | 镜像协议文档列 8000/16000；项目输入固定 16000，其他采样率不是暴露选项 |
+| audio_fs | integer，固定 16000，Hz | AudioInput.receive 重采样目标，ModelClients 同步写 16000 | 镜像协议文档列 8000/16000；项目输入固定 16000，其他采样率不是暴露选项 |
 | chunk_size | array<int>，固定 [5,10,5] | 在线模型的左上下文、当前块、右上下文延迟配置；由 recognize 写死 | 镜像协议描述对应 300/600/300 ms；C++ 检查长度为 3 且第二项非 0，没有充分通用数值上界验证；本项目仅验证固定组合 |
 | chunk_interval | integer，固定 10 | 随开始配置发送的兼容参数；通常用于某些客户端的分块发送节奏 | 当前 C++ websocket-server-2pass.cpp 未消费该键；Studio 实际发送节奏由 1920 字节聚合控制，不能据此声称网络块为 600 ms 或可调 |
 | itn | boolean，固定 false | 是否启用逆文本归一化，例如数字文本格式转换；适配器写死关闭 | 镜像服务默认 true，但请求显式 false 覆盖；项目启动脚本 itn-dir 为空，也不能只改字段就保证服务具备 ITN 资源 |
@@ -235,10 +235,10 @@ Studio 连到 `/stream` 后发送 16 kHz 单声道 s16le PCM，每条二进制�
 
 | 请求项 | 类型/范围 | 含义和来源 |
 | --- | --- | --- |
-| Content-Type | 头/audio/wav | Providers.render 固定发送；服务按 media type 校验，否则 415 expected_wav |
+| Content-Type | 头/audio/wav | ModelClients.renderer.render 固定发送；服务按 media type 校验，否则 415 expected_wav |
 | Content-Length | 头/可解析十进制整数，44–2000000 字节 | aiohttp 根据已包装 WAV 生成；不是样本数；不可解析 400，长度不符 413 |
-| WAV channels | 整数，必须 1 | Providers 固定单声道，服务 wav.getnchannels 校验 |
-| WAV sample width | 整数，必须 2 字节 | Providers 固定 16 位，服务 getsampwidth 校验 |
+| WAV channels | 整数，必须 1 | ModelClients 固定单声道，服务 wav.getnchannels 校验 |
+| WAV sample width | 整数，必须 2 字节 | ModelClients 固定 16 位，服务 getsampwidth 校验 |
 | WAV sample rate | Hz，Studio 配置允许 16000/22050/24000/32000/44100/48000 | 来自 TTS_SAMPLE_RATE，实际 PCM 必须一致；Renderer 本身未在代码里限定同一枚举 |
 | WAV frames | int，0 < nframes <= framerate*15 | 由 PCM 样本量产生；服务限最长 15 秒，Studio TTS 配到 60 不会绕过 |
 | WAV 内容 | 完整文件 bytes，含 RIFF/WAVE 头 | wave.writeframes(pcm) 生成；不是 multipart，也没有 tts_text/spk_id |

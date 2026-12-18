@@ -61,7 +61,7 @@ docker stop xavatar-fs-trunk-check
 
 | 阶段 | 改动范围 | 验收条件 |
 | --- | --- | --- |
-| 1 会话解耦 | [会话管理](../services/studio/session/manager.py)、[连接接口](../services/studio/media/connection.py)、[WebRTC 适配](../services/studio/rtc/connection.py) 和纯音频对话 | 两路状态互不影响，拒绝超限请求，协商失败、挂断、过期及进程退出均回收。纯语音跳过视频渲染，原直驱与音视频对话可用 |
+| 1 会话解耦 | [会话管理](../services/studio/session/session_manager.py)、[连接接口](../services/studio/media/connection.py)、[WebRTC 适配](../services/studio/rtc/connection.py) 和纯音频对话 | 两路状态互不影响，拒绝超限请求，协商失败、挂断、过期及进程退出均回收。纯语音跳过视频渲染，原直驱与音视频对话可用 |
 | 2 SIP 语音 | 建立可选的 PJSIP 信令和 aiortc 媒体入口。先通过本机直呼和静态中继跑通一路 PCMA，再支持分机注册、保活与外呼 | 双向语音可懂，自动分轮、打断、CANCEL、BYE、超时及重拨通过。未授权来源被拒绝，默认关闭 SIP |
 | 3 SIP 视频 | H.264 协商、数字人画面注入、音画同步、关键帧请求及丢包恢复 | 和目标 SIP 客户端互通，纯音频仍可接听。对 SIP 明文 RTP 单独做弱网测试，记录实际协商的反馈能力 |
 | 4 多路独立通话 | 同一号码多路来电，按通话隔离音频、视频和轮次。对模型服务做限流、排队和取消 | 两路同时说话不串音，挂断一路不影响另一路。容量不足时明确拒接，模型任务可回收 |

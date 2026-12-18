@@ -43,8 +43,8 @@ python -m studio.renderer.pattern_renderer
 ## 从一轮对话入手
 
 1. 从 [app.py](api/app.py) 的 create_app() 找到 /api/rtc，在 [webrtc.py](api/webrtc.py) 看 offer() 如何把媒体轨交给 Session。
-2. 打开 [lifecycle.py](session/lifecycle.py) 看会话状态，再到 [audio_input.py](session/audio_input.py) 跟踪 receive() 如何把音频帧转成 PCM。
-3. 在 [conversation.py](session/conversation.py) 找到 process() 和 stream_reply()，对照 [模型客户端](providers/client.py) 阅读识别、分句和合成。
-4. 对照 [渲染协议](renderer/protocol.py) 和 [播放时钟](media/playback.py)，跟踪 [StudioTrack](media/tracks.py) 如何取帧回传。原声直驱从 receive_direct() 跳过识别和合成。
+2. 打开 [session.py](session/session.py) 看会话状态，再到 [audio_input.py](session/audio_input.py) 跟踪 receive() 如何把音频帧转成 PCM。
+3. 在 [conversation.py](session/conversation.py) 找到 process_turn() 和 stream_reply()，对照 [模型客户端](providers/model_clients.py) 阅读识别、分句和合成。
+4. 对照 [渲染协议](renderer/protocol.py) 和 [播放缓冲](media/playback.py)，跟踪 [StudioTrack](media/tracks.py) 如何取帧回传。原声直驱从 receive_direct() 跳过识别和合成。
 
 [模块接口与时序](../../docs/module-interfaces.md) · [测试说明](../../docs/testing.md)

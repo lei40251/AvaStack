@@ -3,11 +3,11 @@
 from aiohttp import WSMsgType, web
 from av import CodecContext, VideoFrame
 
-from .protocol import PAIR_HEADER, PCM_CHUNK
+from .protocol import PAIR_HEADER, PCM_CHUNK_BYTES
 
 
 async def render(request):
-    ws = web.WebSocketResponse(max_msg_size=PCM_CHUNK + 1, heartbeat=15)
+    ws = web.WebSocketResponse(max_msg_size=PCM_CHUNK_BYTES + 1, heartbeat=15)
     await ws.prepare(request)
     encoder = CodecContext.create("mjpeg", "w")
     encoder.width = 320
@@ -16,7 +16,7 @@ async def render(request):
     first = None
     sequence = 0
     async for message in ws:
-        if message.type != WSMsgType.BINARY or len(message.data) != PCM_CHUNK:
+        if message.type != WSMsgType.BINARY or len(message.data) != PCM_CHUNK_BYTES:
             await ws.close(code=1003)
             break
         if first is None:

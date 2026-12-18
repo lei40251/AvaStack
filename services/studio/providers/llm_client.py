@@ -11,7 +11,11 @@ CLAUSE_END = re.compile(r"[，、,：:\s]")
 MAX_SENTENCE_CHARS = 48
 
 
-class LLMMixin:
+class LLMClient:
+    def __init__(self, http, settings):
+        self.http = http
+        self.settings = settings
+
     # 解析 LLM 的 SSE 增量文本，统一处理上游失败与响应结束
     async def _reply_chunks(self, text, trace):
         headers = {}
@@ -21,9 +25,13 @@ class LLMMixin:
             self.settings.llm_url + "/chat/completions",
             headers=headers,
             json={
-                "model": self.settings.llm_model, "stream": True, "max_tokens": 120,
-                "messages": [{"role": "system", "content": "请用简短、自然的中文回答。"},
-                             {"role": "user", "content": text}],
+                "model": self.settings.llm_model,
+                "stream": True,
+                "max_tokens": 120,
+                "messages": [
+                    {"role": "system", "content": "请用简短、自然的中文回答。"},
+                    {"role": "user", "content": text},
+                ],
             },
         ) as response:
             response.raise_for_status()
@@ -69,8 +77,10 @@ class LLMMixin:
                         cut = end.end()
                     elif len(pending) >= MAX_SENTENCE_CHARS:
                         prefix = pending[:MAX_SENTENCE_CHARS]
-                        cut = max((m.end() for m in CLAUSE_END.finditer(prefix, MAX_SENTENCE_CHARS // 2)),
-                                  default=MAX_SENTENCE_CHARS)
+                        cut = max(
+                            (m.end() for m in CLAUSE_END.finditer(prefix, MAX_SENTENCE_CHARS // 2)),
+                            default=MAX_SENTENCE_CHARS,
+                        )
                     else:
                         break
                     sentence, pending = pending[:cut].strip(), pending[cut:].lstrip()
