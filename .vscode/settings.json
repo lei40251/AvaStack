@@ -1,0 +1,14 @@
+{
+    "python.analysis.extraPaths": ["${workspaceFolder}/services"],
+    "python-envs.workspaceSearchPaths": ["./.venv", "./.local/venv-wsl"],
+    "python-envs.terminal.autoActivationType": "off",
+    "python.terminal.activateEnvironment": false,
+    "terminal.integrated.env.windows": {
+        "VIRTUAL_ENV": "${workspaceFolder}\\.venv",
+        "PATH": "${workspaceFolder}\\.venv\\Scripts;${env:PATH}"
+    },
+    "terminal.integrated.env.linux": {
+        "VIRTUAL_ENV": "${workspaceFolder}/.local/venv-wsl",
+        "PATH": "${workspaceFolder}/.local/venv-wsl/bin:${env:PATH}"
+    }
+}
