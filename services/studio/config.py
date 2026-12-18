@@ -73,6 +73,8 @@ class Settings:
     sip_bind: str = "127.0.0.1"
     sip_peer: str = "127.0.0.1"
     sip_srtp: bool = False
+    # HTTP 服务监听地址，默认仅允许本机访问。
+    bind_host: str = "127.0.0.1"
 
     # 读取环境变量和密钥文件，校验范围后一次性创建运行配置
     @classmethod
@@ -115,11 +117,14 @@ class Settings:
         rate = int(os.getenv("TTS_SAMPLE_RATE", "22050"))
         if rate not in (16000, 22050, 24000, 32000, 44100, 48000):
             raise ValueError("Unsupported TTS_SAMPLE_RATE")
-        llm_url = os.getenv("LLM_BASE_URL", "https://dashscope.aliyuncs.com/compatible-mode/v1").rstrip("/")
+        llm_url = os.getenv(
+            "LLM_BASE_URL", "https://dashscope.aliyuncs.com/compatible-mode/v1"
+        ).rstrip("/")
         llm_key = secret("qwen_api_key")
         if "dashscope.aliyuncs.com" in llm_url and not llm_key:
             raise ValueError("DashScope requires the mounted qwen_api_key")
         return cls(
+            bind_host=os.getenv("STUDIO_BIND_HOST", cls.bind_host),
             port=int(os.getenv("STUDIO_PORT", "29400")),
             max_sessions=max_sessions,
             sip_port=int(os.getenv("STUDIO_SIP_PORT", "0")),
@@ -151,7 +156,8 @@ class Settings:
             direct_render_url=os.getenv("STUDIO_DIRECT_RENDER_URL", "").strip(),
             direct_video_delay_ms=direct_video_delay_ms,
             demo_mode_picker=os.getenv("STUDIO_DEMO_MODE_PICKER") == "1",
-            render_reply_streaming=os.getenv("STUDIO_RENDER_REPLY_STREAMING", "1") == "1",
+            render_reply_streaming=os.getenv("STUDIO_RENDER_REPLY_STREAMING", "1")
+            == "1",
             tts_moss_url=os.getenv("STUDIO_TTS_MOSS_URL", "").strip().rstrip("/"),
             tts_kokoro_url=os.getenv("STUDIO_TTS_KOKORO_URL", "").strip().rstrip("/"),
         )
@@ -166,6 +172,13 @@ class Settings:
             return []
         # 使用 coturn 的共享密钥签发一小时有效的凭据。
         username = f"{int(time.time()) + 3600}:{session_id}"
-        signature = hmac.new(self.turn_secret.encode(), username.encode(), hashlib.sha1).digest()
-        return [{"urls": url, "username": username,
-                 "credential": base64.b64encode(signature).decode("ascii")}]
+        signature = hmac.new(
+            self.turn_secret.encode(), username.encode(), hashlib.sha1
+        ).digest()
+        return [
+            {
+                "urls": url,
+                "username": username,
+                "credential": base64.b64encode(signature).decode("ascii"),
+            }
+        ]
