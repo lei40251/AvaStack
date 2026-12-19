@@ -8,7 +8,7 @@
 
 前六课：变量、类型、容器、函数、类与对象。这节课补上最后一块基础——**控制流**（决定代码执行顺序）和**异常**（处理出错情况）。
 
-学完这课，Python 基础部分就完整了，下一课进入阶段三的进阶机制（装饰器、异步、并发）。
+学完本课的条件、循环与异常，Python 基础部分的课程目标即告完成，下一课进入阶段三的进阶机制（装饰器、异步、并发）。
 
 控制流你已经用过很多次了——`if settings.tts_moss_url:` 就是条件判断。这节课系统梳理，并重点讲异常处理。
 
@@ -57,6 +57,30 @@ return await handler(request)
 
 ---
 
+### 循环与流程控制
+
+for 遍历可迭代对象，while 在条件满足时重复。Python 的 range(stop) 不包含 stop，enumerate 可同时取得索引和值，zip 将若干可迭代对象配对（默认到最短结束）。break 跳出当前循环，continue 跳过当前迭代；循环的 else 只在没有通过 break 提前结束时执行。JS 常使用 for...of、传统计数循环及 while；JS 没有 Python 的循环 else 语法。
+
+```python
+for index, engine in enumerate(["melo", "", "kokoro"]):
+    if not engine:
+        continue
+    print(index, engine)
+
+for number in range(3):
+    if number == 1:
+        break
+else:
+    print("not found")
+
+count = 0
+while count < 2:
+    print(count)
+    count += 1
+```
+
+输出依次为 0 melo、2 kokoro、0、1。实际连续音频处理中的 while True 和 break/异常退出将在第 11、16 课进一步看到。
+
 ## 三、异常（exception）
 
 异常是"运行时发生的错误"。Python 用 `raise` 主动抛出异常：
@@ -66,9 +90,9 @@ if limit < 1:
     raise ValueError("会话上限必须为正整数")
 ```
 
-**对照 JS**：`raise ValueError("...")` 就是 JS 的 `throw new Error("...")`——都是主动抛出错误、中断当前流程。Python 的 `ValueError` 对应 JS 的 `Error` 类型（Python 按错误类型细分，如 `ValueError`/`TypeError`/`KeyError`）。
+**对照 JS**：`raise ValueError("...")` 就是 JS 的 `throw new Error("...")`——都是主动抛出错误、中断当前流程。Python 的 `ValueError` 可用 JS 的 `Error` 类比（Python 按错误类型细分，如 `ValueError`/`TypeError`/`KeyError`）。
 
-这是 `session_manager.py` 的真实代码。条件不满足时抛出异常，函数立即中止，不再往下执行。
+这是 `session_manager.py` 的真实代码。当 limit < 1 时抛出异常，函数开始异常退出；若有 finally 或上层处理逻辑，会按相应语义执行。
 
 **常见内置异常**：
 
@@ -85,7 +109,7 @@ if limit < 1:
 
 ## 四、try / except：捕获并处理异常
 
-抛出的异常如果没人处理，程序会崩溃。`try/except` 用来捕获：
+未捕获异常会退出当前执行路径；它可能终止脚本、使任务失败，或由 Web 框架转成错误响应。`try/except` 用来捕获：
 
 ```python
 try:
@@ -120,17 +144,34 @@ async def start_recording(self, request):
 
 上面代码最后的 `from None` 是什么？
 
-默认情况下，在 `except` 里 `raise` 新异常时，Python 会保留原始异常信息（异常链），报错时显示"处理上述异常时又发生了异常"。加 `from None` 表示**不显示原始异常**，只抛出新的。
+默认情况下，在 `except` 里 `raise` 新异常时，Python 会保留原始异常信息（异常链），报错时显示"处理上述异常时又发生了异常"。加 `from None` 表示隐藏 traceback 默认显示的异常上下文，原始异常可能仍保存在 __context__ 中；显式 `raise NewError(...) from error` 则建立原因链。
 
-为什么这里要隐藏？因为 `ValueError` 是内部实现细节，对 HTTP 客户端没意义，甚至可能泄露内部信息。对外只需知道"409 冲突"和原因文本即可。
+这里将内部 ValueError 翻译为 HTTP 409。from None 控制 traceback 的显示，并不是对外响应的安全过滤；响应文本仍由 HTTP 异常的内容和框架决定。
 
 ---
 
-## 六、try / finally：无论如何都要执行的清理
+### 自定义异常及重新抛出
 
-`finally` 块里的代码**无论是否出错都会执行**，适合放资源清理。
+```python
+class ProviderError(Exception):
+    pass
 
-**对照 JS**：`finally` 与 JS 的 `finally` 完全一样——你在前端 `try/catch/finally` 里关闭连接、清理状态的写法，可以直接搬过来（只是把 `catch` 换成 `except`）。
+try:
+    try:
+        int("bad")
+    except ValueError as error:
+        raise ProviderError("invalid provider response") from error
+except ProviderError as error:
+    print(type(error.__cause__).__name__, str(error))
+```
+
+输出 ValueError invalid provider response。使用裸 raise 可以在 except 中重新抛出原异常，保留其 traceback。JS 的 Error cause 概念可类比显式异常链。
+
+## 六、try / finally：退出时的清理
+
+进入 try 后，正常退出、return 或异常展开一般都会执行 finally。进程被强制终止、清理自身失败等情形不能保证完成全部资源释放。
+
+**对照 JS**：`finally` 与 JS 的 `finally` 具有类似的清理作用——你在前端 `try/catch/finally` 里关闭连接、清理状态的写法，可以直接搬过来（只是把 `catch` 换成 `except`）。
 
 看 `app.py` 第 68–75 行 `lifespan()` 的真实代码：
 
@@ -145,7 +186,7 @@ finally:
         await sip.stop()
 ```
 
-这段是应用的生命周期管理：应用运行期间 `yield` 挂起，退出时（无论正常还是异常）`finally` 都会执行——停止 SIP、关闭所有会话、清理资源。
+这段是应用的生命周期管理：应用运行期间 `yield` 挂起，退出时框架驱动生成器恢复/关闭，finally 先阻止新 SIP 来电、再关闭会话、最后停止 SIP。每个清理步骤仍可能失败，需结合异常边界理解。
 
 **为什么重要**：如果不用 `finally`，一旦运行中出错，清理代码就被跳过，连接和会话泄漏。
 
@@ -171,9 +212,9 @@ finally:
 | `protect()` | Origin 不在白名单 | 403 Forbidden |
 | `get_session()` | 找不到会话 | 404 Not Found |
 | `start_recording()` | 状态不允许（ValueError） | 409 Conflict |
-| `lifespan()` | 退出时清理 | 无资源泄漏 |
+| `lifespan()` | 退出时安排清理 | 降低资源泄漏风险 |
 
-共同思想：**提前检查、明确报错、出错必清理**。这是工程代码的标志性特征，也是你后面读项目代码会反复看到的模式。
+共同思想：提前检查、明确报错、在退出路径安排清理。这是工程代码的标志性特征，也是你后面读项目代码会反复看到的模式。
 
 ---
 
@@ -200,8 +241,51 @@ finally:
 
 ---
 
+
+## 与 JS/TS 的关键差异
+
+| 主题 | JS/TS | Python |
+| --- | --- | --- |
+| 条件真值 | 空数组、空对象为真 | 空 list/dict 为假 |
+| 成员检查 | arr.includes 检查值；key in obj 检查属性 | x in list 检查元素；key in dict 检查键；x in str 检查子串 |
+| 异常对象 | throw 可抛任意 JS 值 | raise 必须使用 BaseException 的子类或实例 |
+| 捕获范围 | catch 接住抛出的值，通常通过 instanceof 等再分类 | except 可按异常类型直接选择；except Exception 不含 KeyboardInterrupt 等 BaseException 分支 |
+| 异常来源 | 可为 Error 提供 cause | raise ... from error 显式关联异常；from None 隐藏默认显示的异常上下文 |
+| 额外分支 | try/catch/finally | try/except/else/finally 中 else 仅在 try 正常结束时执行 |
+
+**行为对照**：
+
+```javascript
+try {
+  const port = Number('bad')
+  console.log(Number.isNaN(port) ? 'invalid' : port)
+} catch (e) {
+  console.log('caught')
+}
+```
+
+```python
+try:
+    port = int("bad")
+except ValueError:
+    print("caught")
+else:
+    print(port)
+finally:
+    print("cleanup")
+```
+
+JS 输出 invalid（Number 转换失败得到 NaN）；Python 输出 caught、cleanup（int 转换失败抛 ValueError）。
+
+**Studio 易错点**：解析配置或 API 输入时，必须按照 Python 实际抛出的异常分类处理。应避免过宽地捕获异常并继续执行；也不要在 finally 中 return 覆盖原异常或返回值。
+
+**回顾练习**：预测 `if []` 在两种语言中的分支，并解释为什么捕获 ValueError 不能同时处理缺失字典键导致的 KeyError。
+
+---
+
 ## 九、本课验收标准
 
+- [ ] （差异回顾，可结合后续练习补做）能独立解释本课至少两项 JS/Python 关键差异，并预测或验证对比例题的结果。
 - [ ] 能读懂 `if/elif/else` 嵌套和 `and`/`or`/`in` 条件；
 - [ ] 能说出 `raise` 的作用和常见异常类型；
 - [ ] 能解释 `try/except` 如何捕获并转换异常；

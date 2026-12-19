@@ -41,7 +41,7 @@ session.close()
 
 ## 三、`class` 与 `__init__`
 
-定义类用 `class`，`__init__` 是**构造方法**——创建对象时自动调用，用来初始化属性。
+定义类用 `class`，`__init__` 是初始化方法，通常在 __new__ 创建实例之后自动调用，用来初始化属性（本课先了解 __init__）。
 
 看 `session.py` 第 26–36 行的真实代码（简化）：
 
@@ -62,9 +62,9 @@ class Session:
 
 1. `class Session:` 定义一个类；
 2. `def __init__(self, ...)` 是构造方法，名字固定，前后各两个下划线；
-3. **第一个参数必须是 `self`**，代表"被创建的这个对象本身"；
+3. 普通实例方法的首个参数惯例写作 `self`（Python 没有把 self 保留为关键字），代表"被创建的这个对象本身"；
 4. `self.xxx = ...` 是在给对象设置属性；
-5. `__init__` 不写 `return`。
+5. `__init__` 只能返回 None，通常省略 return。
 
 **对照 JS**：`class Session:` 就是 JS 的 `class Session {}`；`__init__` 就是 `constructor`；`self` 就是 `this`。创建对象 Python 写 `Session(...)`，JS 写 `new Session(...)`——Python 没有 `new` 关键字。
 
@@ -92,7 +92,7 @@ s = Session("a")
 session = Session(connection, providers, settings, auto=True)
 ```
 
-这会自动调用 `__init__`，把参数传进去，`self` 就是新建的 `session` 对象。
+在真实类中，这会创建实例后调用 `__init__` 初始化；`self` 就是新建的 `session` 对象。前面的简化 Session(sid) 仅用于说明 JS 对照。
 
 ---
 
@@ -102,7 +102,7 @@ session = Session(connection, providers, settings, auto=True)
 
 当你调用 `session.close()` 时，Python 内部其实等价于 `Session.close(session)`——把对象自己作为第一个参数传进去。`self` 就是这个参数。
 
-**对照 JS**：`self` 对应的就是 JS 的 `this`。唯一区别是 JS 的 `this` 是**隐式**的（方法里直接写 `this.id`），Python 要求把 `self` **显式**写成方法的第一个参数（`def close(self): self.id`）。可以这样记：Python 只是把 JS 藏起来的 `this` 明明白白写在参数表里，本质完全相同。
+**对照 JS**：`self` 对应的就是 JS 的 `this`。一个语法区别是 JS 的 `this` 是**隐式**的（方法里直接写 `this.id`），Python 要求把 `self` **显式**写成方法的第一个参数（`def close(self): self.id`）。可以借 this 理解 self 的角色，同时注意 Python 的实例方法会自动绑定接收者，而 JS 普通方法的 this 由调用方式决定。
 
 看 `Session` 里的属性赋值：
 
@@ -119,7 +119,7 @@ self.connection = connection    # 把传进来的 connection 存成属性
 
 ## 五、实例方法
 
-方法是定义在类里的函数，第一个参数是 `self`。看 `Session` 的真实方法：
+普通实例方法通常在类中定义，第一个参数惯例写作 `self`；类方法和静态方法在第 14 课补充。看 `Session` 的真实方法：
 
 ```python
     # 根据当前轮次及处理任务判断会话是否仍在工作
@@ -144,6 +144,13 @@ self.connection = connection    # 把传进来的 connection 存成属性
 ---
 
 ## 六、用 `SessionManager` 理解"对象管理对象"
+
+先看 StudioApp.__init__（简化），它在自身创建时构造会话管理器，并保存配置对象：
+
+```python
+self.settings = settings
+self.sessions = SessionManager(settings.max_sessions)
+```
 
 `session_manager.py` 第 12–43 行：
 
@@ -229,12 +236,64 @@ class SessionManager:
 True
 ```
 
-对照真实代码，体会 `self`、`__init__`、实例方法和字典管理的用法。
+这是同步简化练习，真实 Session.close 是异步方法；manager 中仍保留已关闭对象，完整回收、重复关闭和租期将在第 16 课学习。对照真实代码，体会 `self`、`__init__`、实例方法和字典管理的用法。
+
+---
+
+
+## 与 JS/TS 的关键差异
+
+| 主题 | JS/TS | Python |
+| --- | --- | --- |
+| 实例创建 | new 加 constructor | 类调用创建实例，__init__ 负责初始化 |
+| 接收者 | 普通方法的 this 由调用方式决定，取出方法后可能丢失 this | self 显式写在形参中；通过实例取得普通方法时自动绑定该实例 |
+| 类属性 | static 属性属于类；普通字段通常属于实例 | 类体中的属性被实例共享查找；给实例赋值可能覆盖同名类属性 |
+| 属性控制 | JS 可用 getter/setter、#private；TS 有可见性限制 | @property 可封装取值和赋值；_name 是约定，__name 触发名称改写 |
+
+**行为对照**：
+
+```javascript
+class Session {
+  constructor(id) {
+    this.id = id
+  }
+  getId() {
+    return this.id
+  }
+}
+const session = new Session('A')
+const read = session.getId
+try {
+  console.log(read())
+} catch (e) {
+  console.log(e.name)
+}
+```
+
+```python
+class Session:
+    def __init__(self, session_id):
+        self.id = session_id
+
+    def get_id(self):
+        return self.id
+
+session = Session("A")
+read = session.get_id
+print(read())
+```
+
+JS 输出 TypeError；Python 输出 A。JS 可显式 bind 接收者，Python 的实例方法对象已经包含接收者。
+
+**Studio 易错点**：将 `sessions = []` 写在类体中会共享这个列表，而在 `__init__` 中初始化 `self.sessions = []` 通常使各实例拥有独立列表。传递 `session.close` 等绑定方法作为回调时，也需要区分传递方法与立即调用方法。
+
+**回顾练习**：创建两个会话实例，将列表分别定义为类属性和实例属性，预测修改其中一个列表后另一个实例观察到的结果。
 
 ---
 
 ## 八、本课验收标准
 
+- [ ] （差异回顾，可结合后续练习补做）能独立解释本课至少两项 JS/Python 关键差异，并预测或验证对比例题的结果。
 - [ ] 能说出类与对象的区别；
 - [ ] 能解释 `__init__` 的作用和 `self` 的含义；
 - [ ] 理解实例方法如何读写 `self.xxx`；

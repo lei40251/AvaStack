@@ -24,17 +24,17 @@ AvaStack 就是搭这套系统的工程。它的核心服务端叫 **Studio**，
 
 ## 二、一轮对话的 5 个环节（本课最重要的图）
 
-请记住这条链路，后面 20 课都围绕它展开：
+请记住这条链路，后续 21 课以这条主要业务链路为实践背景：
 
 ```
-① 采集      浏览器麦克风 → WebRTC → Studio 收到 16kHz 音频
+① 采集      浏览器麦克风 → WebRTC → Studio 接收音频并重采样为 16kHz PCM
 ② 识别      Studio → FunASR：音频转成文字
 ③ 生成      Studio → LLM(Qwen)：文字转成回复文本
 ④ 合成/渲染 Studio → TTS：文本转成语音；Studio → Renderer：语音配口型画面
 ⑤ 回传      Studio 把音频+画面通过 WebRTC 送回浏览器播放
 ```
 
-**原声直驱**是另一条更短的分支：跳过了②③，你的声音直接送到渲染器配口型，所以画面跟着你的原声动。
+**原声直驱**是另一条更短的分支：跳过了②③及语音合成，你的声音直接送到渲染器配口型，所以画面跟着你的原声动。
 
 **验收点**：学完这节课，你应该能不看书说出这 5 个环节。
 
@@ -62,7 +62,7 @@ python --version
 
 本机已确认可用，输出应为 `Python 3.13.14`（或相近版本）。
 
-> 说明：项目**正式运行**需要 Python 3.12 加 Docker 和模型文件，但那是第 19 课的事。在打基础阶段，现在的 Python 完全够用，不用担心环境。
+> 说明：项目**正式运行**需要 Python 3.12 加 Docker 和模型文件，第 14 课起按需准备单元测试环境，第 21–22 课再结合可用 demo 或模型服务实战。基础阶段可先用本机 Python 练习。
 
 再准备一个编辑器（推荐 VS Code），用来打开项目里的源码文件。项目路径是：
 
@@ -89,12 +89,12 @@ if __name__ == "__main__":
 
 | 代码 | 含义 |
 | --- | --- |
-| `"""..."""` | 文档字符串，说明这个文件的用途，不参与运行 |
+| `"""..."""` | 模块文档字符串，说明用途并作为模块的 __doc__ 属性提供 |
 | `from .api.app import main` | 从当前包的 `api/app.py` 里导入一个叫 `main` 的函数 |
 | `if __name__ == "__main__":` | 判断"这个文件是不是被直接运行的" |
 | `main()` | 调用主函数，启动整个服务 |
 
-**对照 JS**：你熟悉的 Node.js 里，判断是否为主入口写 `if (require.main === module) { main() }`；Python 的 `if __name__ == "__main__": main()` 是同一件事——文件被直接运行时才执行，被 import 时不执行。运行方式 `python -m studio` 也类似 `node index.js` / `npm start`。至于 `from .api.app import main`，就是 JS 的 `import { main } from './api/app.js'`，只是 Python 用 `.` 表示当前目录。
+**对照 JS**：你熟悉的 Node.js 里，判断是否为主入口写 `if (require.main === module) { main() }`；Python 的 `if __name__ == "__main__": main()` 是同一件事——保护块内的 main() 只在模块作为主程序运行时调用；导入时仍会执行模块顶层的导入等代码。运行方式 `python -m studio` 也类似 `node index.js` / `npm start`。至于 `from .api.app import main`，就是 JS 的 `import { main } from './api/app.js'`，其中 Python 前导点依赖当前包上下文（第 2 课）。
 
 **这里藏着两个 Python 基础概念**，本课先建立印象，后面课程会展开：
 
@@ -111,8 +111,41 @@ if __name__ == "__main__":
 
 ---
 
+
+## 与 JS/TS 的关键差异
+
+| 主题 | JS/TS（Node.js） | Python |
+| --- | --- | --- |
+| 运行入口 | `node index.js` 或 npm script；CommonJS 可用 `require.main === module` 判断入口 | `python -m 包名` 从包上下文运行入口；`__name__ == "__main__"` 判断是否作为主程序运行 |
+| 导入副作用 | 导入模块会执行模块顶层代码 | import 同样执行模块顶层代码（正常导入会缓存模块）；入口保护只控制保护块内代码 |
+| 运行时与依赖 | Node.js 提供 JS 运行时，npm 管理依赖 | Python 解释器执行代码，项目可用 venv 隔离依赖并用 pip 安装 |
+
+**行为对照**：将下列代码分别保存为 example.cjs 和 example.py。
+
+```javascript
+console.log('module loaded')
+if (require.main === module) {
+  console.log('start service')
+}
+```
+
+```python
+print("module loaded")
+if __name__ == "__main__":
+    print("start service")
+```
+
+直接运行各自脚本，输出 module loaded、start service；从另外一个文件 require/import 它们，只输出 module loaded。ES module 中不能直接使用 CommonJS 的 require.main；Python 的入口判断也不等于 JS 的每种模块系统。
+
+**Studio 易错点**：Studio 的入口使用相对导入，直接执行包内 `__main__.py` 可能失去包上下文。应从正确的包搜索路径用 `python -m studio` 或项目提供的启动命令；不要把启动代码无条件放在可被测试导入的模块顶层。
+
+**回顾练习**：预测直接运行和导入上述两个文件的输出，并解释为什么测试导入 Studio 模块时通常不应该启动 HTTP 服务。
+
+---
+
 ## 七、本课验收标准
 
+- [ ] （差异回顾，可结合后续练习补做）能独立解释本课至少两项 JS/Python 关键差异，并预测或验证对比例题的结果。
 - [ ] 能口述一轮语音对话的 5 个环节（采集 → 识别 → 生成 → 合成/渲染 → 回传）；
 - [ ] 能说清 Studio 是"总调度"角色，其他服务各司其职；
 - [ ] 能运行 `python --version` 并看到版本号；

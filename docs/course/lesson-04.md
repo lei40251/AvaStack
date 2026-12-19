@@ -21,7 +21,7 @@
 | 字典 dict | `{"a": 1, "b": 2}` | 键值对，按 key 取值 | 可变 | `Object` / `Map` |
 | 集合 set | `{1, 2, 3}` | 无序，不重复 | 可变 | `Set` |
 
-**对照 JS**：四种容器里三种能直接对应——list 就是数组、dict 就是对象、set 就是 `Set`。只有 tuple（元组）JS 没有原生等价物，可以粗略理解成"冻结的数组"。写 Python 时你会发现容器部分几乎不用重新学，只是换了个名字和写法。
+**对照 JS**：list、dict、set 分别可用 JS 的 Array、Object/Map、Set 作为迁移起点。只有 tuple（元组）JS 没有原生等价物，可以粗略理解成"冻结的数组"。基本操作易于迁移，但索引、真值、缺失键以及相等语义均有差异。
 
 ---
 
@@ -51,14 +51,27 @@ engines = ["melo", "moss", "kokoro"]
 4
 ```
 
+**切片、删除与修改**：`list[start:stop:step]` 使用左闭右开的区间。普通列表切片创建浅副本。`remove(value)` 删除首个匹配值，`pop(index)` 删除并返回索引元素，`del items[i]` 删除该元素。JS 的 slice/splice 语义要分别比较；Python 的 list.pop 默认删除最后一项。
+
+```python
+items = [1, 2, 3, 4]
+print(items[1:3], items[::-1])
+print(items.pop(), items)
+items.remove(2)
+print(items)
+```
+
+输出 [2, 3] [4, 3, 2, 1]、4 [1, 2, 3]、[1, 3]。切片越界通常会自动截断，单个索引越界会抛 IndexError。
+
 **遍历**：用 for 循环逐个取。
 
 ```python
 >>> for e in engines:
 ...     print(e)
-melo
+Melo
 moss
 kokoro
+new
 ```
 
 ---
@@ -75,7 +88,7 @@ kokoro
 
 **为什么用字典**：当你需要"根据一个名字找到对应的东西"时。列表靠位置（第 0 个、第 1 个），字典靠名字（"melo" 的配置、"moss" 的配置）。
 
-**对照 JS**：dict 就是 JS 对象——`tts = {"melo": 22050}` 等价于 `const tts = {melo: 22050}`，`tts["melo"]` 等价于 `tts["melo"]`（或 `tts.melo`）。你在前端用对象做查找表、按 key 取值的经验可以直接迁移，几乎没有学习成本。
+**对照 JS**：dict 可用于类似 JS 对象的键值查找场景——`tts = {"melo": 22050}` 等价于 `const tts = {melo: 22050}`，`tts["melo"]` 等价于 `tts["melo"]`（或 `tts.melo`）。你在前端用对象做查找表、按 key 取值的经验可以迁移，但必须区分缺失键、键类型和相等语义。
 
 **增删改**：
 
@@ -85,6 +98,8 @@ kokoro
 True
 ```
 
+字典按照插入顺序迭代；`del tts["melo"]` 删除键，`pop(key, default)` 还可以取出并删除值。字典键必须可哈希，而值可以是容器等任意对象。`dict.get()` 在缺失时返回默认值。下面仍使用原来的 tts 继续遍历。
+
 **遍历**：
 
 ```python
@@ -92,6 +107,7 @@ True
 ...     print(name, rate)
 melo 22050
 moss 22050
+kokoro 22050
 ```
 
 ---
@@ -152,7 +168,7 @@ def build_tts_settings(settings):
 
 ## 七、集合（set）
 
-无序、不重复，用花括号（但只有值没有键）：
+集合没有保证的插入或排序迭代顺序、元素不重复；元素必须可哈希。非空集合可以用花括号，空集合必须用 set()，因为 {} 是空字典。
 
 ```python
 >>> tags = {"asr", "llm", "tts"}
@@ -161,7 +177,15 @@ True
 >>> tags.add("render")  # 添加
 ```
 
-集合的两大用途：**去重**（`list(set(items))`）和**快速成员判断**。
+集合的两大用途：去重和快速成员判断。`list(set(items))` 不保证保留输入顺序，若要按首次出现顺序去重，可对可哈希元素使用 `list(dict.fromkeys(items))`。集合还支持并集 `a | b`、交集 `a & b`、差集 `a - b`、子集 `a <= b`；Studio 的 Origin 校验和媒体首帧检查使用了这类写法。
+
+```python
+a = {"asr", "tts"}
+b = {"tts", "llm"}
+print(sorted(a | b), sorted(a & b), sorted(a - b), {"tts"} <= a)
+```
+
+输出 ['asr', 'llm', 'tts'] ['tts'] ['asr'] True。使用 sorted 仅为了让示例输出稳定。
 
 代码里的实际例子在 `conversation.py` 第 56 行：
 
@@ -198,9 +222,9 @@ sent = {event["stage"] for event in trace.events}
 {1: 2, 2: 4, 3: 6}
 ```
 
-**对照 JS**：推导式相当于数组方法链——`[x*2 for x in arr]` ≈ `arr.map(x => x*2)`；`{x*2 for x in arr}` ≈ `new Set(arr.map(x => x*2))`；`{x: x*2 for x in arr}` ≈ `Object.fromEntries(arr.map(x => [x, x*2]))`。功能完全一样，Python 只是把它压成了更短的语法。你熟悉的 `.map()`/`.filter()` 思维可以直接套过来。
+**对照 JS**：推导式相当于数组方法链——`[x*2 for x in arr]` ≈ `arr.map(x => x*2)`；`{x*2 for x in arr}` ≈ `new Set(arr.map(x => x*2))`；`{x: x*2 for x in arr}` ≈ `Object.fromEntries(arr.map(x => [x, x*2]))`。这些例子表达类似的转换；Python 推导式与 JS 回调方法在作用域、对象键及迭代行为上仍有差异。你熟悉的 `.map()`/`.filter()` 思维可以直接套过来。
 
-推导式 = 对每个元素做变换，收集成新容器。它是 Python 的标志性写法，读项目代码时到处可见。
+推导式可变换并过滤元素，收集成新容器。例如 `[x * 2 for x in range(5) if x % 2 == 0]` 结果为 [0, 4, 8]，相当于先筛选后映射。圆括号包围的生成器表达式在第 11 课学习。它是 Python 的标志性写法，读项目代码时到处可见。
 
 ---
 
@@ -221,12 +245,62 @@ sent = {event["stage"] for event in trace.events}
 >>> {x * 2 for x in [1, 2, 3]}
 ```
 
-再打开 `app.py` 第 22–28 行，对照讲解读一遍 `build_tts_settings()`，确认能说清每一行在做什么。
+再打开 `app.py` 第 22–28 行，对照讲解读一遍 `build_tts_settings()`，确认能说清每一行在做什么。最后仿照下列函数返回一个引擎名称到采样率的字典（函数定义细节见第 5 课），尝试新增、删除并读取一项。
+
+```python
+def engine_rates():
+    rates = {"melo": 22050, "moss": 22050}
+    rates["kokoro"] = 22050
+    return rates
+
+print(engine_rates())
+```
+
+---
+
+
+## 与 JS/TS 的关键差异
+
+| 主题 | JS/TS | Python |
+| --- | --- | --- |
+| 访问越界 | arr[99] 通常返回 undefined；arr[-1] 是属性访问 | list[99] 抛 IndexError；list[-1] 返回最后一个元素 |
+| 缺失键 | 普通对象读取缺失属性通常得到 undefined | dict[key] 抛 KeyError；dict.get(key, default) 可指定默认值 |
+| key 类型 | 普通对象属性键为字符串或 Symbol；Map 可用对象作为键 | dict key 必须可哈希；可用数字、字符串、可哈希元组等 |
+| 容器遍历 | for...of 遍历数组值；Object.keys/entries 读取对象键值 | for k in dict 默认遍历 key；items() 得到键与值 |
+| 相等与排序 | 数组用 === 比较引用；sort() 默认按字符串排序 | list 用 == 比较元素值；sorted() 默认按元素的比较规则排序 |
+| 浅拷贝 | 展开数组或对象复制外层 | list/dict.copy()、切片等也仅复制外层；tuple 仅保证自身元素引用不可替换 |
+
+**行为对照**：
+
+```javascript
+const items = [10, 2, 1]
+console.log(items[-1], items[99])
+console.log(items.sort().join(','))
+console.log({}.missing)
+```
+
+```python
+items = [10, 2, 1]
+print(items[-1])
+try:
+    print(items[99])
+except IndexError:
+    print("IndexError")
+print(sorted(items))
+print({}.get("missing"))
+```
+
+JS 输出 undefined undefined、1,10,2、undefined；Python 输出 1、IndexError、[1, 2, 10]、None。
+
+**Studio 易错点**：TTS 引擎配置表使用 dict。直接访问不存在的引擎会抛 KeyError；对可选键应选择明确的默认值或按项目约定处理错误。切勿以为 list、dict 或 tuple 中的嵌套对象会因外层复制或不可变而自动隔离。
+
+**回顾练习**：写出 Python 的 dict 遍历代码，对比 JS 的 Object.entries；解释为什么对空容器使用 `if container` 与 JS 的真值判断结果不同。
 
 ---
 
 ## 十、本课验收标准
 
+- [ ] （差异回顾，可结合后续练习补做）能独立解释本课至少两项 JS/Python 关键差异，并预测或验证对比例题的结果。
 - [ ] 能说出四种容器的特点和适用场景；
 - [ ] 能解释"引擎名 → 配置"为什么适合用字典；
 - [ ] 能读懂 `build_tts_settings()` 的每一行；
