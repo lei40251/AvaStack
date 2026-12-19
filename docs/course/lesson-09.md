@@ -37,6 +37,8 @@ async def fetch(url):
     ...
 ```
 
+**对照 JS**：`async def fetch(url):` 就是 JS 的 `async function fetch(url) {}`——关键字几乎一样（Python 用 `async def`，JS 用 `async function`；箭头函数则是 `async () => {}`）。这是你最有优势的一课。
+
 调用协程不会立即执行，而是返回一个协程对象，需要交给事件循环调度：
 
 ```python
@@ -67,11 +69,15 @@ await self.sessions.close_all()
 
 **规则**：`await` 只能出现在 `async def` 函数里。所以异步会"传染"——一个函数用了 `await`，它自己就得是 `async def`，调用它的地方往往也要 `await`。
 
+**对照 JS**：`await` 的语义和 JS 完全一致——都是"等 Promise/coroutine 完成，期间让出控制权"。JS 里 `await fetch(url)` 和 Python 里 `await fetch(url)` 写法几乎相同。唯一的语法约束也一样：JS 里 `await` 只能在 `async` 函数里用，Python 里只能在 `async def` 里用。你在前端理解的"async 传染"可以直接套用。
+
 ---
 
 ## 四、事件循环（event loop）
 
 事件循环是异步编程的"调度器"：它维护一堆协程，哪个协程在等 I/O 就暂停它，转而执行别的；等 I/O 完成了再唤醒它。
+
+**对照 JS**：这就是浏览器和 Node.js 的事件循环——同一个概念，同样的调度方式（单线程、非阻塞、任务队列）。你在前端理解的"宏任务/微任务""调用栈清空后执行回调"这套模型，和 Python asyncio 的事件循环是同一套思想，只是 API 名字不同。JS 的事件循环由浏览器/Node 自动跑，Python 的由 asyncio/aiohttp 跑。
 
 类比：一个厨师（事件循环）同时盯着多个锅（协程）。A 锅在炖（等 I/O），他就去翻 B 锅；B 锅也要等，就去看 C 锅。谁好了就处理谁——一个人同时照看很多锅。
 
@@ -126,6 +132,8 @@ async def lifespan(self, app):
 | 并发 | 靠多线程/多进程 | 单线程事件循环 |
 | 适合 | CPU 密集、简单脚本 | I/O 密集（网络、数据库） |
 | 本项目 | 少量工具函数 | 服务主体（会话、请求、模型调用） |
+
+**对照 JS**：表格里的"异步"一列几乎就是 JS 的 async 模型。`asyncio.gather(...)` ≈ `Promise.all([...])`，`asyncio.sleep(1)` ≈ `new Promise(r => setTimeout(r, 1000))`，启动协程的 `asyncio.run(main())` ≈ JS 里顶层直接 `await main()`（浏览器/Node 自动驱动）。唯一多出来的是 Python 需要显式 `asyncio.run()` 这个入口。
 
 **注意**：异步不是"更快"，而是"等待时能做别的事"。如果代码是纯计算（CPU 密集），异步没有优势，甚至更慢。它的价值在 I/O 等待多的场景——正好是 Studio 这种网络服务。
 

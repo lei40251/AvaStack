@@ -30,6 +30,8 @@ else:
 - `else` 是以上都不满足时执行；
 - 靠缩进表示归属。
 
+**对照 JS**：`if/elif/else` 就是 JS 的 `if/else if/else`（Python 把 `else if` 缩写成 `elif`）。逻辑运算符是**单词**而非符号：Python 用 `and`/`or`/`not`，JS 用 `&&`/`||`/`!`。所以 `if origin and origin not in (...)` 相当于 JS 的 `if (origin && !list.includes(origin))`。
+
 看 `app.py` 第 44–52 行的真实代码：
 
 ```python
@@ -64,6 +66,8 @@ if limit < 1:
     raise ValueError("会话上限必须为正整数")
 ```
 
+**对照 JS**：`raise ValueError("...")` 就是 JS 的 `throw new Error("...")`——都是主动抛出错误、中断当前流程。Python 的 `ValueError` 对应 JS 的 `Error` 类型（Python 按错误类型细分，如 `ValueError`/`TypeError`/`KeyError`）。
+
 这是 `session_manager.py` 的真实代码。条件不满足时抛出异常，函数立即中止，不再往下执行。
 
 **常见内置异常**：
@@ -89,6 +93,8 @@ try:
 except 异常类型 as 变量名:
     出错后的处理
 ```
+
+**对照 JS**：`try/except` 就是 JS 的 `try/catch`——`except ValueError as error` ≈ `catch (error)`。区别是 Python 可以在 `except` 后面指定**只捕获某类异常**（`except ValueError`），JS 的 `catch` 捕获所有错误。另外 Python 多了一个 `else` 子句（没出错时执行），JS 没有。
 
 看 `app.py` 第 85–90 行的真实代码：
 
@@ -123,6 +129,8 @@ async def start_recording(self, request):
 ## 六、try / finally：无论如何都要执行的清理
 
 `finally` 块里的代码**无论是否出错都会执行**，适合放资源清理。
+
+**对照 JS**：`finally` 与 JS 的 `finally` 完全一样——你在前端 `try/catch/finally` 里关闭连接、清理状态的写法，可以直接搬过来（只是把 `catch` 换成 `except`）。
 
 看 `app.py` 第 68–75 行 `lifespan()` 的真实代码：
 

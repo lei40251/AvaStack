@@ -38,7 +38,9 @@ def 函数名(参数):
     return 返回值
 ```
 
-注意：Python 用**缩进**（通常是 4 个空格）表示代码块，而不是花括号。这是 Python 语法的核心特征。
+**对照 JS**：`def greet(name): return "你好，" + name` 相当于 JS 的 `function greet(name) { return "你好，" + name }` 或箭头函数 `const greet = (name) => "你好，" + name`。区别是 Python 用 `def` 而非 `function`/`=>`，且没有箭头函数这种简写。
+
+注意：Python 用**缩进**（通常是 4 个空格）表示代码块，而不是花括号。这是 Python 语法的核心特征——JS 用 `{}`，Python 用缩进，这是读代码时最直观的视觉差异。
 
 ---
 
@@ -77,6 +79,8 @@ def ice_servers(self, session_id, *, server=False):
 
 `server=False` 是默认参数：不传时 `server` 就是 `False`。
 
+**对照 JS**：等价于 `function f(sessionId, server = false) {}` 里的 `server = false`——默认参数两边写法几乎一样（只是 Python 用 `False` 大写）。那个 `*` 强制 `server` 必须按名字传（`server=True`），JS 没有对应语法，近似于 JS 里用对象传参 `f(sessionId, {server: true})` 的效果。
+
 ```python
 >>> settings.ice_servers("abc")            # server 用默认 False
 >>> settings.ice_servers("abc", server=True)  # 显式传 True
@@ -91,6 +95,8 @@ def ice_servers(self, session_id, *, server=False):
 ```python
 >>> add(b=2, a=1)     # 同样得 3
 ```
+
+**对照 JS**：JS 没有原生关键字参数，通常靠传对象模拟——`add({b: 2, a: 1})`。Python 的 `add(b=2, a=1)` 是语言原生支持的，更简洁。这是 Python 相对 JS 的一个便利之处。
 
 ---
 
@@ -119,7 +125,7 @@ def get_session(self, request):
 
 ## 五、作用域（scope）
 
-变量有"作用范围"。函数内部定义的变量是**局部变量**，外面访问不到：
+变量有"作用范围"。函数内部定义的变量是**局部变量**，外面访问不到（这一点和 JS 的函数作用域完全一致，JS 里函数内 `let` 的变量外面也访问不到）：
 
 ```python
 >>> def f():

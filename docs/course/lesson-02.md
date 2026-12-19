@@ -22,6 +22,8 @@ name = "中文女"        # 把文字存进 name
 enabled = True        # 把布尔值存进 enabled
 ```
 
+**对照 JS**：等价于 `let port = 29400; let name = "中文女"; let enabled = true`。区别是 Python **不需要 `let`/`const` 关键字**，直接 `名字 = 值` 就是赋值；另外布尔值 Python 是首字母大写的 `True`（JS 是小写 `true`）。
+
 关键点：
 
 - `=` 是**赋值**（把右边的值放到左边的名字里），不是数学里的"相等"；
@@ -50,6 +52,8 @@ AVATAR_UPLOAD_MAX = 32 * 1024 * 1024   # 头像上传上限：32MB
 
 这行在 `config.py` 第 11 行。为什么全大写？这是给读代码的人一个信号：**这个值不应该被修改**。
 
+**对照 JS**：JS 里会写 `const AVATAR_UPLOAD_MAX = 32 * 1024 * 1024`，靠 `const` 关键字强制不可改。Python 没有 `const`，而是靠**全大写命名**这个约定来提示"这是常量"——是约定，不是强制（技术上你仍能改它，但没人会这么做）。
+
 注意 `32 * 1024 * 1024` 是一个表达式，Python 会先算出结果 `33554432`，再存进变量。所以它等价于直接写 `33554432`，但前者更清楚地表达"32MB"。
 
 ---
@@ -72,10 +76,12 @@ from pathlib import Path            # 从 pathlib 模块里只取 Path
 
 两种写法要分清：
 
-| 写法 | 含义 | 使用方式 |
-| --- | --- | --- |
-| `import os` | 导入整个模块 | `os.getenv(...)` |
-| `from pathlib import Path` | 只导入模块里的一个东西 | 直接写 `Path(...)` |
+| 写法 | 含义 | 使用方式 | JS 对照 |
+| --- | --- | --- | --- |
+| `import os` | 导入整个模块 | `os.getenv(...)` | `import * as os from 'os'` |
+| `from pathlib import Path` | 只导入一个东西 | 直接写 `Path(...)` | `import { Path } from 'pathlib'` |
+
+**对照 JS**：`import os` 相当于 `import * as os from 'os'`（整个命名空间），`from pathlib import Path` 相当于 `import { Path } from 'pathlib'`（具名导入）。用的时候，前者要带模块名 `os.getenv(...)`，后者直接写 `Path(...)`——和 JS 的命名空间导入 / 具名导入完全一致。
 
 `import` 的来源有三类：
 
@@ -88,6 +94,8 @@ from pathlib import Path            # 从 pathlib 模块里只取 Path
 ```python
 os.getenv("STUDIO_PORT", "29400")   # 读 STUDIO_PORT，没有就用 "29400"
 ```
+
+**对照 JS**：`os.getenv("STUDIO_PORT", "29400")` ≈ `process.env.STUDIO_PORT ?? '29400'`——第一个参数是变量名，第二个是"读不到时的默认值"。你在前端读环境变量的思路可以直接迁移过来。
 
 ---
 
@@ -118,6 +126,8 @@ from ..config import Settings
 - `..` 表示"上一级目录"（从 `api/` 回到 `studio/`）；
 - `.` 表示"当前目录"；
 - 所以这句的意思是：**从上一级的 `config.py` 里导入 `Settings` 这个类**。
+
+**对照 JS**：`from ..config import Settings` 就是 `import { Settings } from '../config'`——`..` 对应 `../`（上一级），`.` 对应 `./`（当前级）。前端写相对路径导入的直觉可以直接用过来。
 
 对比第 1 课 `__main__.py` 里的 `from .api.app import main`：
 

@@ -66,6 +66,26 @@ class Session:
 4. `self.xxx = ...` 是在给对象设置属性；
 5. `__init__` 不写 `return`。
 
+**对照 JS**：`class Session:` 就是 JS 的 `class Session {}`；`__init__` 就是 `constructor`；`self` 就是 `this`。创建对象 Python 写 `Session(...)`，JS 写 `new Session(...)`——Python 没有 `new` 关键字。
+
+```javascript
+// JS
+class Session {
+  constructor(id) { this.id = id }
+}
+const s = new Session("a")
+```
+
+```python
+# Python
+class Session:
+    def __init__(self, sid):
+        self.id = sid
+s = Session("a")
+```
+
+两页代码逐行对应：`constructor` → `__init__`，`this` → `self`，去掉 `new`。
+
 创建对象：
 
 ```python
@@ -81,6 +101,8 @@ session = Session(connection, providers, settings, auto=True)
 `self` 是理解面向对象最关键的概念。它是**对象自身的引用**。
 
 当你调用 `session.close()` 时，Python 内部其实等价于 `Session.close(session)`——把对象自己作为第一个参数传进去。`self` 就是这个参数。
+
+**对照 JS**：`self` 对应的就是 JS 的 `this`。唯一区别是 JS 的 `this` 是**隐式**的（方法里直接写 `this.id`），Python 要求把 `self` **显式**写成方法的第一个参数（`def close(self): self.id`）。可以这样记：Python 只是把 JS 藏起来的 `this` 明明白白写在参数表里，本质完全相同。
 
 看 `Session` 里的属性赋值：
 
@@ -114,6 +136,8 @@ self.connection = connection    # 把传进来的 connection 存成属性
 - `busy` 是一个**属性方法**（`@property`），用 `session.busy` 访问，不用加括号；
 - `attach` 是普通方法，用 `session.attach(track)` 调用；
 - 方法内部通过 `self.xxx` 读写对象的属性。
+
+**对照 JS**：`@property` 就是 JS class 里的 getter——`get busy() { ... }`。两者都是"用起来像属性、内部其实是方法"：`session.busy`（Python）对应 `session.busy`（JS），都不加括号。
 
 `@property` 是装饰器（第 8 课详讲），这里先理解为"把方法伪装成属性"。
 

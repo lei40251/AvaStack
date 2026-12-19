@@ -56,6 +56,8 @@ origin: str = ""         # origin 应该是字符串
 rtc_diagnostics: bool = False   # 应该是布尔值
 ```
 
+**对照 JS**：如果你用过 TypeScript，`port: int = 29400` 对应 `let port: number = 29400`——非常相似。但有个关键区别：TS 在编译期会检查类型（写错会报错），而 Python 的类型注解**运行时完全不检查**。它更像 comment 级别的提示，给人和工具（如 IDE、类型检查器）看。
+
 重点：**类型注解是给人和工具看的提示，Python 运行时不会强制检查**。写 `port: int = "abc"` 也不会报错——它不像 Java 那样是硬约束。
 
 它的价值在于：
@@ -101,6 +103,8 @@ tts_speaker: str = "中文女"
 
 只有两个值：`True` 和 `False`（注意首字母大写）。
 
+**对照 JS**：JS 是 `true`/`false`（小写），Python 是 `True`/`False`（大写）。这是最容易写错的地方——前端手写 Python 时几乎必然会把 `True` 写成 `true` 导致报错。
+
 ```python
 rtc_diagnostics: bool = False
 browser_ice_relay_only: bool = False
@@ -142,6 +146,8 @@ PosixPath('/data/trace')
 1. **`str | None`**：表示"要么是字符串，要么是 `None`"；`|` 读作"或"，这种类型叫**联合类型**。
 2. **`None`**：Python 里表示"空值/没有值"，是一个特殊的值。
 
+**对照 JS**：`None` ≈ JS 的 `null`（表示"没有值"）；`str | None` ≈ TypeScript 的 `string | null`。`|` 这个"或"的写法在 TS 里你已经很熟了，Python 3.10+ 借用了同样的语法。注意 Python 没有 `undefined` 这种东西，只有 `None`。
+
 为什么要允许 `None`？看 `config.py` 第 43 行的注释：
 
 > 服务端 TURN 覆盖值：`None` 复用浏览器地址，空字符串禁用
@@ -170,6 +176,8 @@ PosixPath('/data/trace')
 | --- | --- | --- |
 | **不可变（immutable）** | 创建后内容不能改 | `int`、`str`、`bool`、`None`、`Path` |
 | **可变（mutable）** | 创建后内容可以改 | `list`（列表）、`dict`（字典）、`set`（集合） |
+
+**对照 JS**：JS 里 `const` 只保证"变量指向不变"，对象内容照样能改（`const obj = {}; obj.x = 1` 是允许的）。Python 的不可变是**值本身不可变**——`s = "abc"` 后 `s[0] = "x"` 直接报错，和 JS 的 `const` 语义不同。不过 Python 的可变/不可变分类（list/dict 可变，str/int 不可变）和 JS 的对象/基本类型划分思路很像。
 
 体验一下区别：
 
@@ -208,6 +216,8 @@ s.port = 30000        # 允许
 # frozen=True：改不了
 s.port = 30000        # 抛出 FrozenInstanceError
 ```
+
+**对照 JS**：`frozen=True` 相当于 `Object.freeze(settings)`——创建后不能改属性。项目里用它是为了防止共享配置被误改。
 
 为什么配置要"冻结"？因为 `Settings` 对象被所有会话和服务共享（第 2 课注释里写了"配置对象供会话与服务适配器共用"）。如果任何一个会话能改配置，就会影响所有会话，引发难以排查的问题。
 

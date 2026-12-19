@@ -36,6 +36,8 @@ func = decorator(func)
 
 也就是说，**装饰器是一个接收函数、返回新函数的函数**。`@` 只是把"函数 = 装饰(函数)"这个写法变简洁了。
 
+**对照 JS**：JS 没有装饰器语法糖（虽有提案），但"接收函数、返回新函数"的模式你天天在写——就是**高阶函数 / HOC**。Python 的 `@log_call` 等价于 JS 手写 `const add = logCall((a,b) => a+b)`，`@` 只是把这句赋值变成写在函数上方的语法糖。
+
 ### 一个直观例子
 
 ```python
@@ -58,6 +60,8 @@ def add(a, b):
 ```
 
 `@log_call` 把 `add` 包了一层，调用前后自动打印日志，而 `add` 本身的代码没变。这就是装饰器的价值：**不改原函数，增强它的行为**（日志、鉴权、缓存、计时等）。
+
+**对照 JS**：上面的 `log_call` 就是 JS 里常见的高阶函数——`function logCall(fn) { return (...args) => { console.log('before'); return fn(...args) } }`。React 里的 HOC、Express 的中间件包装都是这个思路。`*args, **kwargs` 对应 JS 的 `...args`，都是"通吃所有参数"。
 
 要点：
 
@@ -97,7 +101,11 @@ class Settings:
     origin: str
 ```
 
-`@dataclass` 自动帮你生成 `__init__`、`__repr__`、`__eq__` 等。看 `config.py` 第 15–16 行：
+`@dataclass` 自动帮你生成 `__init__`、`__repr__`、`__eq__` 等。
+
+**对照 JS**：JS 里没有直接对应——你写对象字面量 `{port: 29400, origin: ""}` 天然就有数据，不需要生成 `__init__`。如果用 TypeScript，`interface` 或 `type` 声明字段形状，和 Python `port: int` 的类型注解思路接近。可以把 `@dataclass` 理解为"给 Python 的类补上 JS 对象字面量那种'直接写数据就行'的便利"。
+
+看 `config.py` 第 15–16 行：
 
 ```python
 @dataclass(frozen=True)
@@ -116,6 +124,8 @@ class Settings:
 ## 四、`frozen=True`：不可变数据类
 
 `@dataclass(frozen=True)` 让生成的类**不可变**——实例创建后不能改属性：
+
+**对照 JS**：等价于 `Object.freeze(obj)`——冻结后不能改属性。你在前端处理不可变数据（如 Redux state）时的思路可以直接迁移。
 
 ```python
 >>> s = Settings(port=29400, origin="")
@@ -155,6 +165,8 @@ tts_settings["moss"] = replace(
 
 `replace(settings, ...)` 就做了这件事：**复制 settings，覆盖指定的几个字段，返回新实例**。原 `settings` 不受影响。
 
+**对照 JS**：这就是你写 React 时最熟悉的展开语法——`replace(settings, tts_speaker="ZH")` ≈ `{...settings, tts_speaker: "ZH"}`。都是"复制一份、覆盖几个字段、原对象不动"。因为 `frozen=True` 不能改原对象，所以只能派生新对象，这和前端不可变更新 state 是完全一样的模式。
+
 这是"不可变配置"的标准配套操作：不改原对象，而是派生新对象。流程如下：
 
 ```
@@ -190,6 +202,8 @@ application = web.Application(middlewares=[studio.protect], ...)
 ```
 
 这样所有请求都会先过 `protect` 这一层。这体现了装饰器的另一种用途：**把函数接入框架的处理流程**。
+
+**对照 JS**：`@web.middleware` 和 Koa/Express 的中间件是同一个东西——都是"请求先过一层处理再交给 handler"。`protect` 里 `await handler(request)` 对应 Koa 的 `await next()`，`raise web.HTTPForbidden` 对应直接返回 403。你在前端写 Node 中间件（如鉴权、日志）的经验可以直接迁移到这里。
 
 ---
 

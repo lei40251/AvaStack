@@ -94,6 +94,8 @@ if __name__ == "__main__":
 | `if __name__ == "__main__":` | 判断"这个文件是不是被直接运行的" |
 | `main()` | 调用主函数，启动整个服务 |
 
+**对照 JS**：你熟悉的 Node.js 里，判断是否为主入口写 `if (require.main === module) { main() }`；Python 的 `if __name__ == "__main__": main()` 是同一件事——文件被直接运行时才执行，被 import 时不执行。运行方式 `python -m studio` 也类似 `node index.js` / `npm start`。至于 `from .api.app import main`，就是 JS 的 `import { main } from './api/app.js'`，只是 Python 用 `.` 表示当前目录。
+
 **这里藏着两个 Python 基础概念**，本课先建立印象，后面课程会展开：
 
 - **模块与导入**：`from ... import ...` 是 Python 复用代码的方式（第 02 课展开）；
