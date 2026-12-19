@@ -1,78 +1,59 @@
 # 第 10 课｜并发与任务编排
 
-> 本课目标：掌握 `asyncio.TaskGroup` 与 `create_task`，用 `Conversation.stream_reply()` 理解 Studio 如何同时跑多路流水（LLM 分句、TTS 合成、渲染、播放）。
+> 本课目标：区分协程对象、Task 与 Future，理解 Studio 并发任务的启动、等待、失败和取消。
+> 编写依据：`README.md` 第 64 行与"每课怎么上"、`COURSE-PLAN.md` 第 134–140 行与第 271–297 行（第 10–22 课必用的差异优先要求）。已熟悉的 JS 概念简要回顾，重点讲行为差异与 Python 独有机制。
 
 ---
 
 ## 一、回顾上一课
 
-第 9 课学了 `async def`、`await`、事件循环，并对照了 JS 的 async 模型——两者几乎一样。这节课往前一步：**多个协程如何同时运行、如何协同**。
+第 9 课学了 `async def`、`await`、事件循环，与 JS 的 async 模型对照过——基础概念几乎一样。这节课解决下一个问题：**多个协程如何同时运行、如何协同、失败或取消时如何收尾**。
 
-场景：用户说了一句话，Studio 要生成回复。这个过程中有四件事要并发做——LLM 边生成边分句、TTS 边合成语音、渲染器配口型画面、媒体轨把结果播出去。它们不是排队做，而是**流水线上同时跑**。
+Studio 的一轮回复要并发做四件事：LLM 生成分句、TTS 合成语音、渲染配口型、播放媒体。它们跑在 `Conversation.stream_reply()` 的一个 `TaskGroup` 里。
 
 ---
 
-## 二、create_task：把协程交给事件循环
+## 二、协程对象、Task 与 Future（简要回顾）
 
-`await some_coroutine()` 是"等它完成"。但如果你想让一个协程**在后台跑起来**，同时自己继续干别的，就用 `create_task`：
+JS 只有一个 Promise，Python 分三层，这是理解本课差异的基础：
 
-```python
-task = asyncio.create_task(some_coroutine())
-# 此刻 some_coroutine 已经在后台运行，当前函数继续往下走
-```
+| 概念 | 含义 | JS 近似对应 |
+| --- | --- | --- |
+| 协程对象 coroutine | 调用 `async def` 函数得到的对象，**不会执行** | 无直接对应（JS 调用即执行） |
+| Task | 被事件循环调度的协程，有状态、可取消 | Promise |
+| Future | 更底层的结果占位符，Task 是它的子类 | Promise（更接近） |
 
-**对照 JS**：JS 里调用一个 `async function` 会**立即开始执行**并返回一个 Promise；而 Python 里调用 `async def` 定义的函数**只是创建协程对象，不会执行**，必须 `create_task()` 或 `await` 才真正跑起来。这是 Python 与 JS 一个关键差异——**Python 协程是惰性的**。
-
-```javascript
-// JS：调用即开始执行
-const p = taskA()   // Promise 已经在跑
-```
-
-```python
-# Python：调用不执行，需显式调度
-coro = task_a()                    # 只是创建，没执行
-task = asyncio.create_task(coro)   # 现在才开始跑
-```
-
-`create_task` 返回的是 `Task` 对象，≈ JS 的 Promise：可以 `await task` 取结果，也可以 `task.cancel()` 取消（≈ JS 的 `AbortController`）。
+`asyncio.create_task(coro)` 把协程包装成 Task 并调度；`gather(a(), b())` 并发等全部完成（≈ `Promise.all`）；`wait_for(coro, n)` 加超时。这些基础对照已在第 9 课建立，本课重点看它们**行为不同的地方**。
 
 ---
 
 ## 三、TaskGroup：结构化并发
 
-裸用 `create_task` 有个问题：任务散落各处，一个失败其他的可能没人管、没人收尾。`TaskGroup` 解决这个——它把一组任务**组织成一个整体**：
+Studio 用的是 `TaskGroup` 而非裸 `create_task`：
 
 ```python
 async with asyncio.TaskGroup() as group:
     group.create_task(task_a())
     group.create_task(task_b())
     group.create_task(task_c())
-# 离开 with 时，所有任务都完成才继续
+# 离开 with 时，所有任务完成才继续
 ```
 
-两条关键性质：
-
-1. **自动等待**：离开 `async with` 块时，所有组内任务都跑完才往下走，不用逐个 `await`；
-2. **失败即取消**：任何一个任务抛异常，整个 group 的其他任务会被**自动取消**，然后异常统一抛出。
-
-**对照 JS**：`TaskGroup` ≈ `Promise.all([...])` 的加强版。
-
-```javascript
-// JS：Promise.all 并发，任一失败则整体 reject，但其他 Promise 不会被取消
-try {
-  await Promise.all([taskA(), taskB(), taskC()])
-} catch (e) { /* 其他任务可能还在后台跑 */ }
-```
+- **自动等待**：离开 `async with` 块时等所有组内任务完成；
+- **失败即取消**：任一任务抛异常，其余任务被自动取消，异常统一抛出；
+- 多个任务同时失败时抛 `ExceptionGroup`（Python 3.11+），可用 `except*` 选择性捕获：
 
 ```python
-# Python：TaskGroup 并发，任一失败则自动取消其余任务
-async with asyncio.TaskGroup() as group:
-    group.create_task(task_a())
-    group.create_task(task_b())
-    group.create_task(task_c())
+try:
+    async with asyncio.TaskGroup() as group:
+        ...
+except* ValueError as eg:
+    ...
+except* ProviderError as eg:
+    ...
 ```
 
-共同点：并发执行、全部完成才继续、任一失败整体失败。**差异**：JS 的 `Promise.all` 在一个失败时**不会主动取消**其他还在跑的 Promise（它们继续跑，只是结果被忽略）；Python 的 `TaskGroup` 会**主动取消**剩余任务——这是它叫"结构化并发"的原因，资源管理更安全。如果要"等全部结束但不要 fail-fast"，JS 用 `Promise.allSettled`，Python 可给每个任务加异常捕获。
+取消任务时抛 `asyncio.CancelledError`。**它继承自 `BaseException` 而非 `Exception`**——`except Exception` 捕获不到它，要捕获取消必须显式写 `except asyncio.CancelledError`。
 
 ---
 
@@ -107,7 +88,7 @@ async def stream_reply(self, text, trace):
         stream.stop_reply(reply)
 ```
 
-`TaskGroup` 里同时跑了 **4 个任务**，它们靠两个队列串成一条流水线：
+`TaskGroup` 里 4 个任务靠 2 个队列串成流水线：
 
 ```
 ① queue_reply_sentences   LLM 生成文本，按标点分句，放进 sentences 队列
@@ -116,90 +97,258 @@ async def stream_reply(self, text, trace):
 ④ play_to_end             从 reply 取音频+画面，交给媒体轨播放
 ```
 
-逐点理解：
+四个任务并发：LLM 生成一句、TTS 就合成一句、画面配一句、播放一句——这是"边生成边播报"低延迟的来源。`pcm.put(None)` 是哨兵值通知下游结束。`finally` 里 `stop_reply` 无论成功、失败还是取消都清理。
 
-- **四个任务并发**：不是等 LLM 全部生成完才合成，而是 LLM 生成一句、TTS 就合成一句、画面就配一句、播放就播一句——这正是"边生成边播报"低延迟的来源；
-- **`sentences` / `pcm` 队列**是任务之间的传送带，`maxsize` 限制积压量（背压，第 5 点讲）；
-- **`pcm.put(None)`** 是哨兵值，通知下游"音频到此结束"；
-- **`async with TaskGroup`** 保证四个任务要么一起成功，要么一个失败全组取消；
-- **`finally` 里 `stop_reply`** 无论成功失败都清理（第 7 课的 finally）。
+---
 
-**对照 JS**：这条流水线在 JS 里大致写成——用 `Promise.all` 并发跑几个 async 函数，中间用流或异步队列传数据：
+## 五、与 JS/TS 的关键差异
+
+> 每项并列展示 JS/TS 与 Python 代码、预期输出、触发条件与原因，并回答四问：JS 原有思维是什么？Python 会发生什么？为什么？在 Studio 中误用会造成什么后果？
+
+### 差异 1：调用 async 函数是否立即执行
+
+**JS 原有写法**：调用即执行，返回已开始运行的 Promise。
 
 ```javascript
-// JS：用流 + Promise.all 模拟流水线
-const sentences = new AsyncQueue()
-const pcm = new AsyncQueue()
-await Promise.all([
-  (async () => { for await (const s of llmStream()) sentences.push(s); sentences.close() })(),
-  (async () => { for await (const s of sentences) pcm.push(await tts(s)); pcm.close() })(),
-  (async () => { for await (const a of pcm) await play(a) })(),
-])
+const p = taskA()   // 这一行 taskA 就开始执行了
 ```
 
-Python 用 `TaskGroup` + `Queue` 把这套模式做成了标准库组件，写起来更规整、生命周期管理更安全。
-
----
-
-## 五、队列：流水线上的传送带
-
-`asyncio.Queue` 是任务之间传递数据的安全通道：
-
-- `await queue.put(item)`：放入一个元素，队列满时等待；
-- `item = await queue.get()`：取出一个元素，队列空时等待；
-- `maxsize=2` 表示最多积压 2 个，放不进去就等——这就是**背压**，防止生产太快撑爆内存。
-
-**对照 JS**：JS 没有内置 `asyncio.Queue`，但等价思路你用过——`ReadableStream`/`WritableStream` 的背压机制，或一个数组 + Promise 封装的异步队列。代码里 `await pcm.put(None)` 送结束信号，≈ JS 流里的 `controller.close()`。
-
-| 概念 | Python | JavaScript |
-| --- | --- | --- |
-| 后台跑一个任务 | `asyncio.create_task(f())` | `const p = f()`（不 await） |
-| 并发全部 | `asyncio.TaskGroup` | `Promise.all` / `Promise.allSettled` |
-| 失败处理 | 一个失败自动取消全组 | 一个 reject 整体 reject（但不取消其他） |
-| 取消 | `task.cancel()` | `AbortController.abort()` |
-| 任务间传数据 | `asyncio.Queue` | `ReadableStream` / 自建异步队列 |
-| 结束信号 | `queue.put(None)` | `controller.close()` |
-
-**一句话差异**：JS 的 `Promise.all` 是"等结果"，Python 的 `TaskGroup` 是"管生命周期"——后者在任务失败时会主动取消其余任务，更适合管理连接、流这类需要收尾的资源。
-
----
-
-## 六、动手任务
-
-在 Python 交互环境里体验 TaskGroup 并发与自动等待：
+**Python 写法与输出**：
 
 ```python
->>> import asyncio
->>> async def work(n):
-...     await asyncio.sleep(1)
-...     print(f"任务 {n} 完成")
-...     return n
->>> async def main():
-...     async with asyncio.TaskGroup() as tg:
-...         t1 = tg.create_task(work(1))
-...         t2 = tg.create_task(work(2))
-...         t3 = tg.create_task(work(3))
-...     print("全部完成:", [t1.result(), t2.result(), t3.result()])
->>> asyncio.run(main())   # 约 1 秒，三个任务并发
+coro = task_a()
+print("after call")              # 输出: after call（task_a 内部没打印）
+asyncio.create_task(coro)        # 到这才开始调度
 ```
 
-观察：三个各 1 秒的任务并发，总耗时约 1 秒（不是 3 秒），且"全部完成"在所有任务结束后才打印——这就是 TaskGroup 的自动等待。
+```
+实际输出：
+after call
+task_a 开始执行   ← 只出现在 create_task 之后
+```
 
-再打开 `conversation.py` 第 38–61 行，对着上面的流水线，逐行说清 4 个任务各做什么、两个队列怎么串起来。
+**为什么**：Python 协程对象是惰性的，必须交给事件循环调度；直接调用只构造对象。未调度的协程触发 `RuntimeWarning: coroutine was never awaited`。
+
+**Studio 误用后果**：若把 `group.create_task(self.providers.llm.queue_reply_sentences(...))` 误写成直接调用，LLM 分句根本不运行，`sentences` 队列空着，TTS 无输入，用户**听到静音、看不到字幕**，日志出现未等待协程告警。
+
+### 差异 2：Promise.all 与 TaskGroup 的失败/取消语义
+
+**JS 原有写法**：一个 reject 整体失败，但其他 Promise 继续在后台跑。
+
+```javascript
+await Promise.all([failTask(), longTask()])
+// failTask reject 后，longTask 仍在后台运行
+```
+
+**Python 写法与输出**：
+
+```python
+async with asyncio.TaskGroup() as group:
+    group.create_task(fail_task())   # 抛 ValueError
+    group.create_task(long_task())   # 被自动取消
+```
+
+```
+预期输出（long_task 内 finally 会执行）：
+long_task 收到 CancelledError
+异常：ExceptionGroup: unhandled errors (1 sub-exception)
+```
+
+**为什么**：TaskGroup 是结构化并发，任务生命周期绑定在 `async with` 块上，一个失败会取消全组再统一抛异常组。
+
+**Studio 误用后果**：若照搬 JS"失败任务不影响其他任务"的经验，会忽略清理。在 `stream_reply()` 里一个任务失败时其余三个被取消，若没有 `finally: stream.stop_reply(reply)`，渲染流与媒体轨不释放，用户**播放卡住、会话资源泄漏**。
+
+### 差异 3：CancelledError 不是 Exception
+
+**JS 原有写法**：`catch (e)` 捕获所有错误；abort 表现为普通 rejection。
+
+```javascript
+try { await p } catch (e) { /* 捕获所有 */ }
+```
+
+**Python 写法与输出**：
+
+```python
+try:
+    await cancelled_task
+except Exception:
+    print("catch Exception")            # 不会执行
+except asyncio.CancelledError:
+    print("catch CancelledError")       # 输出这一行
+```
+
+```
+实际输出：
+catch CancelledError
+```
+
+**为什么**：`asyncio.CancelledError` 继承自 `BaseException`（与 `KeyboardInterrupt`、`SystemExit` 同级），避免被宽泛的 `except Exception` 意外吞掉，保证取消能传播到任务边界。
+
+**Studio 误用后果**：若清理代码写 `except Exception` 想兜住所有失败，外部取消（用户断线、打断回复）时清理被跳过，导致**旧回复的渲染任务残留、新旧音频混播**。正确做法是在 `finally` 清理，或显式捕获 `CancelledError`。
+
+### 差异 4：多个失败的异常组与选择性捕获
+
+**JS 原有写法**：`Promise.allSettled([...])` 返回结果/原因数组，自己遍历处理。
+
+```javascript
+const results = await Promise.allSettled([a(), b()])
+results.forEach(r => { if (r.status === "rejected") handle(r.reason) })
+```
+
+**Python 写法与输出**：
+
+```python
+try:
+    async with asyncio.TaskGroup() as group:
+        group.create_task(raise_value_error())
+        group.create_task(raise_type_error())
+except* ValueError as eg:
+    print("ValueError 组:", len(eg.exceptions))
+except* TypeError as eg:
+    print("TypeError 组:", len(eg.exceptions))
+```
+
+```
+实际输出：
+ValueError 组: 1
+TypeError 组: 1
+```
+
+**为什么**：结构化并发下多个任务可同时失败，普通 `except` 无法表达"按类型分别处理一组异常"，Python 3.11 引入 `ExceptionGroup` 与 `except*` 解决。
+
+**Studio 误用后果**：`stream_reply()` 里四个任务可能同时失败（LLM 超时 + TTS 断连）。用普通 `except Exception` 只能拿到笼统异常，无法区分哪个服务失败，诊断 trace **无法定位失败阶段**，排查弱网或故障失去依据。
+
+### 差异 5：超时是否取消原任务
+
+**JS 原有写法**：`Promise.race([p, timeout(n)])` 超时后 race 返回，但原 Promise 仍在跑（除非手动 abort）。
+
+```javascript
+await Promise.race([fetchData(), timeout(5)])
+// 超时后 fetchData 仍在后台继续
+```
+
+**Python 写法与输出**：
+
+```python
+try:
+    await asyncio.wait_for(long_task(), timeout=1)
+except TimeoutError:
+    print("超时，任务已被取消")
+```
+
+```
+实际输出：
+long_task 收到 CancelledError   ← wait_for 内部取消了它
+超时，任务已被取消
+```
+
+**为什么**：`wait_for` 在超时时取消被包装的任务，避免后台残留。
+
+**Studio 误用后果**：若照搬 `Promise.race` 经验认为"超时后原任务还在跑、丢弃结果即可"，会忽略取消带来的清理。模型调用超时后任务未正确取消和清理，**HTTP 连接池连接与 TTS 缓存会累积**，影响后续会话。
 
 ---
 
-## 七、本课验收标准
+## 六、差异辨析与输出预测练习
 
-- [ ] 能说出 `create_task` 与 JS 调用异步函数的区别（Python 协程惰性，需显式调度）；
-- [ ] 能解释 `TaskGroup` 的两条性质（自动等待、失败即取消）；
-- [ ] 能对照 JS `Promise.all` 说出 TaskGroup 的异同；
-- [ ] 能画出 `stream_reply()` 里 4 任务 + 2 队列的流水线；
-- [ ] 能解释 `maxsize` 背压和 `put(None)` 哨兵；
-- [ ] 完成动手任务。
+> 按要求：先独立作答，再运行验证；发现的误区补入本课与速查表。
+
+**题目**：预测下面代码的输出，并说明原因。
+
+```python
+import asyncio
+
+async def worker(n):
+    try:
+        await asyncio.sleep(10)
+        print(f"worker {n} done")
+    except asyncio.CancelledError:
+        print(f"worker {n} cancelled")
+        raise
+    finally:
+        print(f"worker {n} finally")
+
+async def main():
+    async with asyncio.TaskGroup() as group:
+        group.create_task(worker(1))
+        group.create_task(worker(2))
+
+asyncio.run(main())
+```
+
+请在三个条件下分别作答：
+
+1. 正常等待 10 秒完成；
+2. 其中一个 worker 在第 1 秒抛 `ValueError`；
+3. 外部对任务调用 `cancel()`。
+
+作答要点：哪个任务被取消？`CancelledError` 在哪一层被捕获？`finally` 何时执行？异常组在哪传播？
+
+**先把你的答案发给我**，我再带你运行验证，并把误区补进本课和速查表。
 
 ---
 
-## 八、下一课预告
+## 七、动手任务
 
-**第 11 课｜队列与流式流水线**：深入 `asyncio.Queue` 的生产者-消费者模型，用分句 TTS 流水线讲清"边生成边合成"的背压与结束信号处理。
+用模拟 LLM、TTS、播放任务复习前 9 课知识（类、async def、队列、TaskGroup），再分别模拟正常完成、一个任务失败、外部取消，观察各任务的 `finally`：
+
+```python
+import asyncio
+
+class FakeTTS:
+    async def synthesize(self, sentences, pcm):
+        async for sentence in sentences:
+            await asyncio.sleep(0.1)
+            await pcm.put(sentence.encode())
+        await pcm.put(None)
+
+async def fake_llm(sentences, mode="ok"):
+    for s in ["第一句", "第二句"]:
+        if mode == "fail" and s == "第二句":
+            raise ValueError("LLM 失败")
+        await sentences.put(s)
+    await sentences.put(None)
+
+async def main(mode="ok"):
+    sentences = asyncio.Queue(maxsize=2)
+    pcm = asyncio.Queue(maxsize=4)
+    tts = FakeTTS()
+    try:
+        async with asyncio.TaskGroup() as group:
+            group.create_task(fake_llm(sentences, mode))
+            group.create_task(tts.synthesize(sentences, pcm))
+        print(f"[{mode}] 全部完成")
+    except* ValueError:
+        print(f"[{mode}] 捕获到 ValueError 异常组")
+    finally:
+        print(f"[{mode}] 清理：关闭流")
+
+asyncio.run(main("ok"))
+asyncio.run(main("fail"))
+```
+
+对照 `stream_reply()` 的 `finally: stream.stop_reply(reply)`，理解三种情况下资源何时释放。
+
+---
+
+## 八、本课验收标准
+
+- [ ] 能说出协程对象、Task、Future 的区别及 JS 的近似对应；
+- [ ] 能独立写出 `create_task` + `TaskGroup` 并发示例；
+- [ ] 能解释哪个任务被取消、异常组在哪里传播、资源何时释放；
+- [ ] 能复述「与 JS/TS 的关键差异」5 项及 Studio 误用后果；
+- [ ] 完成第六节差异辨析（先作答再验证）与第七节动手任务。
+
+**验收结果记录**（授课后填写）：
+
+| 项目 | 结果 | 备注 |
+| --- | --- | --- |
+| 差异辨析题作答 | 待填写 | |
+| 运行结果验证 | 待填写 | |
+| 动手任务三种情况 | 待填写 | |
+| 发现的误区（同步到速查表） | 待填写 | |
+
+---
+
+## 九、下一课预告
+
+**第 11 课｜异步生成器与流式流水线**：对照 JS 的 generator / async iterator，学习 Python 的迭代协议、生成器、`async for`、`asyncio.Queue` 与背压，深入 `stream_reply()` 的两个队列。

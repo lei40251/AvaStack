@@ -243,4 +243,11 @@ result = await asyncio.gather(task(1), task(2), task(3))
 5. **类型注解不强制**：`x: int = "a"` 不报错，只是提示（比 TS 宽松）。
 6. **字典 key 通常加引号**：`{"a": 1}`，JS 对象字面量 key 可省略引号。
 7. **`in` 的用法**：`"x" in obj` 在 Python 检查 key，JS 检查原型链属性（语义不同）。
-8. **异步几乎无缝迁移**：这部分你最熟，可以放心类比。
+8. **异步基础几乎无缝迁移**：`async/await`、事件循环、`gather`≈`Promise.all`，这部分你最熟。
+9. **（第 10 课）协程惰性**：Python 调用 `async def` 函数**不执行**，必须 `await` 或 `create_task`；JS 调用即执行。误用会让 LLM/TTS 任务根本不跑。
+10. **（第 10 课）失败即取消**：`TaskGroup` 一个任务失败会取消全组并抛 `ExceptionGroup`；JS `Promise.all` 失败后其他 Promise 仍继续跑。
+11. **（第 10 课）CancelledError 不是 Exception**：它继承 `BaseException`，`except Exception` 捕获不到，必须显式 `except asyncio.CancelledError`，否则清理被跳过。
+12. **（第 10 课）异常组选择性捕获**：多任务同时失败用 `except* ValueError` 分别处理，对应 JS 的 `Promise.allSettled` 遍历。
+13. **（第 10 课）超时取消原任务**：`wait_for(coro, n)` 超时会取消任务；JS `Promise.race` 超时后原 Promise 仍在跑。
+
+> 说明：第 8 条"异步无缝迁移"仅适用于基础语法。第 10 课起的任务调度、取消、异常语义与 JS 有实质差异，见第 9–13 条及 `lesson-10.md` 的「与 JS/TS 的关键差异」小节。
