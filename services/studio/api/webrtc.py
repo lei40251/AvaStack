@@ -156,7 +156,8 @@ class WebRTCAPI:
                     video.setCodecPreferences(preferred)
             configure_audio_senders(pc, body["sdp"], self.settings, session.id, rtc)
             # 直驱即使未开启 FEC，也能跳过填充序号并保留紧接着的原声。
-            configure_audio_receivers(pc, self.settings, rtc, reorder_opus=direct)
+            configure_audio_receivers(pc, self.settings, rtc, reorder_opus=direct,
+                                      low_latency=bool(session.direct_stream and session.direct_stream.raw_frames))
             if has_video:
                 configure_video_resilience(pc, body["sdp"], rtc)
             extended = ExtendedMedia(pc, body["sdp"], repair_options, rtc)

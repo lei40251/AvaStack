@@ -18,17 +18,7 @@ class SessionManager:
         self._leases = {}
         self._closing = {}
 
-    def create(
-        self,
-        connect,
-        providers,
-        settings,
-        *,
-        auto=False,
-        direct=False,
-        video=True,
-        lease_seconds=None,
-    ):
+    def create(self, connect, providers, settings, *, auto=False, direct=False, video=True, lease_seconds=None):
         # 检查、创建和占用名额之间不让出事件循环，满载时不创建底层连接。
         if len(self._sessions) >= self.limit:
             raise SessionLimitReached
@@ -37,9 +27,7 @@ class SessionManager:
         session = Session(connect(), providers, settings, auto=auto, direct=direct, video=video)
         self._sessions[session.id] = session
         if lease_seconds is not None:
-            self._leases[session.id] = asyncio.get_running_loop().call_later(
-                lease_seconds, self._start_close, session.id
-            )
+            self._leases[session.id] = asyncio.get_running_loop().call_later(lease_seconds, self._start_close, session.id)
         return session
 
     def get(self, identifier):

@@ -21,6 +21,7 @@ __pycache__/
 # 显式重新纳入 bin 目录，仅跟踪下面列出的命令入口
 !/bin/
 /bin/*
+!/bin/demo-lowlatency
 !/bin/studio
 !/bin/demo
 !/bin/tts-groups

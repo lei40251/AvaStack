@@ -22,20 +22,9 @@ STATIC = Path(__file__).parents[1] / "web"
 def build_tts_settings(settings):
     tts_settings = {"melo": settings}
     if settings.tts_moss_url:
-        tts_settings["moss"] = replace(
-            settings,
-            tts_url=settings.tts_moss_url,
-            tts_sample_rate=22050,
-            tts_speaker="ZH",
-        )
+        tts_settings["moss"] = replace(settings, tts_url=settings.tts_moss_url, tts_sample_rate=22050, tts_speaker="ZH")
     if settings.tts_kokoro_url:
-        tts_settings["kokoro"] = replace(
-            settings,
-            tts_url=settings.tts_kokoro_url,
-            tts_sample_rate=22050,
-            tts_speaker="ZH",
-            tts_max_audio_seconds=60,
-        )
+        tts_settings["kokoro"] = replace(settings, tts_url=settings.tts_kokoro_url, tts_sample_rate=22050, tts_speaker="ZH", tts_max_audio_seconds=60)
     return tts_settings
 
 
@@ -54,10 +43,7 @@ class StudioApp:
     async def protect(self, request, handler):
         if request.path.startswith("/api/"):
             origin = request.headers.get("Origin")
-            local = {
-                f"http://localhost:{self.settings.port}",
-                f"http://127.0.0.1:{self.settings.port}",
-            }
+            local = {f"http://localhost:{self.settings.port}", f"http://127.0.0.1:{self.settings.port}"}
             if origin and origin not in (local | {self.settings.origin}):
                 raise web.HTTPForbidden(text="Origin 不匹配")
             response = await handler(request)
@@ -128,15 +114,9 @@ class StudioApp:
     async def demo(self, _):
         return web.json_response(
             {
-                "mode_picker": bool(
-                    self.settings.demo_mode_picker
-                    and self.settings.direct_render_url
-                    and (self.settings.render_reply_streaming or self.settings.render_url)
-                ),
+                "mode_picker": bool(self.settings.demo_mode_picker and self.settings.direct_render_url and (self.settings.render_reply_streaming or self.settings.render_url)),
                 "avatar_renderer": bool(self.settings.direct_render_url),
-                "avatar_reply": bool(
-                    self.settings.direct_render_url and self.settings.render_reply_streaming
-                ),
+                "avatar_reply": bool(self.settings.direct_render_url and self.settings.render_reply_streaming),
                 "tts_engines": list(self.tts_settings),
             }
         )
@@ -161,9 +141,7 @@ def create_app(settings):
 
     avatars = AvatarAPI(settings, studio.tts_providers)
     diagnostics = DiagnosticsAPI(settings, studio.sessions, studio.capture_writers, studio.get_session)
-    webrtc = WebRTCAPI(
-        settings, studio.sessions, studio.tts_providers, studio.capture_writers, avatars, StudioTrack
-    )
+    webrtc = WebRTCAPI(settings, studio.sessions, studio.tts_providers, studio.capture_writers, avatars, StudioTrack)
     application.add_routes(
         [
             web.get("/", studio.index),

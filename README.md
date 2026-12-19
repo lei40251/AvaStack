@@ -160,3 +160,28 @@ docker compose -f compose.yaml -f compose.local-llm.yaml up -d --no-build --pull
 | [离线交付](docs/deployment.md) | 镜像、模型、离线依赖与交付验收 |
 
 接口默认值以代码与实际 Compose 组合为准。
+
+
+### 可选低延迟渲染（Intel GPU + NVIDIA GPU）
+
+在支持 Intel OpenVINO GPU 与 NVIDIA CUDA 的电脑上，可在原统一 Demo 的基础上切换渲染方式：
+
+```bash
+bash bin/demo-lowlatency up -d --no-build
+```
+
+同一台电脑恢复原渲染方式：
+
+```bash
+bash bin/demo up -d --no-build --remove-orphans
+```
+
+两种启动项共用原网页、语音识别、对话、TTS、头像库及端口。低延迟方式使用
+`DEMO_MODEL_DIR` 下的 256×256 FP16 OpenVINO 模型 `wav2lip-256-fp16.xml/.bin`
+和 CUDA 权重 `wav2lip256.pth`，并需要 `DEMO_AVATAR_SOURCE/models` 原模型代码。
+可通过 `LOW_LATENCY_OV_MODEL`、`LOW_LATENCY_CHECKPOINT`、`LOW_LATENCY_NVIDIA_IMAGE`
+更换对应配置。所需两个渲染镜像需预先准备。
+
+在网页会话头像中选择静态头像可启用双 GPU 推理、插帧、20 FPS 输出及低延迟播放。
+动态头像及整段渲染继续使用原 OpenVINO 渲染路径。两种启动方式分别适合不同电脑，
+无需复制或调整 ASR、LLM 和 TTS 配置。

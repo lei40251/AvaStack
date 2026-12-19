@@ -2,9 +2,11 @@
 
 import asyncio
 import logging
+import os
 import time
 import uuid
 from collections import deque
+from pathlib import Path
 
 from yarl import URL
 
@@ -35,13 +37,22 @@ class Session:
         self.providers = providers
         self.settings = settings
         self.direct_stream = None
+        low_latency = os.getenv("STUDIO_LOW_LATENCY_RENDER") == "1"
+        if low_latency:
+            avatar_id = URL(settings.direct_render_url).query.get("avatar", "")
+            crops = Path("/avatars") / avatar_id / "face_imgs"
+            low_latency = bool(avatar_id and crops.is_dir() and
+                               sum(path.suffix.lower() in (".jpg", ".jpeg", ".png")
+                                   for path in crops.iterdir()) == 1)
         if direct:
             delay_ms = settings.direct_video_delay_ms
             if settings.demo_mode_picker:
                 delay_ms += DEMO_DIRECT_VIDEO_OFFSET_MS
-            self.direct_stream = DirectStream(video_delay=delay_ms / 1000)
+            self.direct_stream = (DirectStream(video_delay=0, lead_slots=9, raw_frames=True)
+                                  if low_latency else DirectStream(video_delay=delay_ms / 1000))
         self.reply_stream = (
-            ReplyStream(video_delay=settings.direct_video_delay_ms / 1000)
+            ReplyStream(video_delay=0 if low_latency else settings.direct_video_delay_ms / 1000,
+                        raw_frames=low_latency)
             if video
             and not direct
             and getattr(settings, "render_reply_streaming", False)

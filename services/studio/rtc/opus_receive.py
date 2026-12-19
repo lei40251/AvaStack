@@ -297,7 +297,7 @@ def decoder_worker(loop, input_q, output_q, emit, stats, opus_fec=True):
 
 
 # 按开关和协商编码安装接收恢复，复制编码参数以免影响其他连接
-def configure_audio_receivers(pc, settings, diagnostics=None, *, reorder_opus=False):
+def configure_audio_receivers(pc, settings, diagnostics=None, *, reorder_opus=False, low_latency=False):
     pcma_plc = getattr(settings, "pcma_plc", True)
     if not settings.opus_fec and not pcma_plc and not reorder_opus:
         return
@@ -315,11 +315,12 @@ def configure_audio_receivers(pc, settings, diagnostics=None, *, reorder_opus=Fa
         for codec in transceiver._codecs:
             if settings.opus_fec and codec.mimeType.lower() == "audio/opus":
                 codec.parameters["useinbandfec"] = 1
-        _configure_receiver(transceiver.receiver, diagnostics, settings.opus_fec, pcma_plc, reorder_opus=reorder_opus)
+        _configure_receiver(transceiver.receiver, diagnostics, settings.opus_fec, pcma_plc,
+                            reorder_opus=reorder_opus, opus_prefetch=1 if low_latency and not settings.opus_fec else 4)
 
 
 # 为当前接收器替换缓冲和解码线程，保留原有注册与停止路径
-def _configure_receiver(receiver, diagnostics, opus_fec=True, pcma_plc=True, *, reorder_opus=False):
+def _configure_receiver(receiver, diagnostics, opus_fec=True, pcma_plc=True, *, reorder_opus=False, opus_prefetch=4):
     original_receive = receiver.receive
     original_stop = receiver._RTCRtpReceiver__stop_decoder
     emit = diagnostics.event if diagnostics else (lambda *args, **kwargs: None)
@@ -336,7 +337,7 @@ def _configure_receiver(receiver, diagnostics, opus_fec=True, pcma_plc=True, *, 
         # This is the pinned receive() setup, with an instance-local buffer and worker
         for codec in parameters.codecs:
             receiver._RTCRtpReceiver__codecs[codec.payloadType] = codec
-        buffer = OpusReorderBuffer(recovery_pts)
+        buffer = OpusReorderBuffer(recovery_pts, prefetch=opus_prefetch)
         stats = {}
         receiver._audio_recovery_buffer = buffer
         receiver._audio_recovery_stats = stats

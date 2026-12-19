@@ -6,7 +6,8 @@ from collections import OrderedDict
 from dataclasses import dataclass, field
 
 from aiohttp import ClientWSTimeout, WSMsgType
-from av import CodecContext, Packet
+from av import CodecContext, Packet, VideoFrame
+from yarl import URL
 
 from .protocol import (
     MAX_MESSAGE_BYTES,
@@ -43,6 +44,8 @@ class DirectStream:
     live_input_pairs: int = 0
     state: str = "waiting"
     video_delay: float = 0
+    lead_slots: int = DIRECT_LEAD_SLOTS
+    raw_frames: bool = False
 
     def publish_audio(self, pcm):
         now = asyncio.get_running_loop().time()
@@ -54,7 +57,7 @@ class DirectStream:
             self.pairs.popitem(last=False)
         if len(self.pairs) >= MAX_DIRECT_PAIRS:
             return None
-        slot = self.next_slot if self.next_slot > current else current + DIRECT_LEAD_SLOTS
+        slot = self.next_slot if self.next_slot > current else current + self.lead_slots
         self.pairs[slot] = (pcm, None)
         self.next_slot = slot + 1
         return slot
@@ -125,6 +128,8 @@ class DirectStream:
             self.dropped += 1
 
     async def exchange(self, http, url, audio):
+        if self.raw_frames:
+            url = URL(url).update_query(raw="1")
         pending = asyncio.Queue(maxsize=self.pending_limit)
         decoder = CodecContext.create("mjpeg", "r")
         decoder.thread_count = 1
@@ -154,10 +159,15 @@ class DirectStream:
                     prefix = sequence + pcm
                     if not message.data.startswith(prefix) or len(message.data) == len(prefix):
                         raise ValueError("Renderer audio or sequence mismatch")
-                    pictures = await asyncio.to_thread(decoder.decode, Packet(message.data[len(prefix):]))
-                    if len(pictures) != 1:
-                        raise ValueError("Renderer must return one video frame per audio pair")
-                    await self.accept(pcm, pictures[0], reply, ending, slot)
+                    payload = message.data[len(prefix):]
+                    if self.raw_frames and payload.startswith(b"YUV1"):
+                        picture = unpack_low_latency_frame(payload[4:])
+                    else:
+                        pictures = await asyncio.to_thread(decoder.decode, Packet(payload))
+                        if len(pictures) != 1:
+                            raise ValueError("Renderer must return one video frame per audio pair")
+                        picture = pictures[0]
+                    await self.accept(pcm, picture, reply, ending, slot)
                     index += 1
 
             tasks = [asyncio.create_task(send()), asyncio.create_task(receive())]
@@ -170,3 +180,23 @@ class DirectStream:
                 for task in tasks:
                     task.cancel()
                 await asyncio.gather(*tasks, return_exceptions=True)
+
+
+def unpack_low_latency_frame(payload):
+    width, height = 360, 640
+    if len(payload) != width * height * 3 // 2:
+        raise ValueError("Invalid raw Renderer frame")
+    frame = VideoFrame(width, height, "yuv420p")
+    offset = 0
+    for plane in frame.planes:
+        row_bytes = plane.width
+        size = row_bytes * plane.height
+        source = payload[offset:offset + size]
+        if plane.line_size != row_bytes:
+            padded = bytearray(plane.buffer_size)
+            for row in range(plane.height):
+                padded[row * plane.line_size:row * plane.line_size + row_bytes] = source[row * row_bytes:(row + 1) * row_bytes]
+            source = padded
+        plane.update(source)
+        offset += size
+    return frame
