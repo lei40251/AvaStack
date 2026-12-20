@@ -104,7 +104,7 @@ async def verify(base, *, loopback=False, loopback_gain=0.25, tts_engine=None, c
         try:
             await pc.setLocalDescription(await pc.createOffer())
             offer = pc.localDescription
-            body = {"type": offer.type, "sdp": offer.sdp, "auto": True}
+            body = {"type": offer.type, "sdp": offer.sdp}
             if tts_engine is not None:
                 body["tts_engine"] = tts_engine
             async with http.post("/api/rtc", json=body) as response:
@@ -194,7 +194,7 @@ async def main(args):
     with TemporaryDirectory() as directory:
         async with TestServer(app) as backend:
             settings = replace(Settings.load(), direct_render_url=str(backend.make_url("/stream")),
-                               render_reply_streaming=True, asr_session_streaming=True, data_dir=Path(directory))
+                               render_reply_streaming=True, data_dir=Path(directory))
             async with TestServer(create_app(settings)) as studio:
                 result = await verify(studio.make_url(""), loopback=args.loopback, loopback_gain=args.loopback_gain)
                 await asyncio.wait_for(disconnected.wait(), 5)

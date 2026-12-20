@@ -23,11 +23,7 @@
 
 `POST /api/rtc` **不需要客户端传 session 参数，也不使用请求中的 session 字段**。Studio 创建 Session 时用 `uuid.uuid4().hex` 生成 `Session.id`，在成功响应的 `session` 字段返回；客户端保存该值，用于所有后续 URL 中的 `{session}`。
 
-`POST /api/sessions/{session}/start` 中的 `session` 就是上一步返回的值，放在 URL 路径里，请求体为空。它用于查找已有 WebRTC 会话；start 不会重新创建连接或生成新 session。一个 session 可以依次进行多轮对话。
-
-每次手动 start 或自动语音触发时，Studio 创建 Turn，并用另一次 `uuid.uuid4().hex` 生成轮次 ID，保存在 `turn.trace.identifier`。手动模式从 start 响应的 `turn` 获取；自动模式从 trace 响应的 `turn` 获取。下载已保存轮次时，优先使用 `saved_turn` 或 turns 列表中的 `turn`，因为当前轮次不一定已落盘。
-
-示例：rtc 返回 `{"session":"aaa...","type":"answer","sdp":"..."}` → 调用 `POST /api/sessions/aaa.../start` → 返回 `{"session":"aaa...","turn":"bbb...",...}` → 保存完成后下载 `GET /api/sessions/aaa.../turns/bbb...`。这里 aaa...、bbb... 仅为关系示意，实际必须使用完整的 32 位 ID。
+每个对话 Session 在麦克风接入时建立 FunASR 长连接，持续接收语音并自动分段。FunASR 报告新的非空分段时，Studio 创建 Turn，轮次 ID 由 `uuid.uuid4().hex` 生成，客户端通过 trace 响应获取。下载已保存轮次时优先使用 `saved_turn` 或 turns 列表中的 `turn`。
 
 #### 建立连接
 
@@ -43,7 +39,7 @@ sequenceDiagram
     C->>W: 创建PeerConnection并添加音频和下行视频
     C->>W: createOffer并setLocalDescription
     W-->>C: ICE gathering完成后的type和sdp
-    C->>S: POST /api/rtc，type/sdp/auto/连接选项
+    C->>S: POST /api/rtc，type/sdp/连接选项
     Note over S: 创建Session，生成session ID并协商Answer
     S-->>C: session / type=answer / sdp
     C->>C: 保存session，后续URL原样复用
@@ -51,8 +47,6 @@ sequenceDiagram
     W->>S: ICE/DTLS建连
     Note over W,S: connected后持续音频上行和占位媒体下行
 ```
-
-[静态 SVG 预览](diagrams/external-api-1.svg)
 
 #### 单轮录音、处理和查询（同一 session 可重复）
 
@@ -62,17 +56,9 @@ sequenceDiagram
     participant C as 业务客户端
     participant S as Studio
     participant W as 浏览器媒体
-    Note over C,S: 手动start需连接和麦克风已就绪
-    par 本轮录音与处理
-        alt auto=false
-            C->>S: POST /sessions/{session}/start
-            S-->>C: 新turn的基础快照
-            Note over S,W: 录音期间音频持续上行，ASR并行处理
-            C->>S: POST /sessions/{session}/stop
-            S-->>C: 当前快照，不代表整轮完成
-        else auto=true
-            Note over S: 有声触发新turn，静音或限制结束输入
-        end
+    par 本轮识别与处理
+        W->>S: 持续音频上行
+        Note over S: FunASR 新分段创建轮次，最终分段提交文本
         Note over S: 终稿、生成、合成及可选渲染
         S-->>W: 回复音频和视频
         S->>S: 等播放结束并保存诊断
@@ -87,8 +73,6 @@ sequenceDiagram
         S-->>C: 轮次JSON
     end
 ```
-
-[静态 SVG 预览](diagrams/external-api-2.svg)
 
 图中 `/sessions/...` 均省略公共前缀 `/api`。查询与录音/处理/播放并行；这里的循环只等待目标轮次保存，不表示客户端必须停止后台轮询。模型失败也可能保存诊断；收到 trace 404 则改查已保存列表。
 
@@ -118,7 +102,7 @@ sequenceDiagram
 [静态 SVG 预览](diagrams/external-api-3.svg)
 
 
-图中的自动与手动是两种接入方式；当前自带网页固定发送 `auto:true`，没有调用 start/stop 的手动按钮。收到 rtc HTTP 成功响应不等于媒体已 connected；start 仍可能因连接或麦克风未就绪返回 409。
+对话连接统一由 FunASR 自动分轮；原声直驱持续送音。收到 rtc HTTP 成功响应后仍需等待媒体连接就绪。旧手动录音 start/stop 路由已删除，旧客户端需改用自动对话。
 
 #### 客户端请求参数来源表
 
@@ -128,16 +112,15 @@ sequenceDiagram
 | Origin 请求头 | 浏览器按页面来源自动添加；服务端允许来源由部署配置确定 | 无需放进 JSON；自定义客户端按通用约定处理 |
 | Basic Auth 凭据 | 部署方为 Caddy 配置，用户/集成方取得对应账号密码 | 代理入口的 HTTP 认证，不是 session |
 | rtc.type / rtc.sdp | 浏览器 createOffer、setLocalDescription 后，等待 ICE gathering，再读取 peer.localDescription | JSON 请求体；不能复制文档占位 SDP |
-| rtc.auto | 集成方选择录音模式；自带网页固定 true | 创建会话时提交，后续 start 不接受 auto |
+| rtc.auto | 旧客户端兼容字段；自带网页省略 | 对话会话接受 true 或省略，false 返回 400 |
 | uplink_loss.mode / target | 自带网页弱网模式、目标下拉选项；自定义客户端自行配置 | 仅创建连接时提交 |
 | uplink_loss.percent / burst_length | 自带网页表单值经 Number 转换；自定义客户端传整数 | 省略时后端补默认值 |
 | uplink_loss.seed | 自定义客户端可指定整数；自带网页未提交 | 后端补 20261205，影响可复现模拟 |
 | rtp_repair.video_fec | 自带网页 RTP 纠错选项 repairMode | 自定义客户端可独立配置三个字段 |
 | rtp_repair.audio_red / twcc | 自带网页按 repairMode !== "off" 计算布尔值 | 省略时后端各补 true；不是从 ICE 返回 |
-| start/stop/trace/DELETE 路径 session | rtc 成功响应的 session | 原样放进 URL；同一连接多轮共用 |
+| trace/DELETE 路径 session | rtc 成功响应的 session | 原样放进 URL；同一连接多轮共用 |
 | turns/capture/capture.zip 路径 session | 当前或历史 rtc 响应中保存的 session | 断开前保存到业务状态；自带网页也记入 localStorage |
-| 轮次下载路径 turn | start/trace 的 turn，或 trace.saved_turn / turns 列表的 turn | 下载应等保存完成；不是客户端随机生成 |
-| start / stop 请求体 | 无 | 不需要再次提交 session、turn、SDP 或音频 |
+| 轮次下载路径 turn | trace 的 turn，或 trace.saved_turn / turns 列表的 turn | 下载应等保存完成；不是客户端随机生成 |
 | trace / turns / capture 查询参数 | 无 | ID 均在路径，不需要额外 query 参数 |
 
 浏览器选择的 Opus/PCMA、VP8/H264 由 setCodecPreferences 写入协商结果，最终体现于 SDP；rtc 没有单独的 audio_codec/video_codec JSON 字段。
@@ -152,10 +135,10 @@ sequenceDiagram
 | rtc.session | Session 构造时生成；作为后续 session 路径参数 |
 | rtc.type / sdp | aiortc 创建 Answer，并在 setLocalDescription 后读取本地完整 SDP；客户端应用到远端描述 |
 | 快照 session / turn | Trace 保存的 Session.id 和 Turn 创建时生成的标识 |
-| auto / busy / capture_ended / saved_turn | 分别来自 Session 的模式、处理任务状态、采集任务结束标记、最近保存成功的轮次 ID |
+| auto / busy / capture_ended / saved_turn | 分别为固定 true、处理任务状态、采集任务结束标记、最近保存成功的轮次 ID |
 | status | Turn/Session 按录音、处理、播放、完成、失败和取消流程更新 |
 | started_utc_ms | Trace 初始化时读取 time.time_ns()，换算 Unix 毫秒 |
-| events[].ms / stage / 额外字段 | Trace.mark() 记录单调时钟差、调用点的事件名与上下文数据；input.last_voice 由最后有声帧时间补入 |
+| events[].ms / stage / 额外字段 | Trace.mark() 记录单调时钟差、调用点的事件名与上下文数据 |
 | duration_ms | Trace.snapshot() 根据阶段起止事件计算差值，缺少事件就不生成对应指标 |
 | modules.*.state / elapsed_ms | Trace.snapshot() 根据起止事件、失败阶段和轮次状态推导 |
 | slowest_completed_stage | 从已完成阶段耗时中选最大项 |
@@ -165,33 +148,22 @@ sequenceDiagram
 | capture.active / pending / available / capture | HTTP 入口检查活动会话、抓包写线程和允许下载的文件计算 |
 | DELETE.closed / healthz.ready | 对应处理函数返回的固定 true；ready 不代表模型全链路已验收 |
 
-#### 手动模式最小调用片段
+#### 自动对话最小调用片段
 
-以下函数接收已用 GET /api/ice 响应创建、并挂好麦克风、下行视频和 track 播放事件的 `peer`。示例展示 ID 的实际传递；省略的 request 封装须在非 2xx 时抛错。
+以下函数接收已配置 ICE、麦克风和下行媒体轨的 peer。
 
 ```javascript
-async function connectManual(peer, waitForIceComplete, request) {
+async function connectConversation(peer, waitForIceComplete, request) {
   await peer.setLocalDescription(await peer.createOffer())
   await waitForIceComplete(peer)
   const {type, sdp} = peer.localDescription
-  const answer = await request("/api/rtc", "POST", {type, sdp, auto: false})
-  const session = answer.session
+  const answer = await request("/api/rtc", "POST", {type, sdp})
   await peer.setRemoteDescription({type: answer.type, sdp: answer.sdp})
-  return session
-}
-
-// 连接 connected 且 Studio 收到麦克风后，才开始手动录音
-async function startTurn(session, request) {
-  const snapshot = await request("/api/sessions/" + session + "/start", "POST")
-  const turn = snapshot.turn
-  return {session, turn}
-}
-
-// 用户结束讲话时调用；该 HTTP 返回不代表整轮处理完成
-async function stopTurn(session, request) {
-  return await request("/api/sessions/" + session + "/stop", "POST")
+  return answer.session
 }
 ```
+
+连接后说话并停顿，FunASR 自动分段提交。通过 GET trace 获取当前轮次并在结束时 DELETE 会话。
 
 ### 2.1 路由总表
 
@@ -203,8 +175,6 @@ async function stopTurn(session, request) {
 | GET /api/demo | 无 | mode_picker、tts_engines | 403 Origin |
 | GET /api/ice | 无 | ICE 配置，见下文 | 403 Origin |
 | POST /api/rtc | JSON Offer，见下文 | session、type、sdp | 400 参数或媒体轨不匹配；503 会话满 |
-| POST /api/sessions/{session}/start | 无请求体 | 轮次快照，不带预览 | 404 会话结束；409 未连接麦克风或上一轮忙 |
-| POST /api/sessions/{session}/stop | 无请求体 | 当前轮次快照，不带预览 | 404；409 当前没有轮次 |
 | GET /api/sessions/{session}/trace | 无 | 实时快照与会话字段 | 404 会话结束 |
 | DELETE /api/sessions/{session} | 无 | {"closed":true}；不存在也成功 | 403 Origin |
 | GET /api/sessions/{session}/turns | 无 | 最近保存的最多 30 轮摘要数组，按修改时间倒序 | 404 ID 格式不合法；无文件返回 [] |
@@ -212,7 +182,7 @@ async function stopTurn(session, request) {
 | GET /api/sessions/{session}/capture | 无 | active、pending、available、capture 布尔值 | 404 ID 格式非法 |
 | GET /api/sessions/{session}/capture.zip | 无 | application/zip 附件 studio-<session>.zip | 409 会话活动/仍在写入；404 无文件或 ID 非法 |
 
-所有 /api/* 路由均受 Origin 检查。stop 只要求 session.current_turn 存在；重复结束调用不会另建轮次。下载及列表接口读落盘文件，会话结束后仍可使用；若没有任何轮次或抓包文件，capture.available 保持 false，ZIP 返回 404；trace/start/stop 仅限活动会话。
+所有 /api/* 路由均受 Origin 检查。下载及列表接口读落盘文件，会话结束后仍可使用；若没有任何轮次或抓包文件，capture.available 保持 false，ZIP 返回 404；trace 仅限活动会话。
 
 ### 2.2 ICE 配置
 
@@ -228,7 +198,6 @@ iceServers 为数组；未配置 TURN_URL 时为空。iceTransportPolicy 仅在 
 {
   "type": "offer",
   "sdp": "<浏览器生成且包含 ICE candidates 的完整 Offer SDP>",
-  "auto": true,
   "uplink_loss": {"mode":"off","percent":10,"burst_length":2,"seed":20261205,"target":"audio"},
   "rtp_repair": {"video_fec":"auto","audio_red":true,"twcc":true}
 }
@@ -239,7 +208,7 @@ iceServers 为数组；未配置 TURN_URL 时为空。iceTransportPolicy 仅在 
 | type | string | 必填 | 必须为 offer |
 | sdp | string | 必填 | 对话可仅提供 sendrecv 音频轨，支持下行视频时增加 recvonly 视频轨。直驱或指定头像必须提供视频轨 |
 | mode | string | 否，conversation | direct 启用服务端原声直驱，要求配置 STUDIO_DIRECT_RENDER_URL |
-| auto | boolean | 否，false | 仅 JSON true 开启自动分轮；手动模式调用 start/stop |
+| auto | boolean | 否，true | 旧客户端兼容字段；对话只接受 true 或省略，false 返回 400 |
 | tts_engine | string | 否，melo | 对话会话使用的语音引擎。可用值由 `/api/demo` 的 `tts_engines` 返回；支持 `melo`、`moss`、`kokoro`。原声直驱不使用 TTS。 |
 | uplink_loss | object/null | 否，默认关闭 | 下表连接级模拟选项，未知键拒绝 |
 | rtp_repair | object/null | 否，使用默认选项 | 下表纠错选项，未知键拒绝 |
@@ -269,11 +238,11 @@ iceServers 为数组；未配置 TURN_URL 时为空。iceTransportPolicy 仅在 
 
 每个 Studio 进程默认接纳 4 个会话，可用正整数 `STUDIO_MAX_SESSIONS` 调整。协商和释放期间也占用名额。WebRTC 会话最长一小时，纯音频对话跳过渲染。信令接口等待完整 Answer；未提供单独 trickle ICE candidate 路由。客户端应等本地 ICE gathering 完成后提交 Offer，再 setRemoteDescription(answer)。媒体通过浏览器 track 事件接收；结束必须 DELETE 会话并关闭本地 PeerConnection/麦克风。
 
-调用顺序：获取 ICE → 创建音频上行与音视频下行 transceiver → gathering 完成 → POST Offer → 应用 Answer → 连接就绪 → 自动对话或 start/stop → trace 轮询 → 下载已保存轮次 → DELETE → 等 capture 可用 → 下载 ZIP。当前网页 trace 轮询间隔为 400 ms。
+调用顺序：获取 ICE → 创建音频上行与音视频下行 transceiver → gathering 完成 → POST Offer → 应用 Answer → 连接就绪 → 自动对话 → trace 轮询 → 下载已保存轮次 → DELETE → 等 capture 可用 → 下载 ZIP。当前网页 trace 轮询间隔为 400 ms。
 
 #### 服务端原声直驱
 
-`docker compose -f compose.direct.yaml up -d --build` 启动独立的 Studio 和模拟 Renderer，HTTP 入口为 `127.0.0.1:29500`。用 `POST /api/rtc` 的 `mode: "direct"` 建立会话，连接后持续收音。查询 `/api/sessions/{session}/trace` 可查看 Renderer 状态、收到的配对数、缓冲与丢弃数。用 `DELETE /api/sessions/{session}` 结束会话；直驱模式下 start、stop 均返回 409。
+`docker compose -f compose.direct.yaml up -d --build` 启动独立的 Studio 和模拟 Renderer，HTTP 入口为 `127.0.0.1:29500`。用 `POST /api/rtc` 的 `mode: "direct"` 建立会话，连接后持续收音。查询 `/api/sessions/{session}/trace` 可查看 Renderer 状态、收到的配对数、缓冲与丢弃数。用 `DELETE /api/sessions/{session}` 结束会话；旧 start、stop 路由已移除。
 
 每个会话使用一条 Renderer WebSocket 连接。Studio 每条二进制消息发送 640 字节的 16 kHz 单声道 s16le PCM（20 ms）。Renderer 每条返回消息对应两块音频，依次为从 0 开始的 4 字节大端序号、原样回传的 1280 字节 PCM 和一张 JPEG。Studio 校验序号和 PCM，将两个音频块与视频帧排到同一个 40 ms 播放时隙。模拟 Renderer 的测试画面亮度随 PCM 峰值变化。
 
@@ -291,7 +260,7 @@ iceServers 为数组；未配置 TURN_URL 时为空。iceTransportPolicy 仅在 
 
 | 字段 | 类型 | 含义 |
 | --- | --- | --- |
-| auto | boolean | 本连接自动分轮开关 |
+| auto | boolean | 对话固定为 true，兼容旧客户端 |
 | busy | boolean | 本轮处理任务仍在执行，包含录音和播放阶段 |
 | capture_ended | boolean | 麦克风接收任务是否已结束 |
 | saved_turn | string/null | 最近已落盘轮次 ID |
@@ -364,10 +333,10 @@ curl -fS "$BASE/api/sessions/$SESSION/capture.zip" -o session.zip
 
 - **功能/时机**：在获取麦克风、添加音频轨及所需的下行视频 transceiver、完成本地 Offer/ICE gathering 后调用一次
 - **请求位置**：Content-Type: application/json，Body 为第 2.3 节对象；无 session 路径参数、无 query
-- **输入来源**：type/sdp 来自 peer.localDescription；auto 来自接入方式；uplink_loss/rtp_repair 来自用户或集成配置
+- **输入来源**：type/sdp 来自 peer.localDescription；uplink_loss/rtp_repair 来自用户或集成配置
 - **参数范围**：字段表见第 2.3 节；更详细的逐字段处理、未知字段行为见 [信令字段](protocol-reference.md#1-http-信令和连接选项)
 - **副作用**：创建 RTCPeerConnection 与 Session、注册音频采集、按协商添加下行轨、安装 RTC 包装、创建一小时回收任务
-- **成功响应**：200 JSON；此时还应等待 PeerConnection connected，不能立即假设 start 一定成功
+- **成功响应**：200 JSON；此时还应等待 PeerConnection connected，会话将自动接收音频
 
 | 字段 | 类型/范围 | 由来与用途 |
 | --- | --- | --- |
@@ -376,35 +345,6 @@ curl -fS "$BASE/api/sessions/$SESSION/capture.zip" -o session.zip
 | sdp | string，当前连接完整 Answer | aiortc createAnswer 与本地 ICE 收集后读取 pc.localDescription.sdp；原样用于 setRemoteDescription |
 
 错误：400 顶层对象/type/sdp、扩展选项或缺少模式要求的媒体轨；503 已达到会话上限；请求 JSON 文本本身无法解析、非法 SDP、协商不兼容、依赖异常等不保证是 400，可能为框架 500。setLocalDescription 限 20 秒，超时会清理新会话；客户端失败后应清理本地轨和 PeerConnection，重新创建 Offer 再连接。当前无单独追加 candidate、恢复旧 session 或修改 auto 的接口。实现：`__main__.py:offer`。
-
-#### POST /api/sessions/{session}/start：在已有连接上开始一轮手动录音
-
-- **功能/时机**：用户按“开始录音”时调用；会创建 Turn 和后台处理任务，ASR 随录音并行接收
-- **请求**：路径参数如下；无 query、无需 Body，处理函数不读取 Body；不传 turn、不传 SDP、不在 HTTP 中传音频
-- **前置条件**：pc.connectionState=connected；音频采集任务存在且未结束；上一轮任务已完成
-- **模式**：创建连接时使用 auto=false 以便手动开轮。Demo 的 auto=true 长连接会话调用 start 或 stop 返回 HTTP 409。
-
-| 参数 | 位置/类型 | 必填、范围 | 含义与来源 |
-| --- | --- | --- | --- |
-| session | URL 路径/string | 必填，必须能匹配当前活动 sessions 字典中的键 | rtc 响应的 session；标识已有连接；服务端以原字符串查找，不在此路由额外正则校验 |
-
-**响应**：200 为 [基础轮次快照](trace-schema.md#1-基础轮次快照)，新 turn、status=recording；不带 auto/busy/capture_ended/saved_turn，也不带文本预览。新一轮通常仅有 input.start 事件、空 duration_ms 和各阶段 waiting，后台任务何时开始由事件循环调度决定。
-
-```http
-POST /api/sessions/0123456789abcdef0123456789abcdef/start
-```
-
-返回中的 `turn` 是本次新生成的轮次 ID；同一 session 下次 start 会生成另一个 turn。404 文本“会话已结束”；409 文本“请等待音频输入和媒体连接”或“上一轮还在处理”。409 不表示应重新创建会话，先检查当前连接、采集和 busy；避免重复 start。实现：`__main__.py:start → Session.begin → open_turn`。
-
-#### POST /api/sessions/{session}/stop：结束当前轮次的输入
-
-- **功能/时机**：用户结束讲话时调用；向音频队列投递 None，ASR 完成终稿后继续生成、合成、播放
-- **请求**：session 为 rtc 返回的活动会话 ID，URL 路径/string/必填；无 query、无需 Body；不接收指定 turn 的能力
-- **响应**：200 基础轮次快照，不含实时预览和会话附加字段；首次正常结束录音后 status=processing，但不代表 ASR/LLM/TTS 已完成
-- **重复调用**：如果已有 turn 但录音已结束，Turn.end() 不重复投递 None，返回该轮当前状态，可能 playing/complete/failed/cancelled
-- **错误**：404 会话不存在；409 文本“当前没有录音”只在 session.current_turn 为 None 时触发；实际并不要求 turn.recording 仍为 true
-- **来源/副作用**：处理函数调用当前 session.current_turn.end()，默认 reason=user；系统超时/VAD 也可能更早结束输入
-- **实现**：`__main__.py:stop → Turn.end`；完成情况继续查 trace，不应把 stop 的 HTTP 耗时当整轮耗时
 
 #### GET /api/sessions/{session}/trace：查询当前轮次处理进度和实时诊断
 
@@ -434,7 +374,7 @@ POST /api/sessions/0123456789abcdef0123456789abcdef/start
 | asr_preview / reply_preview | ModelClients 更新的识别/回复预览，末尾最多 500 字符 | 用于实时字幕；不是完整持久化转写或永久聊天记录 |
 | modules | Trace 根据各阶段 start/end/failure 事件计算 | 展示阶段等待、运行、完成或失败；LLM/TTS 可同时 running |
 | duration_ms / events / slowest_completed_stage / rtp_delta | 阶段时间、事件及 RTP 差值 | 定位等待和错误；逐字段定义与计算式见诊断字典 |
-| auto | Session.auto；当前连接建立时的模式 | 判断是否还需业务手动 start/stop |
+| auto | 固定 true | 旧客户端兼容字段 |
 | busy | job 存在且尚未 done | 包含录音、模型处理、播放、尾部等待和保存；false 不等于连接断开 |
 | capture_ended | receive 任务 finally 设置 | true 表示麦克风读取已退出，不代表回复已播放完或历史抓包已写完 |
 | saved_turn | Session.last_saved_turn，初始 null，save 成功后更新 | 用作轮次下载 ID；可能仍是上一轮，须与当前 turn 比较 |
@@ -457,7 +397,7 @@ POST /api/sessions/0123456789abcdef0123456789abcdef/start
   "events":[{"ms":0.01,"stage":"input.start"}],
   "asr_preview":"",
   "reply_preview":"",
-  "auto":false,
+  "auto":true,
   "busy":true,
   "capture_ended":false,
   "saved_turn":null
@@ -467,7 +407,7 @@ POST /api/sessions/0123456789abcdef0123456789abcdef/start
 失败时仍可能 HTTP 200，下面是响应中的关键字段摘录（其他基础字段按前文同时返回）：
 
 ```json
-{"status":"failed","events":[{"ms":8400.12,"stage":"failure","at":"asr","error":"asr_no_speech"}],"auto":false,"busy":false,"capture_ended":false,"saved_turn":"fedcba9876543210fedcba9876543210"}
+{"status":"failed","events":[{"ms":8400.12,"stage":"failure","at":"asr","error":"asr_no_speech"}],"auto":true,"busy":false,"capture_ended":false,"saved_turn":"fedcba9876543210fedcba9876543210"}
 ```
 
 该例表示本轮识别没有可用离线文本，处理任务已结束，麦克风接收任务仍在，且失败轮次的诊断已经保存；不表示HTTP查询失败或WebRTC必然断开。
@@ -546,18 +486,18 @@ POST /api/sessions/0123456789abcdef0123456789abcdef/start
 
 ### 3.0 模型请求与响应参数来源
 
-这些参数由 Studio 的 [ASR 客户端](../services/studio/providers/asr_client.py) 构造；业务客户端不需要从 start 请求提交模型参数。
+这些参数由 Studio 的 [ASR 客户端](../services/studio/providers/asr_client.py) 构造；业务客户端无需提交模型参数。
 
 | 接口/参数 | 参数来源 | 谁继续使用 |
 | --- | --- | --- |
 | ASR_URL / LLM_BASE_URL / TTS_URL / RENDER_URL | 部署方配置环境变量，经 Settings.load() 读取；Compose 可注入/覆盖 | ModelClients 构造连接地址 |
-| ASR mode / wav_format | recognize() 固定为 2pass / pcm | FunASR 选择处理模式与输入格式 |
-| ASR wav_name | 当前 Trace.identifier，即 turn ID | FunASR 标记本轮音频；不是 session ID |
-| ASR audio_fs | recognize() 固定 16000；Session 已将输入重采样到此值 | FunASR 解释 PCM |
-| ASR chunk_size / chunk_interval / itn | recognize() 固定 [5,10,5] / 10 / false | FunASR 的分块与文本处理选项 |
-| ASR is_speaking / is_end | 开始仅发送 is_speaking=true，不带 is_end；Turn.audio 消费到 None 后发送 is_speaking=false / is_end=true | 通知 FunASR 收音结束 |
-| ASR 二进制 Body | 浏览器麦克风经 WebRTC 解码、Session 重采样和 Turn.audio 队列得到 | FunASR 识别 |
-| ASR 响应 text / mode / is_final / is_end / error | FunASR 生成 | Studio 区分预览/离线段/结束/错误，拼接离线 text 作为 LLM 输入 |
+| ASR mode / wav_format | asr_start() 固定为 2pass / pcm | FunASR 选择处理模式与输入格式 |
+| ASR wav_name | Session.id | FunASR 标记会话音频 |
+| ASR audio_fs | asr_start() 固定 16000；Session 已将输入重采样到此值 | FunASR 解释 PCM |
+| ASR chunk_size / chunk_interval / itn | asr_start() 固定 [5,10,5] / 10 / false | FunASR 的分块与文本处理选项 |
+| ASR is_speaking / is_end | 开始仅发送 is_speaking=true，不带 is_end；AudioInput.asr_audio_queue 消费到 None 后发送 is_speaking=false / is_end=true | 通知 FunASR 收音结束 |
+| ASR 二进制 Body | 浏览器麦克风经 WebRTC 解码、Session 重采样和 AudioInput.asr_audio_queue 队列得到 | FunASR 识别 |
+| ASR 响应 text / index / slice_type / is_final / error | FunASR 生成 | Studio 区分预览、最终分段及会话终止，最终分段 text 作为 LLM 输入 |
 | LLM Authorization | Settings 从挂载密钥目录的 qwen_api_key 文件读取 llm_key；非空才附加 Bearer | 上游 LLM 鉴权 |
 | LLM model | Settings.llm_model，来自 LLM_MODEL | 上游选择模型 |
 | LLM stream / max_tokens | _reply_chunks() 固定 true / 120 | 上游选择 SSE 并限制输出，本地 Qwen 还会压至最多 32 |
@@ -706,4 +646,4 @@ curl --fail-with-body -F 'name=视频头像' -F 'media=@/path/to/clip.mp4' "$bas
 
 ## 5. 对接验收建议
 
-先确认健康检查、Origin/认证和 ICE，再验证真实音频经 ASR → LLM → TTS → WebRTC 回传；健康检查成功不能替代完整链路验收。覆盖手动或自动分轮、空语音、上游失败、结束后下载和主动断开。更换引擎须核对采样率/音色/长度限制，更换浏览器或升级 aiortc 须核对实际 SDP 和媒体收发。已有脚本见 [测试说明](testing.md)。
+先确认健康检查、Origin/认证和 ICE，再验证真实音频经 ASR → LLM → TTS → WebRTC 回传；健康检查成功不能替代完整链路验收。覆盖自动分轮、语音打断、空语音、上游失败、结束后下载和主动断开。更换引擎须核对采样率/音色/长度限制，更换浏览器或升级 aiortc 须核对实际 SDP 和媒体收发。已有脚本见 [测试说明](testing.md)。

@@ -1,15 +1,21 @@
-"""会话快照、轮次查询和诊断文件导出。"""
+"""会话快照、轮次查询和诊断文件导出。
 
-import asyncio
-import json
-import re
-import tempfile
-import zipfile
+功能：提供会话快照、轮次列表/导出、诊断 ZIP 下载等接口。
+上游：api/app.py（注册路由）；浏览器诊断接口请求。
+下游：无项目内导入（使用注入的 settings / sessions / capture_writers）。
+"""
 
-from aiohttp import web
+import asyncio  # 标准库 asyncio：async/await 协程与事件循环
+import json  # 标准库 json：JSON 解析与序列化
+import re  # 标准库 re：正则表达式
+import tempfile  # 标准库 tempfile：临时文件/目录
+import zipfile  # 标准库 zipfile：ZIP 打包
+
+from aiohttp import web  # 第三方 aiohttp：异步 HTTP 客户端/服务端
 
 
 class DiagnosticsAPI:
+    # 保存共享会话表、抓包写入器和会话查找函数，诊断 API 不直接创建媒体对象
     def __init__(self, settings, sessions, capture_writers, get_session):
         self.settings = settings
         self.sessions = sessions
@@ -17,6 +23,7 @@ class DiagnosticsAPI:
         self.get_session = get_session
 
     # 返回当前轮次快照与会话状态，供前端轮询处理进度
+    # 根据当前模式返回实时内存快照；直驱只有音画统计，对话包含正在进行的 Turn
     async def trace(self, request):
         session = self.get_session(request)
         if session.direct_stream is not None:
@@ -35,6 +42,7 @@ class DiagnosticsAPI:
                     "input_ready": stream.live_input_pairs >= 3,
                 }
             )
+        # 尚未开轮时返回空字典；已有轮次可通过 snapshot(live=True) 获取字幕与阶段耗时
         turn = session.current_turn
         view = turn.trace.snapshot(live=True) if turn else {}
         if session.echo is not None:
@@ -42,7 +50,7 @@ class DiagnosticsAPI:
         return web.json_response(
             {
                 **view,
-                "auto": session.auto_mode,
+                "auto": True,
                 "busy": session.busy,
                 "capture_ended": session.capture_ended,
                 "saved_turn": session.last_saved_turn,
@@ -51,6 +59,7 @@ class DiagnosticsAPI:
 
     # 已落盘的诊断在 WebRTC 会话结束后仍可下载。
     # 只接受固定长度的十六进制会话 ID，再构造诊断目录路径
+    # 校验 URL ID 字符串格式再构造日志路径，防止路径越界
     def diagnostic_directory(self, request):
         identifier = request.match_info["session"]
         if not re.fullmatch("[0-9a-f]{32}", identifier):
@@ -95,6 +104,7 @@ class DiagnosticsAPI:
         return files
 
     # 区分连接活跃、后台写入未完成和可下载状态
+    # 只有连接和写入线程都停止、且文件存在时才返回可下载状态
     async def capture_status(self, request):
         directory = self.diagnostic_directory(request)
         active = request.match_info["session"] in self.sessions
@@ -111,6 +121,7 @@ class DiagnosticsAPI:
         )
 
     # 确认会话与写入线程均已结束后，在线程中打包并分块发送诊断 ZIP
+    # 导出会话时先确认采集与后台写入已结束，避免压缩半写完的诊断文件
     async def export_session(self, request):
         directory = self.diagnostic_directory(request)
         identifier = request.match_info["session"]
@@ -123,11 +134,14 @@ class DiagnosticsAPI:
             files = self.session_files(directory)
             if not files:
                 raise web.HTTPNotFound(text="该会话暂无已保存的诊断文件")
+            # TemporaryFile 是临时文件对象，ZIP 打包不会将所有明文媒体一次性放进内存
             archive = tempfile.TemporaryFile()
             try:
+                # with 保证压缩文件关闭索引；bundle.write 按白名单指定的归档文件名写入
                 with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as bundle:
                     for path, name in files:
                         bundle.write(path, name)
+                # tell 获取压缩文件当前字节长度，再 seek(0) 回到开头准备 HTTP 下载
                 length = archive.tell()
                 archive.seek(0)
                 return archive, length
@@ -136,11 +150,13 @@ class DiagnosticsAPI:
                 raise
 
         # 请求取消时让打包线程完成，随后关闭它返回的临时文件。
+        # to_thread 将压缩工作交给线程，create_task 保留可等待引用；shield 防止请求取消时丢失文件句柄
         packing = asyncio.create_task(asyncio.to_thread(pack))
         try:
             archive, length = await asyncio.shield(packing)
         except asyncio.CancelledError:
             # 打包等待被取消时，回收后台任务随后返回的临时归档文件
+            # 取消请求后延迟注册清理函数，线程打包完成时会关闭其返回的临时文件
             def cleanup(task):
                 if not task.cancelled() and task.exception() is None:
                     task.result()[0].close()
@@ -148,6 +164,7 @@ class DiagnosticsAPI:
             packing.add_done_callback(cleanup)
             raise
         try:
+            # StreamResponse 先发送下载文件名、类型和大小，再按块写入响应正文
             response = web.StreamResponse(
                 headers={
                     "Content-Type": "application/zip",
@@ -157,9 +174,11 @@ class DiagnosticsAPI:
                 }
             )
             await response.prepare(request)
+            # 海象运算符边读取256KiB数据边判断是否已到文件末尾；读取交给线程，写入由异步 HTTP 处理
             while chunk := await asyncio.to_thread(archive.read, 256 * 1024):
                 await response.write(chunk)
             await response.write_eof()
             return response
+        # 无论下载成功或客户端中途断开，最终关闭临时 ZIP
         finally:
             archive.close()

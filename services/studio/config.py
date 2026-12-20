@@ -1,17 +1,26 @@
 # 从环境变量和只读密钥目录构造不可变运行配置
 # 启动时校验关键参数；TURN 临时凭据由共享密钥签名，配置对象供会话与服务适配器共用
-import base64
-import hashlib
-import hmac
-import os
-import time
-from dataclasses import dataclass
-from pathlib import Path
+"""Studio 运行配置：不可变 Settings 的定义与加载。
 
+功能：定义不可变运行配置 Settings，从环境变量与密钥目录加载，并在启动时校验关键参数。
+上游：api/app.py、api/avatar.py、renderer/wav2lip_renderer.py。
+下游：Python 标准库（os、pathlib、hmac 等）。
+"""
+
+import base64  # 标准库 base64：Base64 编解码
+import hashlib  # 标准库 hashlib：哈希摘要
+import hmac  # 标准库 hmac：HMAC 签名（TURN 临时凭据）
+import os  # 标准库 os：环境变量与系统接口
+import time  # 标准库 time：时间函数
+from dataclasses import dataclass  # 标准库 dataclasses：数据类
+from pathlib import Path  # 标准库 pathlib：文件路径
+
+# 32 ×1024² 字节即32MiB，限制上传图片或视频的请求体
 AVATAR_UPLOAD_MAX = 32 * 1024 * 1024
 
 
 # 不可变运行设置；字段由 load 统一解析，避免各会话自行读取环境变量
+# @dataclass 根据字段生成构造函数，frozen=True 禁止运行时直接改字段；变更配置用 replace 创建新实例
 @dataclass(frozen=True)
 class Settings:
     # HTTP 服务监听端口，同时用于本机 Origin 白名单
@@ -58,18 +67,20 @@ class Settings:
     opus_packet_loss: int = 10
     # 是否安装 PCMA 接收波形丢包隐藏
     pcma_plc: bool = True
-    # 自动模式使用会话级 FunASR 连接及分段回包
-    asr_session_streaming: bool = False
+    # 实时 Renderer WebSocket 地址及下行视频发送时间补偿，单位毫秒
     direct_render_url: str = ""
     direct_video_delay_ms: int = 55
+    # 是否展示 Demo 双模式切换，以及对话回复是否使用实时 Renderer 流水线
     demo_mode_picker: bool = False
     render_reply_streaming: bool = True
+    # 可选的两种额外语音合成服务，空字符串代表没有配置
     tts_moss_url: str = ""
     tts_kokoro_url: str = ""
     # 同一 Studio 进程接纳的会话总数，包含协商和释放中的连接。
     max_sessions: int = 4
     # 首期 SIP 静态中继，只接收指定 IPv4 对端的 UDP 呼叫。端口 0 表示关闭。
     sip_port: int = 0
+    # SIP 本地 UDP 监听地址和唯一获准对端地址；sip_srtp 控制是否启用 SDES-SRTP
     sip_bind: str = "127.0.0.1"
     sip_peer: str = "127.0.0.1"
     sip_srtp: bool = False
@@ -77,6 +88,7 @@ class Settings:
     bind_host: str = "127.0.0.1"
 
     # 读取环境变量和密钥文件，校验范围后一次性创建运行配置
+    # classmethod 的第一个参数 cls 代表 Settings 类，因此可由 load 创建并返回新的配置实例
     @classmethod
     def load(cls):
         secrets = Path(os.getenv("STUDIO_SECRETS_DIR", "/run/studio-secrets"))
@@ -86,43 +98,61 @@ class Settings:
             file = secrets / name
             return file.read_text(encoding="utf-8").strip() if file.exists() else ""
 
+        # 环境变量均是字符串，布尔开关只把精确的 1 识别为 True；rstrip 去掉末尾的 URL 斜杠
         origin = os.getenv("STUDIO_ORIGIN", "").rstrip("/")
         turn_url = os.getenv("TURN_URL", "")
+        # 没有设置时 None 表示继承浏览器的 TURN，显式空字符串表示服务端禁用 TURN
         server_turn_url = os.getenv("STUDIO_SERVER_TURN_URL")
         browser_ice_relay_only = os.getenv("STUDIO_ICE_RELAY_ONLY") == "1"
+        # 仅使用 relay 时必须配置 TURN，否则浏览器无法产生可用中继候选
         if browser_ice_relay_only and not turn_url:
             raise ValueError("STUDIO_ICE_RELAY_ONLY requires TURN_URL")
+        # 只有任何一侧使用 TURN 才需要读取共享密钥；缺少必要凭据在启动时直接失败
         needs_turn = turn_url or server_turn_url
         turn_secret = secret("turn_secret") if needs_turn else ""
         if needs_turn and not turn_secret:
+            # 说明：配置了 TURN_URL 就必须挂载 turn_secret 共享密钥
             raise ValueError("TURN_URL requires the mounted turn_secret")
+        # 提前校验加密开关和值域，避免开始处理会话后才发现配置错误
         sip_srtp = os.getenv("STUDIO_SIP_SRTP", "0")
         if sip_srtp not in ("0", "1"):
+            # 说明：STUDIO_SIP_SRTP 只能取 0 或 1
             raise ValueError("STUDIO_SIP_SRTP must be 0 or 1")
+        # 把环境字符串转换成 int 后校验范围，Python 的链式比较 0 <= x <= 32 表示同时满足两个边界
         max_sessions = int(os.getenv("STUDIO_MAX_SESSIONS", "4"))
         if max_sessions < 1:
+            # 说明：STUDIO_MAX_SESSIONS 必须是正整数
             raise ValueError("STUDIO_MAX_SESSIONS must be positive")
         cache_size = int(os.getenv("STUDIO_TTS_CACHE_SIZE", "0"))
         if not 0 <= cache_size <= 32:
+            # 说明：STUDIO_TTS_CACHE_SIZE 必须在 0 到 32 之间
             raise ValueError("STUDIO_TTS_CACHE_SIZE must be between 0 and 32")
         max_audio_seconds = int(os.getenv("STUDIO_TTS_MAX_AUDIO_SECONDS", "15"))
         if not 1 <= max_audio_seconds <= 60:
+            # 说明：STUDIO_TTS_MAX_AUDIO_SECONDS 必须在 1 到 60 之间
             raise ValueError("STUDIO_TTS_MAX_AUDIO_SECONDS must be between 1 and 60")
         opus_packet_loss = int(os.getenv("STUDIO_OPUS_PACKET_LOSS", "10"))
         if not 1 <= opus_packet_loss <= 100:
+            # 说明：STUDIO_OPUS_PACKET_LOSS 必须在 1 到 100 之间
             raise ValueError("STUDIO_OPUS_PACKET_LOSS must be between 1 and 100")
         direct_video_delay_ms = int(os.getenv("STUDIO_DIRECT_VIDEO_DELAY_MS", "55"))
         if not 0 <= direct_video_delay_ms <= 80:
+            # 说明：STUDIO_DIRECT_VIDEO_DELAY_MS 必须在 0 到 80 之间
             raise ValueError("STUDIO_DIRECT_VIDEO_DELAY_MS must be between 0 and 80")
+        # TTS 产出的 PCM 采样率必须落在当前媒体编码器支持的列表
         rate = int(os.getenv("TTS_SAMPLE_RATE", "22050"))
         if rate not in (16000, 22050, 24000, 32000, 44100, 48000):
+            # 说明：不支持的 TTS_SAMPLE_RATE 采样率
             raise ValueError("Unsupported TTS_SAMPLE_RATE")
+        # LLM 地址统一去掉末尾斜杠，后续适配器直接追加 /chat/completions
         llm_url = os.getenv(
             "LLM_BASE_URL", "https://dashscope.aliyuncs.com/compatible-mode/v1"
         ).rstrip("/")
         llm_key = secret("qwen_api_key")
+        # 使用 DashScope 云接口时必须由 Secret 提供 API 密钥，本地兼容模型允许空密钥
         if "dashscope.aliyuncs.com" in llm_url and not llm_key:
             raise ValueError("DashScope requires the mounted qwen_api_key")
+        # 将校验后的变量和剩余环境配置组装成不可变 Settings，整个应用共享
         return cls(
             bind_host=os.getenv("STUDIO_BIND_HOST", cls.bind_host),
             port=int(os.getenv("STUDIO_PORT", "29400")),
@@ -152,7 +182,6 @@ class Settings:
             opus_fec=os.getenv("STUDIO_OPUS_FEC") == "1",
             opus_packet_loss=opus_packet_loss,
             pcma_plc=os.getenv("STUDIO_PCMA_PLC", "1") == "1",
-            asr_session_streaming=os.getenv("STUDIO_ASR_SESSION_STREAMING") == "1",
             direct_render_url=os.getenv("STUDIO_DIRECT_RENDER_URL", "").strip(),
             direct_video_delay_ms=direct_video_delay_ms,
             demo_mode_picker=os.getenv("STUDIO_DEMO_MODE_PICKER") == "1",
@@ -162,16 +191,20 @@ class Settings:
             tts_kokoro_url=os.getenv("STUDIO_TTS_KOKORO_URL", "").strip().rstrip("/"),
         )
 
+    # 为浏览器或 Studio 的 ICE 连接生成 TURN 服务器列表
     # 按浏览器或服务端用途选择 TURN 地址，并签发一小时有效的临时凭据
     def ice_servers(self, session_id, *, server=False):
         # 未设置服务端地址时复用浏览器的 TURN 地址，显式空值关闭服务端 TURN。
         url = self.turn_url
         if server and self.server_turn_url is not None:
             url = self.server_turn_url
+        # 地址为空表示无需 TURN；返回空列表仍允许 ICE 使用本地候选方式建立连接
         if not url:
             return []
         # 使用 coturn 的共享密钥签发一小时有效的凭据。
+        # 用户名携带过期 Unix 秒时间戳和用途标识；TURN 服务可用同一共享密钥验证
         username = f"{int(time.time()) + 3600}:{session_id}"
+        # 用 HMAC-SHA1 签名用户名，digest 得到原始字节，再转成浏览器需要的 Base64 凭据
         signature = hmac.new(
             self.turn_secret.encode(), username.encode(), hashlib.sha1
         ).digest()

@@ -30,7 +30,7 @@ class AsrStreamTests(unittest.IsolatedAsyncioTestCase):
             await pending.wait()
 
         with TemporaryDirectory() as directory:
-            settings = SimpleNamespace(rtc_diagnostics=False, asr_session_streaming=True,
+            settings = SimpleNamespace(rtc_diagnostics=False,
                                        data_dir=Path(directory), render_url="", demo_mode_picker=True,
                                        tts_sentence_streaming=False, tts_sample_rate=22050)
             video = SimpleNamespace(frames=[object()])
@@ -41,7 +41,7 @@ class AsrStreamTests(unittest.IsolatedAsyncioTestCase):
                 tts=SimpleNamespace(synthesize=synthesize),
                 renderer=SimpleNamespace(render=AsyncMock(return_value=video)),
             )
-            session = Session(connection, providers, settings, auto=True)
+            session = Session(connection, providers, settings)
             self.addAsyncCleanup(session.close)
             audio = StudioTrack(session, "audio")
 
@@ -82,8 +82,8 @@ class AsrStreamTests(unittest.IsolatedAsyncioTestCase):
         async def unavailable(*_):
             raise RuntimeError("FunASR unavailable")
 
-        settings = SimpleNamespace(rtc_diagnostics=False, asr_session_streaming=True)
-        session = Session(None, SimpleNamespace(asr=SimpleNamespace(stream_recognize=unavailable)), settings, auto=True)
+        settings = SimpleNamespace(rtc_diagnostics=False)
+        session = Session(None, SimpleNamespace(asr=SimpleNamespace(stream_recognize=unavailable)), settings)
         with self.assertLogs("studio.session", level="WARNING"):
             session.attach(None)
             await session.asr_task

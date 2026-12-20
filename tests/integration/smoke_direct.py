@@ -145,7 +145,7 @@ async def main(base):
         try:
             await pc.setLocalDescription(await pc.createOffer())
             async with http.post(base + "/api/rtc", json={
-                "type": "offer", "sdp": pc.localDescription.sdp, "mode": "direct", "auto": True,
+                "type": "offer", "sdp": pc.localDescription.sdp, "mode": "direct",
             }) as response:
                 answer = await response.json()
             url = base + "/api/sessions/" + answer["session"]

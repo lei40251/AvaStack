@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | 浏览器 → Studio | [HTTP 入口](../services/studio/api/app.py)、[客户端](../services/studio/web/client.js) | SDP Offer、连接选项 → 会话 ID、SDP Answer |
 | aiortc → Session | [Session.attach / AudioInput.receive](../services/studio/session/audio_input.py) | 音频 MediaStreamTrack → 16 kHz mono s16le PCM |
-| Session → Turn | Turn.push/end | PCM bytes → 有界音频队列，None 表示结束 |
+| Session → Turn | Session.on_asr_segment / Turn.end | ASR 分段 → 最终文本 Future |
 | Session → ModelClients | [模型适配层](../services/studio/providers/model_clients.py) | 音频队列 → ASR 文本 → LLM 文本 → TTS PCM |
 | ModelClients → 模型服务 | WebSocket、HTTP/SSE、HTTP 表单 | 见下文服务契约及外部文档 |
 | Session → Playback → StudioTrack | [媒体模块](../services/studio/media/tracks.py) | PCM、视频帧、播放时刻 → aiortc 音视频帧 |
@@ -21,38 +21,30 @@
 
 ### 1.1 单轮处理时序
 
-下图从单轮开始收音展示 ASR 及后续三个处理分支。录音期间 ASR 已并行收音，完整连接与录音流程见 [外部调用时序](external-api.md#20-调用时序与参数来源)。
+下图展示会话级收音与 ASR，以及后续单轮处理分支。ASR 持续运行，完整连接与录音流程见 [外部调用时序](external-api.md#20-调用时序与参数来源)。
 
-#### 收音和逐轮 ASR
+#### 收音与会话级 ASR
 
-下图描述逐轮识别。自动对话启用 `STUDIO_ASR_SESSION_STREAMING` 时，`AudioInput.stream_input` 复用会话级 WebSocket，`on_asr_segment` 按分段开始、打断或提交一轮。原声直驱直接进入 `DirectStream`。
+对话会话由 AudioInput 持续发送重采样音频，FunASR 分段事件创建或打断轮次，最终文本填入 Future。原声直驱进入 DirectStream。
 
 ```mermaid
-%%{init: {"themeVariables":{"fontSize":"12px"},"sequence":{"useMaxWidth":true,"actorFontSize":12,"messageFontSize":12,"noteFontSize":12,"actorMargin":24,"width":110,"height":36,"messageMargin":22,"boxMargin":8,"noteMargin":8,"mirrorActors":true}}}%%
 sequenceDiagram
-    participant B as 浏览器
-    participant S as Session / Turn
-    participant P as ModelClients
+    participant B as WebRTC / SIP
+    participant S as Session / AudioInput
     participant A as FunASR
-    Note over S,P: open_turn 创建轮次并启动 process
-    S->>P: recognize(audio队列, trace)
-    P->>A: WS开始JSON，wav_name为turn
-    loop 录音期间并行收发
-        B->>S: WebRTC音频
-        S->>S: 重采样并push到audio队列
-        P->>A: 消费audio队列，发送PCM
-        A-->>P: 在线预览或离线段
+    participant T as Conversation
+    S->>A: WS 开始 JSON，wav_name 为 Session ID
+    loop 持续收音与识别
+        B->>S: 音频帧
+        S->>A: 重采样、回声过滤及队列发送
+        A-->>S: 新分段及预览
+        S->>T: 创建 Turn，必要时取消旧回复
+        A-->>S: slice_type=2 最终分段
+        S->>T: transcript.set_result(text)
     end
-    S->>S: stop、VAD或限制触发end
-    S->>P: audio队列尾部写入None
-    P->>A: 发完剩余PCM
-    Note over P: 此时设置8秒截止时间
-    P->>A: 结束JSON，is_speaking=false
-    A-->>P: 满足终稿判定的结果
-    P-->>S: 返回离线段拼接的text
+    S->>A: 关闭输入后发送 EOF
+    A-->>S: is_final=true
 ```
-
-[静态 SVG 预览](diagrams/module-interfaces-1.svg)
 
 #### 分句开启且未配置 Renderer
 
@@ -163,14 +155,14 @@ sequenceDiagram
 | settings | 启动入口调用 Settings.load()，读取环境变量/密钥并校验 | create_app、ModelClients、Session、RTC 策略 |
 | http / providers | HTTP 应用生命周期创建共享 aiohttp.ClientSession，再创建 ModelClients(http, settings) | 所有会话复用 ModelClients 与连接池 |
 | pc | WebRTCConnection 用服务端 ICE 配置创建 RTCPeerConnection | RTC 扩展与媒体轨注册，Session 通过 MediaConnection 获取状态和统计 |
-| Session.auto_mode | rtc 请求的 auto，仅 true 开启 | AudioInput.receive/process_input 判断录音模式 |
+| Session.direct_stream | 由会话 mode 决定 | 区分持续对话与原声直驱 |
 | Session.id | Session 构造时 uuid.uuid4().hex | SessionManager 的会话键、rtc 响应、Turn、诊断目录 |
 | track | aiortc 的 track 回调提供远端音频 MediaStreamTrack | Session.attach，再由 receive 调用 track.recv |
-| data / input_rate | data 来自 receive 重采样后 PCM；input_rate 来自原始 frame.sample_rate | Turn.push；后者用于诊断 |
-| turn / audio | Session.open_turn() 创建 Turn(self.id)；Turn 创建有界 audio 队列 | Conversation.process_turn()，再交 ModelClients.asr.recognize |
+| data | receive 重采样后的 PCM | 回声过滤后进入 AudioInput.asr_audio_queue |
+| turn / transcript | Session.open_turn 创建 Turn 及最终文本 Future | Conversation 等待 Future，接收最终分段文本 |
 | trace / identifier | Turn 创建 Trace(session ID, uuid.uuid4().hex) | 本轮所有 ModelClients、Playback 与诊断调用共用 |
-| end(reason) | 手动 stop 默认 user；VAD、计时器、队列压力、关闭/失败调用点提供原因字符串 | input.end 事件及录音终止流程 |
-| text | recognize() 拼接 ASR 离线段返回 | reply 或 queue_reply_sentences |
+| end(reason) | FunASR 最终分段、计时器、关闭或失败 | input.end 事件及轮次终止 |
+| text | Conversation.recognize 等待 Turn.transcript | reply 或 queue_reply_sentences |
 | sentences / sentence | stream_reply() 或 synthesize_and_play() 创建容量 2 的队列；queue_reply_sentences 从 LLM 增量切句 | synthesize_sentences 消费 sentence |
 | reply / text（合成参数） | reply() 收集完整 LLM 回复；分句模式则取 sentence | synthesize，再变为 TTS tts_text |
 | on_pcm / on_chunk | Conversation.synthesize_and_play 内定义 receive_pcm 闭包，捕获 pending、trace 和视频 | ModelClients 回调时向同一 bytearray 追加 PCM |
@@ -182,7 +174,7 @@ sequenceDiagram
 | audio_done / underrun_frames | Playback 默认创建 Event 和 0；音频轨读完后置位，缺数据时累加计数 | Session 等待结束并记录 media.end |
 | StudioTrack.kind / sample_rate | offer 处理函数分别传 audio/video；音频传 settings.tts_sample_rate | recv 计算采样节拍和输出帧 |
 | Trace.mark(stage, **fields) | 各处理调用点显式提供阶段名和上下文；mark 内计算相对时间 | snapshot 推导耗时与模块状态 |
-| Trace.snapshot(live) | trace HTTP 接口传 true；start/stop/save 使用默认 false | 决定是否附加文本预览 |
+| Trace.snapshot(live) | trace HTTP 接口传 true；save 使用默认 false | 决定是否附加文本预览 |
 | Trace.save(directory) | Session 传 settings.data_dir | 写入 directory/Session.id/Trace.identifier.json |
 | uplink_loss / repair_options | offer 从请求体取值，经 UplinkLoss.parse / RepairOptions.parse 校验补默认 | 对当前 pc 安装弱网模拟与纠错扩展 |
 | RTC 配置及 diagnostics | settings 与 Offer SDP 来自启动配置和 rtc 请求；诊断 writer 按开关创建 | 当前连接的协商、恢复、反馈和落盘 |
@@ -191,16 +183,16 @@ sequenceDiagram
 
 | 接口/参数 | 类型 | 约定 |
 | --- | --- | --- |
-| Session.attach(track) | MediaStreamTrack | 只接入音频轨，启动异步接收 |
-| track.recv() | await → av.AudioFrame | 保留原始 sample_rate 作为诊断字段，实际输入重采样为 16000 Hz |
-| Turn.push(data, input_rate) | bytes, int | data 必须为单声道 s16le PCM；input_rate 是原轨采样率 |
-| Turn.audio | asyncio.Queue | 最大 101 项；100 项音频之外保留一个 None 终止标记位置 |
-| Turn.end(reason="user") | str | 幂等结束录音，更新 processing 状态并投递 None |
-| ModelClients.asr.recognize(audio, trace) | 队列, Trace → str | 并行发送 PCM、接收 ASR；只返回拼接后的离线终稿 |
+| Session.attach(track) | MediaStreamTrack | 启动持续采集和 ASR；直驱只启动采集 |
+| AudioInput.asr_audio_queue | asyncio.Queue | 最多 100 个音频块，另预留一个 None 用于会话 EOF |
+| ASRClient.stream_recognize(audio, session_id, on_segment) | 队列、会话 ID、回调 | 会话级 WebSocket；并行发送 PCM、接收分段 |
+| Session.on_asr_segment(event) | dict | 新分段开轮或打断；最终分段完成 Future |
+| Turn.transcript | asyncio.Future | 保存一次最终识别文本 |
+| Turn.end(reason) | str | 幂等结束分段，取消计时器，未收到终稿则填入空结果 |
 
-每轮最多 480000 字节（15 秒）；同时有 15 秒墙钟录音计时器。队列积压达到 100 项时终止，原因 asr_backpressure；若 recognize 正常返回，该轮随后以 asr_input_overload 失败；若 ASR 先异常则记录其实际错误。ASR 发送累计至少 1920 字节（60 ms）后发一条二进制消息，结束前发送剩余字节。
+重采样后为 16 kHz 单声道 s16le PCM；发送累计至少 1920 字节（60 ms）后发一条二进制消息，队列结束时发完剩余字节。每轮从创建 Turn 开始限制 15 秒，并按可用的 FunASR 时间戳拒绝超过 15 秒的分段。会话级队列积压达到 100 项时结束采集及 ASR 输入。
 
-逐轮自动模式的开轮 RMS 门槛为 350，持续有声门槛为 60 ms，触发前最多回填 9 个 PCM 块。Demo 自动模式持续向 FunASR 送音。旧轮处理或播放时，新分段的首个非空识别结果会停止旧回复。新轮沿用同一分段，收到 `slice_type=2` 的最终文本后提交一次。两种模式都限制单轮时长。
+旧轮处理或播放时，新分段的首个非空识别结果会停止旧回复。收到同一分段的 slice_type=2 后提交一次最终文本。
 
 ## 3. 文本生成与 TTS 流水接口
 
@@ -222,7 +214,7 @@ Settings 的 TTS 缓存默认关闭，Compose 可覆盖；缓存键是完整文�
 
 | 方向 | 配置与请求 | 必须匹配的格式 |
 | --- | --- | --- |
-| Studio → FunASR | ASR_URL；逐轮 WebSocket 2pass，Demo 自动模式每会话一条连接 | 16000 Hz、mono、s16le；开始/结束 JSON，离线分段及终稿 JSON |
+| Studio → FunASR | ASR_URL；每会话一条 WebSocket 2pass | 16000 Hz、mono、s16le；开始/结束 JSON，离线分段及终稿 JSON |
 | Studio → LLM | LLM_BASE_URL + /chat/completions | JSON messages；stream=true；SSE choices[0].delta.content |
 | Studio → TTS | TTS_URL + /inference_sft | tts_text/spk_id 表单；裸 PCM，与 TTS_SAMPLE_RATE 一致 |
 | Studio → Renderer | RENDER_URL + /render | 整轮 audio/wav → 完整 video/mp4 |
@@ -253,7 +245,7 @@ Settings 的 TTS 缓存默认关闭，Compose 可覆盖；缓存键是完整文�
 
 ## 6. 生命周期、错误与诊断
 
-成功路径通常为 recording → processing → playing → complete，失败为 failed，取消为 cancelled。分句播放可与 LLM/TTS 重叠。`Conversation.process_turn` 的超时为 150 秒。逐轮 ASR 发送结束指令后最多等 8 秒，会话级 FunASR 在连接关闭时等待 3 秒。模型 HTTP 请求总超时为 75 秒。
+成功路径通常为 recording → processing → playing → complete，失败为 failed，取消为 cancelled。分句播放可与 LLM/TTS 重叠。`Conversation.process_turn` 的超时为 150 秒。FunASR 在连接关闭时等待 3 秒。模型 HTTP 请求总超时为 75 秒。
 
 ProviderError 携带适配器原因，例如 asr_failed、asr_closed_before_final、asr_no_speech、llm_returned_error、llm_empty_response、tts_audio_too_long、tts_invalid_pcm、tts_no_speakable_text、render_video_too_large、render_invalid_fps、render_no_frames。其他异常记录类型名；轮次错误通过 trace 的 failure 事件暴露，不转换成创建会话接口的同步错误。
 
@@ -276,8 +268,8 @@ Session.close() 幂等结束录音、取消采集/处理任务、保存诊断、
 | create_app(settings) | 入口创建 HTTP 应用 | settings:Settings，上一步实例；必须有可写 data_dir 和正确服务配置 | aiohttp Application，闭包持有 sessions/capture_writers；生命周期中创建共享 HTTP/ModelClients，退出关闭会话 |
 | ModelClients(http, settings) | 应用生命周期调用 | http:共享 aiohttp.ClientSession，total=75s；settings:同一配置实例 | ModelClients；创建按文本键的进程内 OrderedDict 缓存，所有会话共用 |
 | [SessionManager](../services/studio/session/session_manager.py).create(connect, providers, settings, *, auto, direct, video, lease_seconds) | 接入端在事件循环内创建会话 | connect 是无参连接工厂，WebRTC 租期 3600 秒 | 满载时抛 SessionLimitReached。close(id) 合并重复释放，清理完成后归还名额 |
-| Session(connection, providers, settings, *, auto=False, direct=False, video=True) | SessionManager 创建 | [MediaConnection](../services/studio/media/connection.py) 由接入端实现，ModelClients 可共享 | 独立采集、VAD、播放和轮次状态。纯音频对话跳过头像、视频渲染和视频首帧检查 |
-| Turn(session) | Session.open_turn 创建轮次 | session:str，Session.id，正常 32 位 hex；不是 Session 对象 | Turn；创建 Trace、101 容量队列、15 秒 end 定时器 |
+| Session(connection, providers, settings, *, direct=False, video=True) | SessionManager 创建 | [MediaConnection](../services/studio/media/connection.py) 由接入端实现，ModelClients 可共享 | 独立采集、VAD、播放和轮次状态。纯音频对话跳过头像、视频渲染和视频首帧检查 |
+| Turn(session) | Session.open_turn 创建轮次 | session:str，Session.id，正常 32 位 hex；不是 Session 对象 | Turn；创建 Trace、最终文本 Future、15 秒 end 定时器 |
 | Trace(session, identifier) | Turn 构造诊断 | 两个 str；前者连接 ID，后者新生成轮次 UUID | Trace；初始 recording，记录 UTC/单调起点，追加 input.start |
 
 Settings 构造器允许代码直接传字段，只有 load() 执行环境变量校验；测试中的手工实例不代表部署可接受同样的非法值。
@@ -287,38 +279,36 @@ Settings 构造器允许代码直接传字段，只有 load() 执行环境变量
 | 接口 | 功能/调用时机 | 参数定义与来源/范围 | 返回、状态和错误 |
 | --- | --- | --- | --- |
 | Session.attach(track) | aiortc track 事件到达时 | track:远端 MediaStreamTrack，HTTP 层仅对 kind=audio 调用；必须支持 await recv() | 无返回值；采集任务不存在/已结束才新建 receive Task，重置 capture_ended |
-| AudioInput.receive(session, track) | 后台消费输入轨 | track:attach 传入；recv 产 av.AudioFrame，带 sample_rate | 无返回值；重采样 mono/s16/16000，转 bytes；MediaStreamError 结束输入，ValueError/RuntimeError 标 overload；finally capture_ended=true |
-| Session.process_input(data, sample_rate) | 自动模式每个重采样块 | data:bytes，mono/s16le/16k，应为偶数字节；sample_rate:int 原轨率，只作 push 诊断 | 无返回值；RMS/VAD 达门槛 open_turn；忙且已结束录音就忽略新输入，不打断回复 |
-| Session.open_turn() | begin 或自动 VAD | 无参数；调用方应先确认可开始，方法本身不重复校验 busy | 返回新 Turn；替换 self.current_turn，创建 process_turn 任务 |
-| Session.begin() | HTTP start 调用 | 无参数；使用当前 connection/audio_capture_task/turn_task | 返回基础快照；未 connected/采集无效/上一轮忙抛 ValueError，路由转 409 |
-| Turn.push(data, input_rate) | receive 或 VAD 回填 | data:16k mono s16le bytes；input_rate:int 原轨 Hz；数据按剩余额度截断；首块记录 input.first_frame | 无返回值；已结束则忽略；100 项积压时 overload 并 end；total 达 480000 则 end(duration_limit) |
-| Turn.end(reason="user") | stop、VAD、定时器或退出 | reason:str，由调用点提供固定原因；HTTP 不能随意传 reason；枚举见诊断字典 | 无返回值；仅首次有效，取消定时器、processing、记录 input.end，put_nowait(None) |
+| AudioInput.receive(session, track) | 后台消费输入轨 | track:attach 传入；recv 产 av.AudioFrame，带 sample_rate | 无返回值；重采样 mono/s16/16000，转 bytes；MediaStreamError 结束输入，ValueError/RuntimeError 结束输入；finally capture_ended=true |
+| Session.on_asr_segment(event) | ASR 分段回调 | event 含 index、slice_type、text | 新分段创建或打断轮次，最终分段提交文本 |
+| Session.open_turn(previous=None) | 新 ASR 分段 | previous 为被替换的旧处理任务 | 返回新 Turn，创建 Conversation 任务 |
+| Turn.end(reason) | 最终分段、计时器或退出 | reason:str | 幂等取消计时器，更新状态，未收到终稿时完成空 Future |
 | Session.busy | 查询任务是否进行中 | property，无参数，读取 self.turn_task | bool；Task 未 done 为 true，不从 status 判断 |
 | WebRTCConnection.rtp_snapshot() | process 起点与 finally | 无参数，await pc.getStats() | list<dict>，仅选 type 以 rtp 结尾报告，字段原样取值；计数/单位见诊断字典 |
 | Session.close() | DELETE、连接 failed/closed、租期/应用退出 | 无参数，使用本对象资源 | 幂等；结束输入、取消/等待任务、补存诊断、通过 connection.close() 释放传输及诊断；返回 None，IO 等异常可传播 |
 
-输入队列不按“每项固定 20 ms”作保证，100 项是块数限制；maxsize=101 是为 None 留位置。自动检测持续有声/静音按重采样后的样本数换算，不能将原始 input_rate 再用于这些 PCM 的时长计算。
+会话音频队列限制 100 个 PCM 块，并预留一个 None 结束位置。
 
 ### 7.3 Conversation.process_turn()：单轮编排
 
 - **功能**：消费已创建的 turn，运行 ASR→LLM→TTS→视频准备→媒体播放，保存诊断；在录音期间就开始
-- **参数 turn**：Turn 对象，由 open_turn 创建；内部 trace/audio/overloaded 使用同一对象，不能换成轮次 ID 字符串
+- **参数 turn**：Turn 对象，由 open_turn 创建；内部 trace/transcript 使用同一对象，不能换成轮次 ID 字符串
 - **返回**：正常结束 None；业务结果通过 self.playback、Trace 及落盘 JSON 表达，不返回回复文本给 HTTP
 - **约束**：总协程超时 150 秒；sentence_streaming=settings.tts_sentence_streaming and not settings.render_url；分支实际顺序见图
 - **异常**：CancelledError 标 cancelled 后重新抛；其余异常标 failed，ProviderError 使用原原因，否则用异常类型名；异常通常被消费，不直接使后续 GET trace 变 HTTP 500
 - **finally**：清空 playback，尽力记录 RTP 最终快照，再 await trace.save(data_dir)，保存成功才设置 last_saved_turn；保存异常仍可让 Task 失败
 - **边界**：播放完成等待 max(17, audio_seconds+2) 秒，在 TTS/渲染调度路径之后进入该等待；不是全轮统一音频上限
 
-### 7.4 ModelClients.asr.recognize(audio, trace)
+### 7.4 ASRClient.stream_recognize(audio, session_id, on_segment)
 
-| 参数/返回 | 类型、来源、约束 | 含义 |
+| 参数/返回 | 类型与来源 | 含义 |
 | --- | --- | --- |
-| audio | asyncio.Queue<bytes或None>，Turn.audio | bytes 为重采样 PCM，None 表示输入已结束；不是 WebSocket 对象 |
-| trace | Trace，当前 Turn.trace | 用 identifier 作为 wav_name，写首文字和 asr_preview |
-| 返回 text | str，由离线段拼接 | 正常至少一段非空离线文本；不附标点/翻译/会话历史处理 |
-| 失败 | ProviderError / WS/JSON/Timeout 异常 | asr_failed、asr_closed_before_final、asr_no_speech 或依赖异常；精确判定见协议字典 |
+| audio | asyncio.Queue，AudioInput.asr_audio_queue | PCM 块；None 表示会话输入结束 |
+| session_id | str，Session.id | WebSocket 的 wav_name |
+| on_segment | callable(dict) | Session.on_asr_segment，处理 ASR 分段事件 |
+| 返回 | None | 正常收到关闭输入后的 is_final=true |
 
-内部 sender 和接收协程并行，finally 取消并等待 sender，防止连接退出后仍消费队列。网络配置字段、WS 的每个键及范围见 [ASR 协议](protocol-reference.md#2-funasr-websocket-2pass)。
+发送和接收由 TaskGroup 管理；异常导致会话级采集停止。详见 [ASR 协议](protocol-reference.md#2-funasr-websocket-2pass)。
 
 ### 7.5 LLM 与分句接口
 
@@ -364,7 +354,7 @@ queue_reply_sentences 的切句参数是模块常量，不从调用者传入：�
 | 接口 | 参数的含义、来源和限制 | 返回/副作用 |
 | --- | --- | --- |
 | Trace.mark(stage, **fields) | stage:str 调用点的事件名；fields 任意可 JSON 序列化上下文，当前目录见诊断字典 | None；追加 ms/stage/fields，fields 不应覆盖已有基本键造成歧义 |
-| Trace.snapshot(*, live=False) | live:bool，HTTP trace 传 true；start/stop/save 默认 false | dict，复制 events 列表并计算耗时/模块/RTP 差值；不复制所有嵌套对象，不是持久化操作 |
+| Trace.snapshot(*, live=False) | live:bool，HTTP trace 传 true；save 默认 false | dict，复制 events 列表并计算耗时/模块/RTP 差值；不复制所有嵌套对象，不是持久化操作 |
 | Trace.save(directory) | directory:Path，settings.data_dir；session/turn 来自 Trace | await None；写 directory/session/turn.json；先生成 snapshot 默认不带预览 |
 | write_atomic(target, content) | target:Path，save 拼接结果；content:str，JSON ensure_ascii=false/indent=2 | 同步 None；创建父目录，先写同名 .tmp，再 replace；在线程调用，避免读到半文件 |
 
@@ -510,7 +500,7 @@ health_fields 由服务写死/启动配置提供，不接受请求覆盖。Melo 
 
 ### 10.1 模型服务启动配置及引擎调用参数
 
-这些参数在各服务启动时读取，无法通过 rtc/start/表单临时覆盖；环境变量均先作为字符串读取，再按代码转 int/bool/Path。线程数等未显式检查上界的值，仍可能被依赖库拒绝，不解释为任意值可用。
+这些参数在各服务启动时读取，无法通过 rtc/表单临时覆盖；环境变量均先作为字符串读取，再按代码转 int/bool/Path。线程数等未显式检查上界的值，仍可能被依赖库拒绝，不解释为任意值可用。
 
 | 服务/参数 | 来源、代码默认与实际限制 | 含义/去向 |
 | --- | --- | --- |

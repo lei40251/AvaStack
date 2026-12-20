@@ -19,6 +19,7 @@ from aiortc.rtp import RtcpPacket, RtcpPsfbPacket, RtcpRrPacket, RtpPacket
 
 from studio.api.app import create_app
 from studio.config import Settings
+from studio.providers.asr_client import ASRClient
 from studio.rtc.capture import RtcDiagnostics
 
 
@@ -45,6 +46,13 @@ def packets(path):
 class RtcDiagnosticsTests(unittest.IsolatedAsyncioTestCase):
     # 为异步用例建立临时目录及资源清理钩子
     async def asyncSetUp(self):
+        async def recognize(client, audio, session_id, on_segment):
+            while await audio.get() is not None:
+                pass
+
+        asr = patch.object(ASRClient, "stream_recognize", recognize)
+        asr.start()
+        self.addCleanup(asr.stop)
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.directory = Path(os.getenv("RTC_CAPTURE_DIR", self.temp.name))
@@ -67,7 +75,7 @@ class RtcDiagnosticsTests(unittest.IsolatedAsyncioTestCase):
         pc.addTransceiver("video", direction="recvonly")
         await pc.setLocalDescription(await pc.createOffer())
         response = await client.post("/api/rtc", json={
-            "type": "offer", "sdp": pc.localDescription.sdp, "auto": False})
+            "type": "offer", "sdp": pc.localDescription.sdp})
         self.assertEqual(response.status, 200, await response.text())
         answer = await response.json()
         await pc.setRemoteDescription(RTCSessionDescription(answer["sdp"], answer["type"]))

@@ -64,7 +64,7 @@ async def main(http, trunk):
             dest = reserved.getsockname()
         settings = Settings(port=0, origin="", asr_url="", tts_url="", tts_sample_rate=22050, tts_speaker="",
                             render_url="", llm_url="", llm_model="", llm_key="", turn_url="", turn_secret="",
-                            data_dir=Path(tmp), sip_port=dest[1], asr_session_streaming=True, sip_srtp=secure)
+                            data_dir=Path(tmp), sip_port=dest[1], sip_srtp=secure)
         providers = SimpleNamespace(
             asr=SimpleNamespace(stream_recognize=recognize),
             llm=SimpleNamespace(reply=reply),

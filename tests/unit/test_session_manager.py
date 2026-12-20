@@ -28,6 +28,13 @@ class SessionManagerTests(unittest.IsolatedAsyncioTestCase):
         with patch.dict(os.environ, {"LLM_BASE_URL": "http://unused", "STUDIO_DATA_DIR": temp.name,
                                      "STUDIO_MAX_SESSIONS": "2", "TURN_URL": "", "STUDIO_ICE_RELAY_ONLY": "0"}):
             self.settings = Settings.load()
+        async def idle_recognize(client, audio, session_id, on_segment):
+            while await audio.get() is not None:
+                pass
+
+        asr = patch.object(ASRClient, "stream_recognize", idle_recognize)
+        asr.start()
+        self.addCleanup(asr.stop)
         self.manager = SessionManager(self.settings.max_sessions)
         self.addAsyncCleanup(self.manager.close_all)
 
@@ -53,8 +60,9 @@ class SessionManagerTests(unittest.IsolatedAsyncioTestCase):
         second = self.create()
         self.assertNotEqual(first.id, second.id)
         self.assertIsNot(first.audio_input.resampler, second.audio_input.resampler)
-        first.pre_roll.append(b"first")
-        self.assertFalse(second.pre_roll)
+        first.audio_input.asr_audio_queue.put_nowait(b"first")
+        self.assertTrue(second.audio_input.asr_audio_queue.empty())
+        self.assertIsNot(first.echo, second.echo)
         factory = Mock()
         with self.assertRaises(SessionLimitReached):
             self.manager.create(factory, None, self.settings)
@@ -136,10 +144,11 @@ class SessionManagerTests(unittest.IsolatedAsyncioTestCase):
         await pc.setLocalDescription(await pc.createOffer())
         offer = {"type": "offer", "sdp": pc.localDescription.sdp}
 
-        async def recognize(self, audio, trace, **kwargs):
-            while await audio.get() is not None:
-                pass
-            return "你好"
+        async def recognize(self, audio, session_id, on_segment):
+            if await audio.get() is not None:
+                on_segment({"index": 0, "slice_type": 2, "text": "你好"})
+                while await audio.get() is not None:
+                    pass
 
         async def synthesize(self, text, trace, on_pcm):
             pcm = (b"\x00\x08" * 25 + b"\x00\xf8" * 25) * 120
@@ -147,10 +156,11 @@ class SessionManagerTests(unittest.IsolatedAsyncioTestCase):
             return pcm
 
         async with TestClient(TestServer(create_app(settings))) as client:
+            self.assertEqual((await client.post("/api/rtc", json=dict(offer, auto=False))).status, 400)
             response = await client.post("/api/rtc", json=dict(offer, mode="direct"))
             self.assertEqual(response.status, 400)
             with patch.object(RendererClient, "render") as render, patch.object(RendererClient, "idle_video") as idle, \
-                    patch.object(ASRClient, "recognize", recognize), patch.object(LLMClient, "reply", return_value="你好"), \
+                    patch.object(ASRClient, "stream_recognize", recognize), patch.object(LLMClient, "reply", return_value="你好"), \
                     patch.object(TTSClient, "synthesize", synthesize):
                 response = await client.post("/api/rtc", json=offer)
                 self.assertEqual(response.status, 200, await response.text())
@@ -162,9 +172,8 @@ class SessionManagerTests(unittest.IsolatedAsyncioTestCase):
                 async with asyncio.timeout(8):
                     track = pc.getReceivers()[0].track
                     await track.recv()
-                    self.assertEqual((await client.post(base + "/start")).status, 200)
-                    await asyncio.sleep(0.12)
-                    self.assertEqual((await client.post(base + "/stop")).status, 200)
+                    self.assertEqual((await client.post(base + "/start")).status, 404)
+                    self.assertEqual((await client.post(base + "/stop")).status, 404)
                     while not any(abs(s) > 100 for s in memoryview((await track.recv()).planes[0]).cast("h")):
                         pass
                     while True:

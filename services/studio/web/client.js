@@ -436,14 +436,17 @@ async function connect(sampleMode) {
     ttsOptions.disabled = true;
     previousReports.clear();
     try {
+        // startSample 保留一个延迟启动示例录音的函数，等 WebRTC 建连成功后再调用
         let startSample;
         if (sampleMode) {
             status("正在加载示例录音");
+            // AudioContext 负责在浏览器内解码与播放音频，采样率设置为48kHz
             const context = new AudioContext({sampleRate: 48000});
             sample.context = context;
             await context.resume();
             const response = await fetch(`/samples/${sampleMode}.mp3`);
             if (!response.ok) throw new Error("无法加载示例录音");
+            // 将 MP3 的二进制数据解码成 PCM，并建立 WebRTC 可以使用的虚拟音频流
             const pcm = await context.decodeAudioData(await response.arrayBuffer());
             const destination = context.createMediaStreamDestination();
             call.inputStream = destination.stream;
@@ -453,6 +456,7 @@ async function connect(sampleMode) {
             silence.connect(destination);
             silence.start();
             let offset = 0;
+            // 普通对话示例包含三个5秒段，通过服务端轮次状态依次播放
             const multiRound = sampleMode === "conversation"
                 && Math.abs(pcm.duration - sampleRoundSeconds * sampleRoundCount) < 0.04;
             const play = (delay) => {
@@ -462,6 +466,7 @@ async function connect(sampleMode) {
                 const remaining = pcm.duration - offset;
                 // 对话 MP3 每五秒一段，段内留静音供 FunASR 提交。
                 const duration = multiRound && remaining > sampleRoundSeconds + 0.04 ? sampleRoundSeconds : remaining;
+                // 指定开始时间、录音内偏移量及播放时长；offset 是已经安排播放的秒数
                 source.start(context.currentTime + delay, offset, duration);
                 offset += duration;
                 if (offset >= pcm.duration) {
@@ -474,6 +479,7 @@ async function connect(sampleMode) {
                 play(1.5);
                 if (!multiRound) return;
                 let previousTurn;
+                // 每次页面轮询拿到最新轮次后，仅在上轮完成或失败、当前空闲时播放下一段
                 sample.nextRound = (view) => {
                     if (offset >= pcm.duration || view.busy || !view.turn || view.turn === previousTurn
                         || !["complete", "failed"].includes(view.status)) return;
@@ -482,20 +488,25 @@ async function connect(sampleMode) {
                 };
             };
         } else {
+            // 麦克风权限通常要求安全上下文，例如 HTTPS 或本机 localhost
             if (!navigator.mediaDevices?.getUserMedia) throw new Error("请使用本机地址或 HTTPS 访问麦克风");
             status("等待麦克风权限");
+            // 浏览器采集持续音频，同时请求回声消除、降噪与自动增益，由服务端 FunASR 判断句尾
             call.inputStream = await navigator.mediaDevices.getUserMedia({
                 audio: {echoCancellation: true, noiseSuppression: true, autoGainControl: true}
             });
         }
+        // 从后端取得 ICE 配置（例如 STUN/TURN），为 WebRTC 寻找可用网络路径
         const config = await request("/api/ice");
         const current = new RTCPeerConnection(config);
         const avatarMedia = isDirectMode || demo.mode_picker ? new MediaStream() : null;
         call.peer = current;
+        // 把麦克风或示例录音的音轨加入连接；视频设为 recvonly，仅接收服务端的数字人画面
         current.addTrack(call.inputStream.getAudioTracks()[0], call.inputStream);
         const videoTransceiver = current.addTransceiver("video", {direction: "recvonly"})
         const audioCodec = el("audio-codec").value
         const videoCodec = el("video-codec").value
+        // 用户指定编码时过滤浏览器能力列表，同时保留相匹配的修复能力
         if (audioCodec !== "auto") {
             current.getTransceivers().find(t => t.sender.track?.kind === "audio").setCodecPreferences(
                 RTCRtpSender.getCapabilities("audio").codecs.filter(c => c.mimeType.toLowerCase() === ("audio/" + audioCodec).toLowerCase() || (audioCodec === "opus" && c.mimeType.toLowerCase() === "audio/red")))
@@ -504,6 +515,7 @@ async function connect(sampleMode) {
             videoTransceiver.setCodecPreferences(RTCRtpReceiver.getCapabilities("video").codecs.filter(
                 c => c.mimeType === "video/" + videoCodec || ["video/rtx","video/red","video/ulpfec","video/flexfec-03"].includes(c.mimeType)))
         }
+        // 远端 track 事件交付接收到的音轨或视频轨，将它们设置到页面播放器
         current.addEventListener("track", ({track}) => {
             if (avatarMedia) {
                 avatarMedia.addTrack(track);
@@ -513,7 +525,9 @@ async function connect(sampleMode) {
             }
         });
         current.addEventListener("connectionstatechange", () => {
+            // 忽略过去连接的异步事件，防止旧连接改变当前页面状态
             if (current !== call.peer) return;
+            // 示例录音只有在 WebRTC 已连接后才启动，且最多启动一次
             if (current.connectionState === "connected" && startSample) {
                 startSample();
                 startSample = undefined;
@@ -524,31 +538,40 @@ async function connect(sampleMode) {
             refresh();
         });
         status("正在建立 WebRTC 连接");
+        // 生成 SDP Offer 并设置本地描述，其中包含本方音视频能力与传输信息
         await current.setLocalDescription(await current.createOffer());
+        // 等待 ICE 候选收集结束，采用一次性完整 SDP 交换
         await gatherIce(current);
         const {type, sdp} = current.localDescription;
+        // 上行丢包模拟参数只用于测试不同网络条件下的音频恢复效果
         const uplinkLoss = {
             mode: el("uplink-loss-mode").value,
             target: el("loss-target").value,
             percent: Number(el("uplink-loss-percent").value),
             burst_length: Number(el("uplink-loss-burst").value)
         }
+        // 按页面所选修复模式构造 RED、FEC 和 TWCC 协商选项
         const repairMode = el("rtp-repair").value
         const rtpRepair = {video_fec: repairMode, audio_red: repairMode !== "off", twcc: repairMode !== "off"}
+        // 调用核心信令接口创建 Studio 会话，同时传入原声直驱或对话模式、模型音色及头像选择
         const answer = await request("/api/rtc", "POST", {type, sdp,
-            mode: isDirectMode ? "direct" : "conversation", auto: !isDirectMode, uplink_loss: uplinkLoss, rtp_repair: rtpRepair,
+            mode: isDirectMode ? "direct" : "conversation", uplink_loss: uplinkLoss, rtp_repair: rtpRepair,
             tts_engine: ttsOptions.querySelector(":checked").value,
             avatar: avatarPanel.hidden ? "" : avatarSelect.value})
+        // 由服务器返回会话 ID，之后通过该 ID 查询诊断并在断开时回收会话
         call.sessionId = answer.session;
         remember(call.sessionId);
         showCaptureSessions()
         el("capture-sessions").value = call.sessionId
         updateCapture()
+        // 设置远端 SDP Answer 后，浏览器可以继续建立媒体传输
         await current.setRemoteDescription({type: answer.type, sdp: answer.sdp});
         el("disconnect").disabled = false;
+        // 每400毫秒轮询一次服务端轮次及浏览器 RTP 统计
         call.refreshTimer = setInterval(refresh, 400);
         await refresh();
     } catch (error) {
+        // 任何建连步骤失败都调用统一清理流程，回收已经申请的媒体资源
         await disconnect().catch(() => {});
         status(error.message);
     }

@@ -142,7 +142,7 @@ async def verify(args):
                 SimpleNamespace(opus_fec=True, opus_packet_loss=10), "production-probe",
             )
             answer = await request("/api/rtc", "POST", {
-                "type": "offer", "sdp": pc.localDescription.sdp, "auto": True,
+                "type": "offer", "sdp": pc.localDescription.sdp,
                 "uplink_loss": {"mode": "off"},
             })
             sid = answer["session"]
@@ -180,7 +180,7 @@ async def verify(args):
                 # 两条执行分支的顺序不同：分句分支先准备视频，再启动 LLM
                 streaming_branch = marks["render.end"] <= marks["llm.start"]
                 assert streaming_branch, "实际运行没有走分句流水分支"
-                assert result["duration_ms"].get("after_voice_to_audio", 0) > 0
+                assert result["duration_ms"].get("after_input_to_audio", 0) > 0
                 assert counts["nonzero_audio"] > before["nonzero_audio"]
                 assert counts["video"] > before["video"]
                 row = {
@@ -204,7 +204,7 @@ async def verify(args):
                 "model": "qwen2.5-0.5b-instruct", "weaknet": "off",
                 "opus_fec_answer": negotiated[0].parameters,
                 "wire_counts": wire, "rounds": rounds,
-                "measurement": "server input.last_voice to media.audio_first_frame, not speaker playback",
+                "measurement": "server input.end to media.audio_first_frame, not speaker playback",
             }
             args.output.parent.mkdir(parents=True, exist_ok=True)
             args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2))

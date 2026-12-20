@@ -4,7 +4,7 @@
 
 ## 1. 基础轮次快照
 
-**用途**：表示一轮输入、识别、生成、合成、渲染和播放的状态。start/stop 返回基础快照；trace 返回 live 快照再合并会话字段；下载 JSON 是保存时基础快照。它们不是完全相同的响应结构。
+**用途**：表示一轮输入、识别、生成、合成、渲染和播放的状态。trace 返回 live 快照再合并会话字段；下载 JSON 是保存时基础快照。它们不是完全相同的响应结构。
 
 | 字段 | 类型/出现条件/范围 | 含义与生成方式 |
 | --- | --- | --- |
@@ -22,7 +22,7 @@
 
 | status | 设置位置/语义 | 客户端下一步 |
 | --- | --- | --- |
-| recording | Trace 初始化；正在接收本轮输入，ASR 可已运行 | 手动模式可 stop，自动模式等待 VAD |
+| recording | Trace 初始化；正在接收本轮输入，ASR 可已运行 | 等待 FunASR 最终分段 |
 | processing | Turn.end；输入已结束，模型可能继续运行 | 继续查询；不能据此认为已有完整回复 |
 | playing | Conversation.schedule；已安排 Playback | 可能与 LLM/TTS 重叠，继续等待 busy=false |
 | complete | audio_done 后等待 150 ms、检查两种媒体首帧事件成功 | 等 saved_turn 指向本轮后下载 |
@@ -33,11 +33,11 @@ complete/failed/cancelled 不保证保存动作已经结束，保存位于 proce
 
 ## 2. 会话附加字段
 
-对话模式的 GET trace 合并下列四项，无 turn 时不含轮次快照。会话级 FunASR 启用回声抑制时，还返回 `echo_suppressed_frames`。
+对话模式的 GET trace 合并下列四项，无 turn 时不含轮次快照。对话会话还返回 `echo_suppressed_frames`。
 
 | 字段 | 类型/初始值 | 来源/意义/边界 |
 | --- | --- | --- |
-| auto | boolean，创建时设置 | rtc JSON true 才为 true；同一 session 不变 |
+| auto | boolean，固定 true | 对话自动分轮，兼容旧客户端 |
 | busy | boolean，初始 false | job is not None and not job.done()，包含录音和保存 |
 | capture_ended | boolean，初始 false | 音频 receive 任务 finally 改 true；attach 新任务时重置 false |
 | saved_turn | string/null，初始 null | 最近一次 trace.save 成功后设置；可能指上一轮，可能是 failed/cancelled 的轮次 |
@@ -79,7 +79,7 @@ complete/failed/cancelled 不保证保存动作已经结束，保存位于 proce
 | after_input_to_audio | media.audio_first_frame - input.end | 本地结束输入后到服务端首个回复音频帧 |
 | after_input_to_video | media.video_first_frame - input.end | 本地结束输入后到服务端首个回复视频帧 |
 
-计算时同名事件取最后一次记录；无相应事件就缺失该键，不以 0 或 null 占位；手动模式通常没有 input.last_voice，因此可没有 after_voice_to_audio。首音频/视频事件没有固定先后，本次实测也观察到视频先于音频；不要要求after_input_to_video必定大于after_input_to_audio。数值基于相对单调时间，不包含后续编码、网络和扬声器播放；首音频帧在极端欠载时也可能含静音。
+计算时同名事件取最后一次记录；无相应事件就缺失该键，不以 0 或 null 占位；当前长连接没有 input.last_voice，因此历史字段 after_voice_to_audio 通常缺失。首音频/视频事件没有固定先后，本次实测也观察到视频先于音频；不要要求after_input_to_video必定大于after_input_to_audio。数值基于相对单调时间，不包含后续编码、网络和扬声器播放；首音频帧在极端欠载时也可能含静音。
 
 slowest_completed_stage 的 asr_tail 使用 after_input_to_asr；它不含 media 候选，也不表示已找到因果瓶颈。不要将重叠阶段耗时相加作为总延迟。
 
@@ -90,21 +90,21 @@ slowest_completed_stage 的 asr_tail 使用 after_input_to_asr；它不含 media
 | 字段 | 类型/范围 | 来源与含义 |
 | --- | --- | --- |
 | stage | string，调用点写入 | 下表事件名；这是事件名称，不只限五个模型阶段 |
-| ms | number，毫秒，两位小数 | Trace.mark 调用时间减 Trace.started；input.last_voice 由缓存的有声时间直接追加 |
+| ms | number，毫秒，两位小数 | Trace.mark 调用时间减 Trace.started |
 | 其他键 | 按事件定义，可缺失 | 不同事件的附加参数；客户端应按 stage 判断，允许未知扩展字段 |
 
-input.last_voice 虽在 input.end 前才补入，ms 代表更早有声帧的时间；数组追加顺序不保证 ms 严格递增。未完成/失败路径缺少部分事件是正常情况。
+历史逐轮识别记录可能包含 input.last_voice 等已移除事件。未完成/失败路径缺少部分事件是正常情况。
 
 | stage | 额外字段（类型/范围、来源） | 触发与含义 |
 | --- | --- | --- |
-| input.start | 无 | Trace 创建，表示本轮起点 |
-| input.vad_start | 无 | 自动检测达到持续有声门槛，手动模式没有 |
-| input.first_frame | input_rate:int，原轨 Hz | 首块写入 Turn；不是重采样后始终 16000 的实际数据率 |
-| input.last_voice | 无 | 自动 VAD 最后有声块时间，从 Turn.last_voice_ms 补入 |
-| input.end | reason:string；audio_ms:int=total//32 | 输入结束原因及累计 PCM 时长毫秒，含回填/静音 |
-| asr.start | 无 | 调用 recognize 前 |
+| input.start | 无 | FunASR 新分段创建 Trace |
+| input.vad_start | 无 | 仅历史逐轮识别记录 |
+| input.first_frame | input_rate:int，原轨 Hz | 仅历史逐轮识别记录 |
+| input.last_voice | 无 | 仅历史逐轮识别记录 |
+| input.end | reason:string；audio_ms:int=total//32 | 输入结束原因及分段音频时长毫秒；时间戳不可用时为 0 |
+| asr.start | segment:int | FunASR 新分段创建轮次 |
 | asr.first_text | 无 | 收到第一个非空识别文本，可能只是在线预览 |
-| asr.end | characters:int=len(text)，非负 | recognize 返回离线终稿后，字符数不是字节数 |
+| asr.end | characters:int=len(text)，非负 | 等待 Future 获得终稿后，字符数不是字节数 |
 | llm.start | 无 | 开始 LLM；分句路径由 producer 自行记录 |
 | llm.first_token | 无 | 第一个非空 content 增量，可能含多个模型 token |
 | llm.end | characters:int，完整回复去首尾空白后长度 | 收齐增量；分句时尾句及 None 可能还没写完队列 |
@@ -126,7 +126,7 @@ input.last_voice 虽在 input.end 前才补入，ms 代表更早有声帧的时�
 | cancelled | at:string | 任务取消时当前阶段；close 补记时可为 media |
 | reply.interrupted | segment:int | 旧轮被新语音分段打断，记录触发打断的 FunASR 分段序号 |
 
-input.end.reason 当前来源包括 user、vad_silence、duration_limit、asr_backpressure、track_closed、capture_failed、failed、cancelled、session_closed；默认 user 是 stop 调用 Turn.end() 未传 reason 时使用。每轮只第一次 end 生效，后续原因不覆盖它。
+input.end.reason 当前来源包括 vad_silence、duration_limit、asr_backpressure、track_closed、capture_failed、asr_stream_closed、failed、cancelled、session_closed；历史记录可能包含 user。每轮只第一次 end 生效，后续原因不覆盖它。
 
 ### RTP streams 与 rtp_delta
 

@@ -158,7 +158,6 @@ $settings = @{
     STUDIO_BIND_HOST = '127.0.0.1'
     STUDIO_PORT = '29500'
     STUDIO_DEMO_MODE_PICKER = '1'
-    STUDIO_ASR_SESSION_STREAMING = '1'
     STUDIO_DIRECT_RENDER_URL = 'ws://127.0.0.1:29521/stream'
     ASR_URL = 'ws://127.0.0.1:29605'
     TTS_URL = 'http://127.0.0.1:29606'

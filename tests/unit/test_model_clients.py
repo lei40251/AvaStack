@@ -23,8 +23,9 @@ class ModelClientTests(unittest.IsolatedAsyncioTestCase):
             await ws.prepare(request)
             self.assertEqual((await ws.receive_json())["audio_fs"], 16000)
             self.assertEqual(len(await ws.receive_bytes()), 1920)
+            await ws.send_json({"index": 0, "slice_type": 2, "text": "你好", "is_final": False})
             self.assertTrue((await ws.receive_json())["is_end"])
-            await ws.send_json({"mode": "2pass-offline", "text": "你好", "is_final": True})
+            await ws.send_json({"is_final": True})
             return ws
 
         async def reply(request):
@@ -58,9 +59,13 @@ class ModelClientTests(unittest.IsolatedAsyncioTestCase):
             clients = ModelClients(http, settings)
             trace = Trace("test", "turn")
             audio = asyncio.Queue()
-            for part in (bytes(640), bytes(1280), None):
+            for part in (bytes(640), bytes(1280)):
                 audio.put_nowait(part)
-            text = await clients.asr.recognize(audio, trace)
+            received = asyncio.Queue()
+            async with asyncio.TaskGroup() as tasks:
+                tasks.create_task(clients.asr.stream_recognize(audio, "session", received.put_nowait))
+                text = (await received.get())["text"]
+                audio.put_nowait(None)
             sentences = asyncio.Queue(maxsize=2)
             chunks = []
             async with asyncio.TaskGroup() as tasks:

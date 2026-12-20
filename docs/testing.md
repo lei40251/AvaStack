@@ -8,10 +8,12 @@
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=services:tests/unit python -m unittest discover -s tests/unit
 ```
 
+SIP 的 PCMA RTP/SDES-SRTP 媒体回环由 `tests/unit/test_sip_media.py` 覆盖；带 PJSUA2 的完整 SIP 信令验收见 [SIP 接入](sip-plan.md)。
+
 ## 本机 29500 Demo
 
 - **直驱**：用同一个 MP3 检查句首、停顿时的实际画面变化、回传声音与口型。看 `held_video_frames` 和 `longest_video_hold` 区分 RTP 出帧与重复画面。
-- **对话**：用三轮示例检查每轮只提交一次，等上一轮播放结束才进入下一轮。用麦克风验证外放安静时无自我打断，插话时停止旧回复并保留句首。
+- **对话**：WebRTC 与 SIP 均使用会话级 FunASR；用三轮示例检查每轮只提交一次，等上一轮播放结束才进入下一轮。用麦克风验证外放安静时无自我打断，插话时停止旧回复并保留句首。
 - **切换**：断开直驱后进入对话，对比首轮和后续回复的播放连续性。
 
 对运行中的 Studio 做直驱冒烟：

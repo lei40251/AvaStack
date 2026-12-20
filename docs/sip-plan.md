@@ -1,6 +1,6 @@
 # SIP 独立通话接入计划
 
-目标是让同一个服务号码接听多路相互独立的数字人通话，保留 WebRTC 入口。当前已接入 PJSIP UDP 呼入和 aiortc PCMA 双向语音，默认关闭。已验证本机直呼和 FreeSWITCH 实验环境静态中继。
+目标是让同一个服务号码接听多路相互独立的数字人通话，保留 WebRTC 入口。每次 SIP 呼入建立一个自动对话 Session，使用 FunASR 长连接持续识别、分轮和打断。当前已接入 PJSIP UDP 呼入和 aiortc PCMA 双向语音，默认关闭。已验证本机直呼和 FreeSWITCH 实验环境静态中继。
 
 ## Windows 本机接入
 

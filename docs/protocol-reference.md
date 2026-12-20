@@ -45,7 +45,7 @@
 
 ### 用途、地址和连接生命周期
 
-**功能**：Studio 通过 `ASR_URL` 获取在线预览和离线终稿。自动对话启用 `STUDIO_ASR_SESSION_STREAMING` 时按会话建连，收到离线分段再提交。其他对话按轮建连，原声直驱绕过 ASR。
+**功能**：Studio 通过 `ASR_URL` 获取在线预览和离线终稿。所有对话会话使用一条持续 WebSocket，按 FunASR 分段提交。原声直驱绕过 ASR。
 
 | 项目 | 当前约定/来源 |
 | --- | --- |
@@ -53,11 +53,11 @@
 | WS 文本帧 | UTF-8 JSON 对象，用于配置、结束标记和识别结果 |
 | WS 二进制帧 | 无音频文件头的 PCM，不是 JSON/Base64 |
 | 单条接收消息上限 | Studio ws_connect 的 max_msg_size=256*1024 字节；不是全轮总量 |
-| 音频输入全轮上限 | Turn 限 480000 字节=15 秒 16k/mono/s16le，另有录音墙钟计时器 |
+| 音频输入全轮上限 | Turn 创建后 15 秒计时器；可用分段时间戳用于拒绝超过 15 秒的语音 |
 | 发送聚合 | pending 至少 1920 字节即发送当前全部累计数据；末尾不足也发送，非固定每包恰好 1920 |
-| 结束等待 | 发送队列读到 None、发完剩余 PCM 后发送结束 JSON。逐轮识别等待 8 秒，会话级连接关闭时等待 3 秒 |
-| 正常关闭 | recognize 返回后 async with 关闭 WS；异常/取消会取消发送任务并关闭连接 |
-| 重试/心跳 | 适配器未实现业务自动重试、业务心跳或跨 WS 恢复；不能无限等待业务终稿 |
+| 结束等待 | 发送队列读到 None、发完剩余 PCM 后发送结束 JSON。会话级连接关闭时等待 3 秒 |
+| 正常关闭 | stream_recognize 返回后 async with 关闭 WS；异常/取消会取消发送任务并关闭连接 |
+| 重试/心跳 | 适配器未实现业务自动重试、跨 WS 恢复；WebSocket heartbeat 为 30 秒；不能无限等待业务终稿 |
 
 ### 消息一：开始配置 JSON
 
@@ -67,16 +67,16 @@
 
 | 字段 | 类型、Studio 实际值/必需性 | 含义与来源 | 范围及对接边界 |
 | --- | --- | --- | --- |
-| mode | string，固定 2pass | recognize 写死；启用在线识别并在句尾离线修正 | FunASR 还可有 offline/online，但 Studio 只按 2pass-online/offline 消费，不承诺改值可用 |
-| wav_name | string，当前 turn ID 或 session ID | 逐轮连接用 turn ID，Demo 自动长连接用 session ID | Studio 固定 32 位小写十六进制；FunASR 一般作为标识回显，无业务方可配长度范围 |
-| is_speaking | boolean，true | 表示开始/继续提供输入，由 recognize 生成 | 后续 false 是当前 C++ 服务端实际识别的输入结束条件 |
+| mode | string，固定 2pass | asr_start 写死；启用在线识别并在句尾离线修正 | FunASR 还可有 offline/online，但 Studio 只按 2pass-online/offline 消费，不承诺改值可用 |
+| wav_name | string，当前 session ID | 会话级连接使用 Session ID | Studio 固定 32 位小写十六进制；FunASR 一般作为标识回显，无业务方可配长度范围 |
+| is_speaking | boolean，true | 表示开始/继续提供输入，由 asr_start 生成 | 后续 false 是当前 C++ 服务端实际识别的输入结束条件 |
 | wav_format | string，固定 pcm | 表明 Body 为裸 PCM；配合 Session 已转换的音频 | 当前实时部署只接 PCM，不发送 wav/mp3/mp4，不用带 WAV 头的字节替代 |
 | audio_fs | integer，固定 16000，Hz | AudioInput.receive 重采样目标，ModelClients 同步写 16000 | 镜像协议文档列 8000/16000；项目输入固定 16000，其他采样率不是暴露选项 |
-| chunk_size | array<int>，固定 [5,10,5] | 在线模型的左上下文、当前块、右上下文延迟配置；由 recognize 写死 | 镜像协议描述对应 300/600/300 ms；C++ 检查长度为 3 且第二项非 0，没有充分通用数值上界验证；本项目仅验证固定组合 |
+| chunk_size | array<int>，固定 [5,10,5] | 在线模型的左上下文、当前块、右上下文延迟配置；由 asr_start 写死 | 镜像协议描述对应 300/600/300 ms；C++ 检查长度为 3 且第二项非 0，没有充分通用数值上界验证；本项目仅验证固定组合 |
 | chunk_interval | integer，固定 10 | 随开始配置发送的兼容参数；通常用于某些客户端的分块发送节奏 | 当前 C++ websocket-server-2pass.cpp 未消费该键；Studio 实际发送节奏由 1920 字节聚合控制，不能据此声称网络块为 600 ms 或可调 |
 | itn | boolean，固定 false | 是否启用逆文本归一化，例如数字文本格式转换；适配器写死关闭 | 镜像服务默认 true，但请求显式 false 覆盖；项目启动脚本 itn-dir 为空，也不能只改字段就保证服务具备 ITN 资源 |
 
-上述字段没有通过 rtc/start 暴露给浏览器。业务方改 ASR 类型、chunk_size 或 itn 需要同步更改适配器和服务能力并验证，不能通过多传 rtc JSON 获得效果。
+上述字段没有通过 rtc 暴露给浏览器。业务方改 ASR 类型、chunk_size 或 itn 需要同步更改适配器和服务能力并验证，不能通过多传 rtc JSON 获得效果。
 
 核对依据还包括本机 FunASR 镜像的 `/workspace/FunASR/runtime/docs/websocket_protocol_zh.md` 与 `websocket/bin/websocket-server-2pass.cpp`（2026-12-06 只读核对）；它们不属于仓库源码，镜像升级后需要重新验证，不将其所有可选参数视为 AvaStack 接口承诺。
 
@@ -87,8 +87,8 @@
 | 每个样本 | 有符号 int16，-32768–32767，小端字节序 | 浏览器音频帧经 PyAV 重采样后转换；每样本 2 字节 |
 | 声道 | 固定 1 | AudioResampler(layout=mono) |
 | 采样率 | 固定 16000 Hz | AudioResampler(rate=16000)，每秒 32000 字节 |
-| message body | bytes，非空块长度通常为偶数 | Turn.audio 消费并聚合；不要 UTF-8 解码或追加 JSON 字段 |
-| 时长计算 | 字节数/(16000*2) 秒 | 1920 字节=60 ms；全轮 480000 字节=15 秒 |
+| message body | bytes，非空块长度通常为偶数 | AudioInput.asr_audio_queue 消费并聚合；不要 UTF-8 解码或追加 JSON 字段 |
+| 时长计算 | 字节数/(16000*2) 秒 | 1920 字节=60 ms；480000 字节=15 秒音频量 |
 | 时序 | 配置 → 多个二进制块 → 结束 JSON | 不将音频分块数等同模型 chunk_size 中的单位 |
 
 ### 消息三：结束 JSON
@@ -102,36 +102,25 @@
 | is_speaking | boolean，固定 false，sender 读到 None 后产生 | 当前 C++ 服务端将其作为输入结束，触发最终解码 |
 | is_end | boolean，固定 true，同上 | Studio 发送的附加结束标记；当前 C++ 实现未消费此键，不应单独依赖它结束输入 |
 
-当前镜像还识别 is_finished=true，但 Studio 未发送；这是服务实现细节，不是浏览器 API 字段。start/stop 只控制 Turn 队列，stop 不直接操作 WS。
+当前镜像还识别 is_finished=true，但 Studio 未发送；这是服务实现细节，不是浏览器 API 字段。仅在会话或输入关闭时发送结束指令。
 
 ### 消息四：服务端识别结果
 
 ```json
-{"mode":"2pass-offline","wav_name":"fedcba9876543210fedcba9876543210","text":"你好","is_final":true}
+{"index":0,"slice_type":2,"mode":"2pass-offline","text":"你好","is_final":false}
 ```
 
-| 字段 | 类型/范围/缺失处理 | 含义、来源与 Studio 使用方式 |
+| 字段 | 类型 | Studio 用法 |
 | --- | --- | --- |
-| text | 期望 string；缺失/null/空字符串按空处理；无单独字符上限，受消息字节上限 | 模型识别文本；适配器 strip；在线段追加 partial，离线段追加 segments 并清掉 partial |
-| mode | string；消费 2pass-online / 2pass-offline；缺失不匹配任何段 | 服务端区分在线预览与离线修正；只有离线段最终进入 LLM |
-| wav_name | string，回显输入标识，可缺失 | 逐轮连接发送轮次 ID，会话级连接发送会话 ID。Studio 不使用回显字段分轮 |
-| is_final | 约定 boolean；适配器按真值判断；缺失=false | 服务端认为当前结果为结束；仅在本地 stopping 已设置后参与终止判断 |
-| is_end | 可选 boolean，按真值 | 可用于允许最终在线模式结束；当前 C++ 响应通常没有该键，不能要求总有 |
-| error | 可选；非空/真值即失败 | Studio 的兼容失败分支，不保证当前 FunASR 对所有错误都输出结构化 error |
-| timestamp | 可选 string，表示毫秒区间的 JSON 文本 | 模型具备时间戳时产生；Studio 当前忽略，不写入 trace 字幕时间轴 |
-| stamp_sents | 可选 array，失败时镜像也可能输出空字符串 | 可含 text_seg/punc/start/end/ts_list；Studio 当前忽略，不承诺结构由本项目规范化 |
+| index | integer | 语音分段索引；低于当前索引的结果忽略 |
+| slice_type | integer | 0、1 更新在线预览；2 提交最终文本 |
+| text | string | 去除首尾空白；空文本忽略 |
+| start_time / end_time | integer，可选，毫秒 | 在有在线预览且时间戳有效时计算分段时长 |
+| is_final | boolean | true 表示连接终止结果，仅在已发送 EOF 后完成关闭 |
+| error | 可选 | 非空即识别失败 |
+| mode / wav_name | string，可选 | 兼容字段；分轮由 index 和 slice_type 决定 |
 
-Demo 自动长连接用 `index` 对应语音分段，收到有文本的 `slice_type=2` 时提交本轮。音轨或会话断开时发送 `is_speaking=false`，等待 `is_final=true` 后关闭连接。
-
-逐轮连接中，自动轮次收到带文本、`is_final=false` 的 `2pass-offline` 时结束输入，手动轮次则等手动结束或录音上限。发送结束指令后的最终判定为：
-
-```text
-stopping 已设置
-AND is_final 为真
-AND (is_end 为真 OR mode != "2pass-online")
-```
-
-满足判定后还要求 segments 至少一项：无离线文本则 asr_no_speech。WS 在最终标记前关闭为 asr_closed_before_final；error 非空为 asr_failed；超时通常记录 TimeoutError；JSON 无法解析/错误类型不会统一转换为 asr_failed。纯在线结果不足以替代离线终稿。
+新分段出现后可中断旧回复；同一分段最终文本只提交一次。收到 EOF 后等待 is_final=true，超时或连接提前关闭结束 ASR 输入。纯在线结果未完成时，Turn 超时会解除 Future 等待并记录 asr_no_speech。
 
 ## 3. LLM HTTP JSON 与 SSE
 

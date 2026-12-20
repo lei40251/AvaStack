@@ -23,7 +23,6 @@ x-studio-demo-env: &studio-demo-env
   STUDIO_SECRETS_DIR: "/demo-secrets"
   # Studio 连接的 FunASR WebSocket 地址，地址按当前网络模式选择
   ASR_URL: "ws://funasr:10095"
-  STUDIO_ASR_SESSION_STREAMING: "1"
   # 提交给 TTS 的 spk_id；需匹配引擎允许的音色标识
   TTS_SPEAKER: "ZH"
   # Studio 解释 TTS 裸 PCM 时使用的采样率，须与实际输出一致

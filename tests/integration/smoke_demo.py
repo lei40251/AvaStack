@@ -60,7 +60,7 @@ async def main(args):
         base={'melo':'http://studio:29400','moss':'http://studio-moss:29411','kokoro':'http://studio-kokoro:29412'}[args.service]
         try:
             await pc.setLocalDescription(await pc.createOffer())
-            async with http.post(base+'/api/rtc',json={'type':pc.localDescription.type,'sdp':pc.localDescription.sdp,'auto':True}) as r:
+            async with http.post(base+'/api/rtc',json={'type':pc.localDescription.type,'sdp':pc.localDescription.sdp}) as r:
                 r.raise_for_status()
                 answer=await r.json()
             sid=answer['session']
