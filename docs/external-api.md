@@ -242,9 +242,9 @@ iceServers 为数组；未配置 TURN_URL 时为空。iceTransportPolicy 仅在 
 
 #### 服务端原声直驱
 
-`docker compose -f compose.direct.yaml up -d --build` 启动独立的 Studio 和模拟 Renderer，HTTP 入口为 `127.0.0.1:29500`。用 `POST /api/rtc` 的 `mode: "direct"` 建立会话，连接后持续收音。查询 `/api/sessions/{session}/trace` 可查看 Renderer 状态、收到的配对数、缓冲与丢弃数。用 `DELETE /api/sessions/{session}` 结束会话；旧 start、stop 路由已移除。
+按[快速启动](../README.md#快速启动)运行 Studio 和 Wav2Lip Renderer，默认 HTTP 入口为 `127.0.0.1:29500`。用 `POST /api/rtc` 的 `mode: "direct"` 建立会话，连接后持续收音。查询 `/api/sessions/{session}/trace` 可查看 Renderer 状态、收到的配对数、缓冲与丢弃数。用 `DELETE /api/sessions/{session}` 结束会话；旧 start、stop 路由已移除。
 
-每个会话使用一条 Renderer WebSocket 连接。Studio 每条二进制消息发送 640 字节的 16 kHz 单声道 s16le PCM（20 ms）。Renderer 每条返回消息对应两块音频，依次为从 0 开始的 4 字节大端序号、原样回传的 1280 字节 PCM 和一张 JPEG。Studio 校验序号和 PCM，将两个音频块与视频帧排到同一个 40 ms 播放时隙。模拟 Renderer 的测试画面亮度随 PCM 峰值变化。
+每个会话使用一条 Renderer WebSocket 连接。Studio 每条二进制消息发送 640 字节的 16 kHz 单声道 s16le PCM（20 ms）。Renderer 每条返回消息对应两块音频，依次为从 0 开始的 4 字节大端序号、原样回传的 1280 字节 PCM 和一张 JPEG。Studio 校验序号和 PCM，将两个音频块与视频帧排到同一个 40 ms 播放时隙。
 
 真实 Renderer 使用 `python -m studio.renderer.wav2lip_renderer <INT8 XML> <头像目录>`。它监听本机 29501，使用 OpenVINO `GPU`，每批推理两帧。运行环境需要将 `services` 加入 `PYTHONPATH`，并安装 Studio 依赖及 `openvino`、`opencv-python-headless`、`librosa` 和 `scipy`。头像目录使用 xavatar 的 `full_imgs`、`face_imgs` 和 `coords.pkl`，脸部裁图须为 256×256。Studio 在同一主机原生运行时，将 `STUDIO_DIRECT_RENDER_URL` 指向 `ws://127.0.0.1:29501/stream`。
 

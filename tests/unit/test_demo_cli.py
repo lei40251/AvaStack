@@ -53,8 +53,22 @@ class DemoCliTests(unittest.TestCase):
                 patch.object(demo, "check", return_value=True), patch.object(demo, "run") as run:
             self.assertEqual(demo.main(["--native-ports", "start"]), 0)
             command = configuration.call_args.args[0]
-            self.assertEqual(command[-2:], ["-f", "compose.demo-native.yaml"])
+            self.assertEqual(command[-2:], ["-f", "-"])
             self.assertEqual(run.call_args.args[0][:len(command)], command)
+
+    def test_native_ports_are_passed_only_to_native_compose(self):
+        with patch.object(demo.subprocess, "run") as run:
+            native = demo.compose(native_ports=True)
+            demo.run(native + ["config", "--format", "json"], text=True)
+            overlay = run.call_args.kwargs["input"]
+            self.assertIn("demo-tts-relay:", overlay)
+            for port in (29605, 29606, 29607):
+                self.assertIn(f"127.0.0.1:{port}:{port}", overlay)
+            for action in ("build", "up", "ps", "logs", "stop"):
+                demo.run(native + [action])
+                self.assertEqual(run.call_args.kwargs["input"], overlay.encode())
+            demo.run(demo.compose() + ["up"])
+            self.assertNotIn("input", run.call_args.kwargs)
 
     def test_start_builds_missing_qwen_and_pulls_missing_base(self):
         command = demo.compose(native_ports=True)

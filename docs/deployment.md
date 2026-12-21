@@ -18,7 +18,7 @@ S3FD 文件位于 `DEMO_MODEL_DIR/s3fd.pth`，校验值见 [s3fd.py](../services
 
 仓库根目录下的 `delivery/` 用于存放另行准备的交付材料，当前仓库仅保留说明，不附带历史镜像归档、抓包或测试报告。
 
-正式与 Demo 对话均使用 FunASR 1.4.29 2pass（`xavatar-studio/funasr:1.4.29-2pass`）。联网构建机可执行 `docker compose -f compose.yaml -f compose.funasr-source.yaml build funasr`，再随其他镜像导出。
+正式与 Demo 对话均使用 FunASR 1.4.29 2pass（`xavatar-studio/funasr:1.4.29-2pass`）。联网构建机可执行 `bash bin/studio build-funasr`，再随其他镜像导出。
 
 交付需要按目标配置准备：
 

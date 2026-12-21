@@ -447,3 +447,120 @@ volumes:
   studio-moss-data:
   # Kokoro 入口独立的轮次与诊断数据
   studio-kokoro-data:
+
+# bin/demo 和 bin/demo-lowlatency 共用的容器化入口。Windows 原生模式不加载此段。
+x-unified: |
+  services:
+    studio:
+      profiles: !reset []
+      image: xavatar-studio/studio:unified
+      ports: !override
+        - "127.0.0.1:${DEMO_PORT:-29500}:${DEMO_PORT:-29500}"
+      environment:
+        STUDIO_PORT: "${DEMO_PORT:-29500}"
+        STUDIO_BIND_HOST: "0.0.0.0"
+        STUDIO_DIRECT_RENDER_URL: "ws://wav2lip:${DEMO_RENDER_PORT:-29521}/stream"
+        STUDIO_DEMO_MODE_PICKER: "${STUDIO_DEMO_MODE_PICKER:-1}"
+        STUDIO_RENDER_REPLY_STREAMING: "${STUDIO_RENDER_REPLY_STREAMING:-1}"
+        STUDIO_TTS_MOSS_URL: "http://mosstts:50000"
+        STUDIO_TTS_KOKORO_URL: "http://kokoro:50000"
+      depends_on:
+        wav2lip:
+          condition: service_healthy
+        mosstts:
+          condition: service_healthy
+        kokoro:
+          condition: service_healthy
+
+    # 容器间直接通信，原生模式的宿主机代理无需启动。
+    demo-tts-relay:
+      profiles: [native]
+
+    wav2lip:
+      image: xavatar-studio/wav2lip:ov-2026.5.1
+      build:
+        context: ./services/studio
+        dockerfile: docker/Dockerfile.renderer
+        additional_contexts:
+          avatar_source: ${DEMO_AVATAR_SOURCE:-../xavatar/avatars/wav2lip}
+          torch_cpu: docker-image://${QWEN_IMAGE:-xavatar-studio/qwen:local-cpu}
+      init: true
+      devices:
+        - /dev/dxg:/dev/dxg
+      volumes:
+        - /usr/lib/wsl:/usr/lib/wsl:ro
+        - type: bind
+          source: ${DEMO_MODEL_DIR:-./models/wav2lip-direct}
+          target: /models
+          read_only: true
+          bind:
+            create_host_path: false
+        - type: bind
+          source: ${DEMO_AVATAR_DIR:-./services/studio/assets/avatars}
+          target: /avatars
+          bind:
+            create_host_path: false
+      command:
+        - /models/${DEMO_RENDER_MODEL:-wav2lip-real-int8.xml}
+        - /models/${DEMO_RENDER_AVATAR:-wav2lip256_avatar1}
+        - --avatar-library
+        - /avatars
+        - --xavatar-root
+        - /opt/xavatar
+        - --local-s3fd
+        - --host
+        - 0.0.0.0
+        - --port
+        - "${DEMO_RENDER_PORT:-29521}"
+      healthcheck:
+        test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:${DEMO_RENDER_PORT:-29521}/avatars', timeout=3)"]
+        interval: 5s
+        timeout: 5s
+        start_period: 90s
+        retries: 6
+
+# 仅 bin/demo-lowlatency 追加双 GPU 服务。默认 INT8 模式不申请 NVIDIA 设备。
+x-low-latency: |
+  services:
+    studio:
+      environment:
+        STUDIO_LOW_LATENCY_RENDER: "1"
+      volumes:
+        - ./services/studio/renderer/direct_stream.py:/app/studio/renderer/direct_stream.py:ro
+        - ./services/studio/session/session.py:/app/studio/session/session.py:ro
+        - ./services/studio/api/webrtc.py:/app/studio/api/webrtc.py:ro
+        - ./services/studio/rtc/opus_receive.py:/app/studio/rtc/opus_receive.py:ro
+        - ${DEMO_AVATAR_DIR:-./services/studio/assets/avatars}:/avatars:ro
+    wav2lip:
+      entrypoint: ["python", "-u", "-m", "studio.renderer.low_latency"]
+      environment:
+        LOW_LATENCY_OV_MODEL: /models/${LOW_LATENCY_OV_MODEL:-wav2lip-256-fp16.xml}
+        LOW_LATENCY_NVIDIA_URL: http://nvidia:18090
+      volumes:
+        - ./services/studio/renderer/low_latency.py:/opt/demo/services/studio/renderer/low_latency.py:ro
+      depends_on:
+        nvidia:
+          condition: service_healthy
+    nvidia:
+      image: ${LOW_LATENCY_NVIDIA_IMAGE:-pytorch/pytorch:2.5.1-cuda11.8-cudnn9-runtime}
+      init: true
+      entrypoint: ["python", "-u", "/opt/worker.py"]
+      environment:
+        LOW_LATENCY_CHECKPOINT: /models/${LOW_LATENCY_CHECKPOINT:-wav2lip256.pth}
+      volumes:
+        - ./services/studio/renderer/low_latency_nvidia.py:/opt/worker.py:ro
+        - ${DEMO_MODEL_DIR:-./models/wav2lip-direct}:/models:ro
+        - ${DEMO_AVATAR_SOURCE:-../xavatar/avatars/wav2lip}/models:/source/models:ro
+      deploy:
+        resources:
+          reservations:
+            devices:
+              - driver: nvidia
+                count: all
+                capabilities: [gpu]
+      healthcheck:
+        test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:18090/healthz', timeout=2)"]
+        interval: 5s
+        timeout: 5s
+        start_period: 60s
+        retries: 10

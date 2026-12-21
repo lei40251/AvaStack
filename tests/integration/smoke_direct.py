@@ -113,7 +113,7 @@ async def main(base):
     drains = []
 
     async def drain(track):
-        # 测试画面随音量变亮，真实头像则是局部运动。跳过黑色占位帧后比较缩略图。
+        # 头像只有局部运动。跳过黑色占位帧后比较缩略图。
         first_picture = None
         try:
             while True:

@@ -22,7 +22,7 @@ bash bin/demo ps
 
 打开 [本机 Demo](http://127.0.0.1:29500/)，选择模式后点击「输入示例录音」或「连接麦克风」。切换前先断开。对话默认使用本地 FunASR、Qwen 和 MeloTTS，也可以在页面选择 MOSS 或 Kokoro。
 
-- `bin/demo` 依次合并正式配置、模型服务配置和 [统一入口](compose.unified.yaml)。Compose 从根目录 `.env` 读取参数，改动后再次运行上面的 up 命令。
+- `bin/demo` 加载 [正式配置](compose.yaml) 和 [Demo 配置](compose.demo.yaml)，并启用其中的 `x-unified` 配置。Compose 从根目录 `.env` 读取参数，改动后再次运行上面的 up 命令。
 - `DEMO_PORT` 和 `DEMO_TURN_PORT` 控制本机端口，`DEMO_RENDER_PORT` 只用于容器内网。Studio 直接访问 `wav2lip` 服务，不使用 Windows 的渲染地址。两种模式共用同一渲染器，保留模板中的三个流式与模式开关为 1。
 - `DEMO_MODEL_DIR` 下需有 `DEMO_RENDER_MODEL` 指定的 XML、同名 BIN 和 `DEMO_RENDER_AVATAR` 指定的默认头像目录。`DEMO_AVATAR_DIR` 是可写头像库，默认与 Windows Demo 共用。上传照片和视频前请阅读[制作依赖和命令](#docker-头像制作)。
 - 查看日志用 `bash bin/demo logs -f studio wav2lip`。停止用 `bash bin/demo down`，保留命名卷。该部署面向本机 Intel GPU，不自动回退 CPU。
@@ -103,16 +103,16 @@ bash bin/studio check
 bash bin/studio start
 ```
 
-首次需要构建 FunASR 时，可运行 `docker compose -f compose.yaml -f compose.funasr-source.yaml build funasr`。旧版 FunASR 镜像必须具备长连接分段协议，建议使用项目固定镜像。
+首次需要构建 FunASR 时，可运行 `bash bin/studio build-funasr`。旧版 FunASR 镜像必须具备长连接分段协议，建议使用项目固定镜像。
 
 启动后用 `bash bin/studio status` 查看容器状态，从部署主机访问 [Studio 健康检查](http://127.0.0.1:29400/healthz)。远程浏览器访问需准备 HTTPS、允许的 Origin 和可达的 ICE/TURN，配置示例见 [Caddyfile](deploy/Caddyfile) 和 [TURN 配置](deploy/turnserver.conf.example)。
 
 ### 独立本地 Qwen 部署
 
-[compose.local-llm.yaml](compose.local-llm.yaml) 将本地 CPU Qwen 接到正式 Studio，入口为 29401。启动、构建和停止均使用同一文件组合：
+使用 [compose.yaml](compose.yaml) 中的 `x-local-llm` 接入本地 CPU Qwen。Studio 沿用 `STUDIO_PORT`（默认 29400），Qwen 仅监听宿主机回环端口 18000。`bash bin/studio local-llm` 后可接 Compose 的 `up`、`build`、`stop` 等参数。
 
 ```bash
-docker compose -f compose.yaml -f compose.local-llm.yaml up -d --no-build --pull never
+bash bin/studio local-llm up -d --no-build --pull never
 ```
 
 ### 正式部署的分句流水配置

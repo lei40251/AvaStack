@@ -14,6 +14,14 @@ BASE_IMAGE = "xavatar-studio/studio:0.1.1"
 PYTHON_IMAGE = "python:3.12-slim-bookworm"
 BUILD_SERVICES = ("studio", "melotts", "mosstts", "kokoro", "qwen")
 MODEL_SERVICES = ("funasr", "qwen", "melotts", "mosstts", "kokoro", "demo-tts-relay")
+# Windows 原生 Demo 额外发布的回环端口，保留默认的 MOSS 和 Kokoro 转发。
+NATIVE_PORTS = """services:
+  demo-tts-relay:
+    ports:
+      - "127.0.0.1:29605:29605" # FunASR
+      - "127.0.0.1:29606:29606" # MeloTTS
+      - "127.0.0.1:29607:29607" # Qwen
+"""
 MODEL_FILES = {
     ("funasr", "/models"): (
         "asr/model_quant.onnx", "asr/config.yaml", "asr/am.mvn", "asr/tokens.json",
@@ -60,12 +68,16 @@ def compose(native_ports=False):
         "--profile", "legacy-ui",
     ]
     if native_ports:
-        command.extend(["-f", "compose.demo-native.yaml"])
+        command.extend(["-f", "-"])
     return command
 
 
 # 在项目根目录执行命令，非零退出码交由调用方统一处理
 def run(args, **kwargs):
+    # config、build 和 up 等命令每次都需要重新提供 -f - 的内容。
+    native = compose(native_ports=True)
+    if args[:len(native)] == native:
+        kwargs["input"] = NATIVE_PORTS if kwargs.get("text") else NATIVE_PORTS.encode()
     return subprocess.run(args, cwd=ROOT, check=True, **kwargs)
 
 

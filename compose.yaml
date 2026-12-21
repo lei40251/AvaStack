@@ -260,3 +260,22 @@ volumes:
   caddy-data:
   # 持久保存 Caddy 配置状态
   caddy-config:
+
+# bin/studio local-llm 专用。只在显式选择本地 Qwen 时发布回环端口并修改 Studio 依赖。
+x-local-llm: |
+  services:
+    studio:
+      environment:
+        LLM_BASE_URL: "http://127.0.0.1:18000/v1"
+        LLM_MODEL: "qwen2.5-0.5b-instruct"
+      depends_on:
+        qwen:
+          condition: service_healthy
+    qwen:
+      # 共用模型挂载、启动参数和健康检查，保留正式部署的镜像和回环端口。
+      extends:
+        file: compose.demo.yaml
+        service: qwen
+      image: xavatar-studio/qwen:local-cpu
+      ports:
+        - "127.0.0.1:18000:8000"

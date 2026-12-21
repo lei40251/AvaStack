@@ -16,13 +16,11 @@ Demo 和离线构建分别使用 [Dockerfile.demo](docker/Dockerfile.demo) 和 [
 
 [基础依赖](requirements/base.txt) · [Windows SIP 依赖](requirements/sip-win.txt) · [项目快速启动](../../README.md#快速启动)
 
-独立启动渲染器时，在 services 目录按用途选择命令。真实渲染器还需要 OpenVINO 等 Demo 依赖。
+在 services 目录独立启动口型渲染器，需要 OpenVINO 等 Demo 依赖。
 
 ~~~bash
 # 真实口型渲染，将示例路径替换为模型文件和头像目录
 python -m studio.renderer.wav2lip_renderer model.xml avatar_dir
-# 测试画面
-python -m studio.renderer.pattern_renderer
 ~~~
 
 ## 按功能阅读

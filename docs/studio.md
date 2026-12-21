@@ -48,7 +48,7 @@ ASR 输入为 16 kHz 单声道 S16LE，TTS 输出按配置采样率解释。详�
 
 [direct_stream.py](../services/studio/renderer/direct_stream.py) 中 DirectStream 处理原声直驱，[reply_stream.py](../services/studio/renderer/reply_stream.py) 中 ReplyStream 处理合成语音。两者把音频与返回的口型画面配对，供媒体轨读取。
 
-[pattern_renderer.py](../services/studio/renderer/pattern_renderer.py) 提供测试画面，[wav2lip_renderer.py](../services/studio/renderer/wav2lip_renderer.py) 运行独立的 OpenVINO 渲染服务。启动命令见 [Studio 入口](../services/studio/README.md)。
+[wav2lip_renderer.py](../services/studio/renderer/wav2lip_renderer.py) 运行独立的 OpenVINO 渲染服务。启动命令见 [Studio 入口](../services/studio/README.md)。
 
 ## avatar 数字人素材管理
 
