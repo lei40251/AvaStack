@@ -43,7 +43,7 @@ class Conversation:
         trace.mark("media.start")
         trace.mark("media.scheduled")
 
-    # 实时流式回复链路：LLM 分句 → TTS 合成 → PCM 重采样并交给 Renderer → 等待播放
+    # 实时流式回复链路：LLM 分句 → TTS 合成 → PCM 重采样 → 独立排程音频并请求口型
     async def stream_reply(self, text, trace):
         stream = self.session.reply_stream
         # reply 和 stream.reply 指向同一个 RenderedReply，生产者、渲染器与播放器共享本轮状态

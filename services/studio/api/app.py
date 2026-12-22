@@ -133,6 +133,9 @@ class StudioApp:
     async def index(self, _):
         return web.FileResponse(STATIC / "index.html")
 
+    async def favicon(self, _):
+        return web.FileResponse(STATIC / "favicon.svg")
+
     # 路由正则限制 mode 只能为 direct 或 conversation，映射到仓库内对应示例音频
     async def audio_sample(self, request):
         mode = request.match_info["mode"]
@@ -153,6 +156,7 @@ def create_app(settings):
     application.add_routes(
         [
             web.get("/", studio.index),
+            web.get("/favicon.ico", studio.favicon),
             web.static("/static", STATIC),
             web.get("/healthz", studio.health),
             web.get(r"/samples/{mode:direct|conversation}.mp3", studio.audio_sample),

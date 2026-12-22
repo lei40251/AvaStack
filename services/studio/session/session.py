@@ -61,7 +61,8 @@ class Session:
         # 流式回复仅在带视频的对话会话且配置实时 Renderer 时创建
         # getattr 提供缺失字段的默认值，纯音频对话和普通播放不需要 ReplyStream
         self.reply_stream = (
-            ReplyStream(video_delay=0 if low_latency else settings.direct_video_delay_ms / 1000,
+            ReplyStream(lead_slots=9 if low_latency else 14,
+                        video_delay=0 if low_latency else settings.direct_video_delay_ms / 1000,
                         raw_frames=low_latency)
             if video
             and not direct
@@ -181,25 +182,22 @@ class Session:
         return self.current_turn
 
     async def render_output(self):
-        # reply=1 表示对话 Renderer 通道，待机期间仍持续送静音维持头像
+        # 播放时钟贯穿整个会话，视频断线和重连不能暂停音频。
+        async with asyncio.TaskGroup() as group:
+            group.create_task(self.reply_stream.schedule_audio())
+            group.create_task(self._render_video())
+
+    async def _render_video(self):
         stream = self.reply_stream
         url = URL(self.settings.direct_render_url).update_query(reply="1")
         while True:
-            # Renderer 意外关闭后标记失败并重连；用 Event 唤醒等待渲染完成的轮次以处理错误
             try:
                 stream.state = "connecting"
-                await stream.exchange(self.providers.http, url, stream.audio())
+                await stream.exchange(self.providers.http, url, stream.render_input())
             except Exception as error:
                 stream.state = "failed"
                 # 说明：会话 %s 的对话 Renderer 流已结束：%s
                 LOG.warning("Conversation Renderer for session %s ended: %s", self.id, type(error).__name__)
-                if stream.reply is not None:
-                    stream.reply.failed = True
-                    stream.reply.rendered.set()
-            # 重连前清理过期画面和尾时隙，避免续播上一条连接留下的数据
-            finally:
-                stream.pairs.clear()
-                stream.tail = None
             await asyncio.sleep(1)
 
     # 幂等关闭会话，停止录音与任务、关闭连接并完成诊断清理

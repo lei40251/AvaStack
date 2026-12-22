@@ -12,29 +12,20 @@ from av import AudioFrame, AudioResampler  # 第三方 PyAV：FFmpeg 音视频�
 
 from .direct_stream import DirectStream  # 项目内：直驱渲染流 DirectStream
 from .protocol import (  # 项目内：渲染协议常量
-    MAX_PLAYOUT_PAIRS,
     PAIR_FPS,
     PAIR_SECONDS,
     PCM_CHUNK_BYTES,
     SAMPLE_RATE,
 )
 
-# 对话回复最多8组渲染请求在途中，首轮预留8个40ms时隙，后续回复正常预留4个
-MAX_PENDING = 8
-PLAYOUT_LEAD_SLOTS = 4
-FIRST_REPLY_LEAD_SLOTS = 8
-REPLY_PLAYOUT_PAIRS = MAX_PLAYOUT_PAIRS + FIRST_REPLY_LEAD_SLOTS - PLAYOUT_LEAD_SLOTS
-
 
 @dataclass
-# 每一轮数字人回复独立持有 PCM 队列、最终渲染 Event、配对计数与音频末尾的时隙
 class RenderedReply:
     trace: object
     # default_factory 为每个回复创建独立的4项队列和 Event，而不是让多个轮次共享可变对象
     pcm: asyncio.Queue = field(default_factory=lambda: asyncio.Queue(maxsize=4))
-    rendered: asyncio.Event = field(default_factory=asyncio.Event)
+    scheduled: asyncio.Event = field(default_factory=asyncio.Event)
     input_ended: bool = False
-    failed: bool = False
     frames: int = 0
     # tail 是本轮最后一个有声/非结束配对时隙；voiced_slot 和 voiced_half 定位首个超过振幅阈值的半块音频
     tail: int | None = None
@@ -61,105 +52,89 @@ class RenderedReply:
 class ReplyStream(DirectStream):
     """保持待机画面和回复使用同一个 Renderer 会话与播放时钟。"""
 
-    pending_limit = MAX_PENDING
-
     reply: RenderedReply | None = None
-    tail: int | None = None
-    first_reply_started: bool = False
+    # 只保留最新的待渲染请求。已排好的 PCM 不受 WebSocket 背压影响。
+    render_queue: asyncio.Queue = field(default_factory=lambda: asyncio.Queue(maxsize=1))
 
-    # 异步生成器按40ms节拍提供一组 PCM，没回复可播时用全零静音维持头像渲染
-    async def audio(self):
+    async def schedule_audio(self):
         clock = asyncio.get_running_loop()
-        deadline = clock.time()
+        if self.origin is None:
+            self.origin = clock.time()
         silence = bytes(2 * PCM_CHUNK_BYTES)
+        tick = int((clock.time() - self.origin) * PAIR_FPS)
         while True:
-            await asyncio.sleep(max(0, deadline - clock.time()))
-            # 依据单调时钟安排下一次发送，已有回复也不能无限快速向 Renderer 推送
-            deadline = max(deadline + PAIR_SECONDS, clock.time() + PAIR_SECONDS / 2)
+            await asyncio.sleep(max(0, self.origin + tick * PAIR_SECONDS - clock.time()))
+            current = int((clock.time() - self.origin) * PAIR_FPS)
+            # 短暂调度抖动由预缓冲吸收，长时间挂起后从当前时间恢复。
+            tick = max(tick, current - self.lead_slots + 1)
+            slot = tick + self.lead_slots
+            # 保留 160ms 历史，覆盖视频发送补偿和调度抖动。
+            while self.pairs and next(iter(self.pairs)) < current - 4:
+                self.pairs.popitem(last=False)
             reply = self.reply
-            # 当前回复有数据时取下一组，否则继续发送与回复无关的静音
-            if reply is not None and not reply.input_ended and not reply.pcm.empty():
-                pcm = reply.pcm.get_nowait()
-                if pcm is not None:
-                    yield pcm, reply, False, None
-                    continue
-                # 读到本轮 None 后发送一次带 ending=True 的静音作为结束标记，后续空闲组不再关联这轮
-                reply.input_ended = True
-                yield silence, reply, True, None
-                continue
-            yield silence, None, False, None
+            pcm = silence
+            if reply is None or reply.input_ended or reply.pcm.empty():
+                reply = None
+            else:
+                data = reply.pcm.get_nowait()
+                if data is None:
+                    reply.input_ended = True
+                    reply.scheduled.set()
+                    reply = None
+                else:
+                    pcm = data
+                    if reply.tail is None:
+                        reply.trace.mark("media.start")
+                        reply.trace.status = "playing"
+                    reply.tail = slot
+                    if reply.voiced_slot is None:
+                        for half in range(2):
+                            samples = memoryview(pcm)[half * PCM_CHUNK_BYTES:(half + 1) * PCM_CHUNK_BYTES].cast("h")
+                            if max(map(abs, samples)) > 230:
+                                reply.voiced_slot, reply.voiced_half = slot, half
+                                break
+            self.pairs[slot] = (pcm, None, reply)
+            if self.render_queue.full():
+                self.render_queue.get_nowait()
+                self.dropped += 1
+            self.render_queue.put_nowait((pcm, reply, False, slot))
+            tick += 1
 
-    # 只停止与当前 reply 对象相同的轮次，删除缓存中属于它的配对，避免误清新轮
+    async def render_input(self):
+        while True:
+            item = await self.render_queue.get()
+            if item[3] in self.pairs:
+                yield item
+
     def stop_reply(self, reply):
         if reply is not None and self.reply is reply:
             self.reply = None
             for slot in [slot for slot, pair in self.pairs.items() if pair[2] is reply]:
                 del self.pairs[slot]
 
-    # Renderer 返回配对时按当前时钟重新规划未来播放时隙，不播放已被打断轮次的过期音画
-    async def accept(self, pcm, picture, reply, ending, _slot):
-        clock = asyncio.get_running_loop()
-        if self.origin is None:
-            self.origin = clock.time()
-        # starts_reply 区分本轮首组与普通后续配对，首句预留更多启动缓冲
-        starts_reply = reply is not None and not ending and reply.tail is None
-        lead = PLAYOUT_LEAD_SLOTS if self.first_reply_started else FIRST_REPLY_LEAD_SLOTS
-        while reply is None or self.reply is reply:
-            current = int((clock.time() - self.origin) * PAIR_FPS)
-            # 冷启动后即使待机已经耗掉余量，首句也要先留出足够的口型帧缓冲。
-            # 根据当前时隙和尾部已计划位置选择新的单调时隙；落后时至少跳到未来位置
-            earliest = current + (lead if self.tail is None or starts_reply else 1)
-            slot = earliest if self.tail is None else max(self.tail + 1, earliest)
-            # 持续清理过期配对，若未来缓冲太长或队列满则等待播放消费后再放入
-            while self.pairs and next(iter(self.pairs)) < current - 3:
-                self.pairs.popitem(last=False)
-            if slot <= current + FIRST_REPLY_LEAD_SLOTS + 1 and len(self.pairs) < REPLY_PLAYOUT_PAIRS:
-                break
-            await asyncio.sleep(0.02)
-        # while 的 else 在循环自然结束时执行；此处表示该 reply 已被替换
-        else:
-            return
-        self.tail = slot
-        # 结束标记对应 Renderer 已返回全部本轮配对，设置 Event 让 play_to_end 继续
-        if ending:
-            reply.trace.mark("render.end", frames=reply.frames)
-            reply.rendered.set()
-            reply = None
-        # 首组渲染完成即标记 media.start/playing，实际发送首个音频/视频帧另记
-        if starts_reply:
-            self.first_reply_started = True
-            reply.trace.mark("render.first_frame")
-            reply.trace.mark("media.start")
-            reply.trace.status = "playing"
-        # 逐半组20ms检查 PCM 峰值振幅，记录本次回复首次有声所在配对和半组位置
-        if reply is not None and reply.voiced_slot is None:
-            for half in range(2):
-                samples = memoryview(pcm[half * PCM_CHUNK_BYTES:(half + 1) * PCM_CHUNK_BYTES]).cast("h")
-                if max(map(abs, samples)) > 230:
-                    reply.voiced_slot = slot
-                    reply.voiced_half = half
-                    break
-        if reply is not None:
-            reply.tail = slot
-            reply.frames += 1
-        # 缓存元组固定为 PCM、画面和所属 reply，媒体轨可以识别它属于哪轮
-        self.pairs[slot] = (pcm, picture, reply)
+    async def accept(self, pcm, picture, reply, ending, slot):
+        # 画面只填回原时隙，绝不把迟到的口型挪到后面的语音上。
         self.received += 1
+        pair = self.pairs.get(slot)
+        deadline = self.origin + (slot + 1) * PAIR_SECONDS + self.video_delay
+        if pair is None or pair[2] is not reply or asyncio.get_running_loop().time() >= deadline:
+            self.dropped += 1
+            return
+        self.pairs[slot] = (pair[0], picture, reply)
+        if reply is not None:
+            if not reply.frames:
+                reply.trace.mark("render.first_frame")
+            reply.frames += 1
 
-    # 先等待渲染完成通知，再等最后一个本轮配对的计划播放时间（含视频发送补偿）
     async def play_to_end(self, reply):
-        await reply.rendered.wait()
-        if reply.failed or reply.tail is None:
-            # 说明：Renderer 没有返回任何回复帧
-            raise ValueError("Renderer returned no reply frames")
+        await reply.scheduled.wait()
+        if reply.tail is None:
+            raise ValueError("TTS returned no audio")
         end = self.origin + (reply.tail + 1) * PAIR_SECONDS + self.video_delay
         await asyncio.sleep(max(0, end - asyncio.get_running_loop().time()))
-        if reply.failed:
-            # 说明：播放过程中 Renderer 连接断开
-            raise ValueError("Renderer disconnected during playback")
+        reply.trace.mark("render.end", frames=reply.frames)
 
 
-# 将 TTS 分块或完整音频转换为 Renderer 的16kHz mono s16 PCM，并以异步生成器逐块交付
 async def resample_reply(queue, rate):
     resampler = AudioResampler(format="s16", layout="mono", rate=SAMPLE_RATE)
     remainder = b""

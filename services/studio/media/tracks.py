@@ -161,13 +161,17 @@ class StudioTrack(MediaStreamTrack):
         reply = pair[2] if pair and self.session.direct_stream is None else None
         trace = reply.trace if reply is not None else None
         if trace and self.last_turn != trace.identifier:
+            if not audio:
+                # 新轮首帧缺失时只能回退到待机画面，不能沿用上轮口型。
+                self.direct_last_video = self.direct_idle_video
             self.last_turn = trace.identifier
             trace.mark(f"media.{self.kind}_first_frame")
         # 首个有声配对分别记录音频实际读取对应半帧和视频首次读取不早于目标配对的事件
         if reply is not None and reply.voiced_slot is not None:
             if audio and tick == reply.voiced_slot * 2 + reply.voiced_half:
                 trace.mark("media.audio_first_voiced_pair")
-            if not audio and slot >= reply.voiced_slot and self.voiced_video_turn != trace.identifier:
+            if (not audio and pair[1] is not None and slot >= reply.voiced_slot
+                    and self.voiced_video_turn != trace.identifier):
                 self.voiced_video_turn = trace.identifier
                 trace.mark("media.video_first_voiced_pair")
         if audio:

@@ -6,6 +6,8 @@
 
 ## 使用说明
 
+快速跳转：[Python 语法糖与 JS 对照](#python-sugar) · [第 10 课独立验收](lesson-10.md#final-check)
+
 你有前端基础，这是学习 Python 的优势——两种语言有许多可迁移的核心概念，也有重要的执行时机、对象语义、类型与异常行为差异。
 
 阅读每课讲义时，先看本表对应章节的 JS 对照，再读 Python 代码，结合讲义中的输出预测、语义差异和 Studio 易错点进行验证。
@@ -261,3 +263,92 @@ JS 调用 async 函数会立即执行到首次 await；Python 调用 async def �
 12. 有界队列用于背压；异步生成器需要正确完成或关闭。
 
 各课讲义在讲解具体概念时穿插了更详细的 JS/Python 对照示例。随实际学习记录新发现的易错点并补充到本表。
+
+<a id="python-sugar"></a>
+## 十一、Python 语法糖与 JS 对照
+
+这里把常见简写、惯用写法和容易混淆的语法放在一起。读代码时先看符号出现的位置，再判断它做了什么。
+
+### 1. 用一行表达选择、比较和格式化
+
+| 意图 | JavaScript | Python | 容易误读的地方 |
+| --- | --- | --- | --- |
+| 条件表达式 | `ok ? "成功" : "失败"` | `"成功" if ok else "失败"` | 真值分支写在条件前面，只计算选中的分支 |
+| 区间判断 | `0 <= x && x < 10` | `0 <= x < 10` | Python 链式比较只求值一次中间表达式。JS 照抄会把第一次比较的布尔值拿去比较 |
+| 空值兜底 | `x ?? 3` | `x if x is not None else 3` | `x or 3` 会替换 0、空字符串、空列表等假值 |
+| 字典缺键兜底 | `Object.hasOwn(d, "n") ? d.n : 3` | `d.get("n", 3)` | 键存在且值为 `None` 时仍返回 `None`。默认值表达式会先求值 |
+| 保留两位小数 | `seconds.toFixed(2) + "s"` | `f"{seconds:.2f}s"` | 冒号后是格式说明，结果为字符串 |
+| 调试变量 | `console.log({name})` | `print(f"{name=}")` | Python 会打印表达式名和它的值，如 `name='LLM'` |
+| 赋值并判断 | `while ((chunk = read()))` | `while chunk := read():` | `:=` 会绑定变量并返回该值。遇到空字符串也会退出 |
+
+**队列中的 0 也是有效数据时**，明确判断结束标记。括号决定赋给变量的是数据还是布尔值。
+
+```python
+while (chunk := await queue.get()) is not None:
+    consume(chunk)
+```
+
+### 2. 解包、收集与展开
+
+| 用法 | JavaScript | Python |
+| --- | --- | --- |
+| 交换变量 | `[a, b] = [b, a]` | `a, b = b, a` |
+| 取首项和剩余项 | `const [first, ...rest] = xs` | `first, *rest = xs` |
+| 取首尾及中间部分 | `xs[0], xs.slice(1, -1), xs.at(-1)` 分别取值 | `first, *middle, last = xs` |
+| 合并列表 | `[...a, ...b]` | `[*a, *b]` |
+| 合并字典 | `{...a, ...b}` | `{**a, **b}`，同名键以后者为准 |
+| 传递位置参数 | `fn(...args)` | `fn(*args)` |
+| 收集位置参数 | `function fn(...args) {}` | `def fn(*args): ...`，得到元组 |
+
+Python 解包会检查元素数量。`a, b = [1]` 抛出 `ValueError`，JS 的第二个变量会得到 `undefined`。Python 直接解包字典得到键，按名称取值要用 `d["name"]`。
+
+```python
+def start(name, /, *, delay=1, **options):
+    return name, delay, options
+
+config = {"delay": 2, "voice": "zh"}
+start("TTS", **config)  # ('TTS', 2, {'voice': 'zh'})
+```
+
+- 定义时，`/` 左侧只接受位置参数，单独的 `*` 后面只接受关键字参数。`**options` 收集其余关键字参数。
+- 调用时，`**config` 将字典展开成命名参数。JS 的 `start("TTS", config)` 会传入一个完整对象。Python 若同时写 `delay=1, **config`，重复传参会抛出 `TypeError`。
+
+### 3. 推导式、切片和迭代
+
+以 Studio 的事件记录为例，先看展开写法，再看简写。
+
+```python
+sent = set()
+for event in trace.events:
+    sent.add(event["stage"])
+
+sent = {event["stage"] for event in trace.events}
+required = {"media.audio_first_frame", "media.video_first_frame"}
+if not required <= sent:
+    raise ProviderError("media_sender_inactive")
+```
+
+这里的 `<=` 表示子集关系。只要缺任意一个必需事件，检查就会失败。JS 可写成 `const sent = new Set(events.map(e => e.stage))`，再用 `required.every(x => sent.has(x))` 检查数组中的必需项。
+
+| Python | JS 近似写法 | 结果 |
+| --- | --- | --- |
+| `[x * 2 for x in xs if x > 0]` | `xs.filter(x => x > 0).map(x => x * 2)` | 新列表，Python 在一次遍历里逐项筛选和转换 |
+| `{x.id: x for x in xs}` | `new Map(xs.map(x => [x.id, x]))` | 字典，重复键保留最后的值 |
+| `{x.id for x in xs}` | `new Set(xs.map(x => x.id))` | 集合，自动去重。空集合用 `set()`，`{}` 是空字典 |
+| `(x * 2 for x in xs)` | 生成器函数中逐项 `yield x * 2` | 惰性生成器，消费完后再次遍历为空 |
+| `xs[-1]`、`xs[1:4]` | `xs.at(-1)`、`xs.slice(1, 4)` | 末项、左闭右开切片。空列表取末项会抛 `IndexError` |
+| `xs[::2]`、`xs[::-1]` | `xs.filter((_, i) => i % 2 === 0)`、`[...xs].reverse()` | 每隔一项取值、反序复制，原列表不变 |
+| `for i, x in enumerate(xs):` | `for (const [i, x] of xs.entries())` | 同时取得索引和值 |
+| `for a, b in zip(xs, ys):` | 按索引配对遍历两个数组 | 默认到较短一方结束。要求等长可用 `strict=True` |
+
+### 4. 第 10 课容易写错的语法
+
+| 写法 | 怎么读 |
+| --- | --- |
+| `group.create_task(self.work("LLM", 3))` | 先用业务参数创建协程，再交给任务组。JS 调用 async 函数时就开始执行 |
+| `await asyncio.gather(*jobs)` | 将可迭代对象中的多个 awaitable 展开传入。JS 的 `Promise.all(jobs)` 直接接收可迭代对象 |
+| `async with asyncio.timeout(5):` | 冒号和缩进划定超时范围。把 `try` 放在函数体内、作用域外，才能在退出后捕获 `TimeoutError` |
+| `except* ValueError as e:` | 星号属于异常组匹配语法。多个分支可分别处理匹配项，直接成员可通过 `e.exceptions` 遍历 |
+| `except asyncio.CancelledError:` 后写 `raise` | 清理后重新抛出当前异常，类似 JS 的 `catch (err) { throw err }`。省略 `raise` 可能让任务正常返回 |
+
+**缩进决定异常捕获范围。** 在 `async def run()` 外层包一层 `try`，只能保护执行函数定义时的操作。要捕获运行中的异常，可在函数内部包住对应操作，或在调用方用 `try` 包住 `await run()`。

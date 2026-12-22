@@ -444,7 +444,9 @@ async function connect(sampleMode) {
             const context = new AudioContext({sampleRate: 48000});
             sample.context = context;
             await context.resume();
-            const response = await fetch(`/samples/${sampleMode}.mp3`);
+            // 直驱录音可以原地替换，每次点击都读取当前文件。
+            const response = await fetch(`/samples/${sampleMode}.mp3`,
+                sampleMode === "direct" ? {cache: "no-store"} : undefined);
             if (!response.ok) throw new Error("无法加载示例录音");
             // 将 MP3 的二进制数据解码成 PCM，并建立 WebRTC 可以使用的虚拟音频流
             const pcm = await context.decodeAudioData(await response.arrayBuffer());

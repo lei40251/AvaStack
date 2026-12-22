@@ -706,6 +706,17 @@ select:focus, input[type="number"]:focus {
   .topbar-controls .segmented button { flex: 1; }
   .bento { grid-template-columns: minmax(0, 1fr); }
 }
+@media (max-width: 54rem) and (orientation: portrait) {
+  .media-frame {
+    aspect-ratio: 9 / 16;
+    /* 短屏为顶部导航和通话按钮留出空间。 */
+    max-block-size: max(100vw, 100svh - 17rem);
+  }
+  /* 默认头像的 720×1280 源帧上下各有约 6px 黑边，等比放大后由外框裁去。 */
+  .bento:has(#avatar-select option[value=""]:checked) .media-frame video {
+    transform: scale(1.014);
+  }
+}
 @media (max-width: 26rem) {
   .capture-row { grid-template-columns: minmax(0, 1fr); }
 }

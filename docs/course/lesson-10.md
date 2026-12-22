@@ -275,6 +275,79 @@ asyncio.run(main())
 - [ ] 能独立使用 gather、TaskGroup，处理取消、ExceptionGroup、except* 和超时。
 - [ ] 能说清楚 Studio 回复流水的四个任务、FunASR 发送和接收协程的职责及异常清理路径。
 - [ ] 能解释为什么每轮使用新的 Future，而会话级 ASR 在句尾后继续运行；区分 Turn 的 15 秒和 ASR 关闭输入后的 3 秒。
-- [ ] 已运行综合练习，并记录预测和实测结果。
+- [x] 课堂已运行综合练习的修正版，预测与实测见下表。独立编程验收另计。
 
-下一课：异步生成器与流式流水线。
+## 五、课堂总结与实测记录
+
+**进度（2026-12-22）**　已完成讲解和分步练习，待独立编写第六节的 `main()`。复习简写见 [Python 语法糖与 JS 对照](js-python-cheatsheet.md#python-sugar)。
+
+| 掌握情况 | 课堂表现与复习重点 |
+| --- | --- |
+| 已理解 | 能解释每轮为什么要新建 Future，能预测超时后的清理耗时和任务最终状态 |
+| 基本理解 | 能区分回复任务组内外的异常类型。复习时再口述四个任务如何衔接，以及句尾和会话关闭的区别 |
+| 需要巩固 | 预测默认调度顺序，区分 gather 与 TaskGroup 失败后的行为，独立写出创建任务、等待取消和超时捕获代码 |
+
+### 读并发代码时，先问三个问题
+
+1. **谁在运行？** `work()` 创建协程对象。直接 `await work()` 在当前任务中执行。要独立调度，写 `group.create_task(self.work("LLM", 3))`，把业务参数交给 `work`。默认调度下，先创建 A、B 再 `await b`，不会让 B 插队。
+2. **谁在等什么？** `gather(a, b)` 按传入顺序返回结果。任务内部的 `results.append(name)` 按执行到该行的顺序记录。一个任务失败，已经追加的内容仍保留。Studio 每个 Turn 用新的 Future 等一次终稿，Session 的 WebSocket 可以连续接收多轮消息。
+3. **谁负责收尾？** `task.cancel()` 发出请求，`await task` 等待结束。协程捕获取消后返回 100，状态为 `done=True, cancelled=False`。清理后用裸 `raise` 重新抛出取消，最终两个状态均为 True。
+
+| 场景 | 外层看到的结果 |
+| --- | --- |
+| `gather` 中 TTS 抛出 `ValueError` | 默认立即传播该异常，其他任务可继续运行 |
+| `TaskGroup` 中 TTS 抛出 `ValueError` | 请求取消未完成的兄弟任务，等待清理后抛出 `ExceptionGroup`，用 `except* ValueError as e` 匹配，遍历 `e.exceptions` |
+| 任务组正常退出后，首帧检查失败 | 直接抛出 `ProviderError`。无论组内任务失败还是组外检查失败，Studio 都会执行外层 `finally` 中的 `stream.stop_reply(reply)` |
+| 外部取消任务组的父任务，清理成功 | 等待父任务的调用方收到 `asyncio.CancelledError`，普通 `except Exception` 捕获不到它 |
+| `asyncio.timeout` 自己的截止时间到达，取消正常传播 | 在 `async with` 外捕获 `TimeoutError`。课堂示例第 2.002 秒开始清理，第 5.006 秒才捕获超时 |
+
+**两个计时器**　Turn 创建时启动 15 秒计时，收到终稿后取消，超时仍无终稿则用空文本解除等待。LLM 和播放时间不计入。会话音频队列读到 `None`、发完剩余 PCM 后，才设置 3 秒截止时间并发送 `ASR_END`。说完一句话或沉默 30 秒都不会启动这个倒计时。
+
+### 分步练习的预测与实测
+
+三个独立模拟任务的延迟依次为 LLM 3 秒、TTS 2 秒、PLAY 1 秒。只有成功的任务才追加名称。以下为本机课堂运行记录，耗时仅供对照。
+
+| 实验 | 课堂预测或作答 | 修正版实测 |
+| --- | --- | --- |
+| 正常并发 | 提交了任务组写法，未预测顺序 | 3.002 秒，完成顺序 PLAY → TTS → LLM，按变量读取结果仍可按 LLM → TTS → PLAY 打印 |
+| TTS 失败，TaskGroup | 空列表，LLM 完成，3 秒 | 2.002 秒，只有 PLAY 成功，LLM 被取消 |
+| TTS 失败，gather | 三项结果，2 秒 | 2.002 秒捕获异常，3.002 秒 LLM 完成。异常处理后额外等待 2 秒，4.003 秒结束，结果为 PLAY、LLM |
+| 0.5 秒后取消父任务 | 调用了 `cancel()`，漏掉 `await task` | 三个已启动子任务全部清理后，外层捕获取消，结果为空 |
+| 1.5 秒超时 | PLAY 成功，LLM、TTS 取消，捕获 `TimeoutError` | 预测正确。`wait_for` 和 `timeout` 均约 1.501 秒结束 |
+
+<a id="final-check"></a>
+## 六、独立编程验收（待完成）
+
+使用 Python 3.11+。下列函数模拟三个独立操作，保留函数定义，独立补全 `main()`。
+
+```python
+import asyncio
+
+async def llm():
+    await asyncio.sleep(1)
+    return "你好"
+
+async def tts():
+    await asyncio.sleep(2)
+    return "语音数据"
+
+async def render():
+    await asyncio.sleep(3)
+    return "视频数据"
+
+async def main():
+    # 在这里完成验收题
+    pass
+
+asyncio.run(main())
+```
+
+- [ ] 用 `TaskGroup` 并发启动三个任务，保存任务引用。
+- [ ] 用 `asyncio.timeout(5)` 限制整个任务组的运行时间。
+- [ ] 全部成功后按 LLM、TTS、渲染顺序打印三个返回值。
+- [ ] 超时时打印“执行超时”，避免读取未完成或已取消任务的结果。
+- [ ] 用 `finally` 保证成功、超时或其他异常时都打印一次“释放资源”。
+
+先预测，再运行。用 5 秒验证成功路径，再仅将超时改为 1.5 秒验证超时路径。记录两次输出和耗时，解释为什么在超时作用域外捕获异常。完成独立作答和核对后再更新课程进度。
+
+下一课：[异步生成器与流式流水线](lesson-11.md)。
