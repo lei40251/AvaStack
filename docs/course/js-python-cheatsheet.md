@@ -247,6 +247,18 @@ JS 调用 async 函数会立即执行到首次 await；Python 调用 async def �
 
 ---
 
+### 第 11 课随堂易错点
+
+| 场景 | JS / TS | Python |
+| --- | --- | --- |
+| 取下一项 | `it.next()` 返回含 `done` 的对象 | `next(it)` 直接返回值，结束时抛出 `StopIteration` |
+| 异步取项 | `for await (const x of stream)` | `async for x in stream`，循环体执行完才请求下一项 |
+| 取空队列 | 空数组 `shift()` 返回 `undefined` | `await q.get()` 等待数据，取到约定的 `None` 才退出消费循环 |
+| 赋值并判断 | `(x = await get()) !== null` | `(x := await q.get()) is not None`，保留空字符串和 0 |
+| 异步回调 | `fn(data)` 已开始执行异步函数体 | 调用协程函数只得到协程对象，使用 `await fn(data)` 执行并等待完成 |
+
+参见[第 11 课课堂记录](lesson-11.md#class-notes)中的分句、播放耗时和背压推演。
+
 ## 十、最容易踩的 JS → Python 思维差异
 
 1. 大写常量名称是约定；if/for 不创建独立块级作用域。

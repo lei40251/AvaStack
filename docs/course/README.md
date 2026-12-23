@@ -25,7 +25,7 @@
 
 - **更新时间**：2026-12-22
 - **已完成**：第 01–07 课（阶段二 Python 基础结业）、第 08 课（装饰器与 dataclass）、第 09 课（异步编程基础）—— 阶段三进阶机制进行中
-- **当前学习**：第 10 课讲解及分步练习已完成，继续 [独立编程验收](lesson-10.md#final-check)。通过后进入第 11 课。可先复习 [Python 语法糖与 JS 对照](js-python-cheatsheet.md#python-sugar)。
+- **当前学习**：第 10 课讲解及分步练习、第 11 课讲解及随堂推演已完成。参见[第 11 课课堂记录与答疑](lesson-11.md#class-notes)。[第 10 课独立编程验收](lesson-10.md#final-check)仍待完成，[第 11 课动手与验收](lesson-11.md#practice)暂缓。继续新课可从[第 12 课](lesson-12.md)开始。
 - **学习者背景**：原本做前端开发、熟悉 JavaScript；Python 零基础起步；目标为"能改项目 + 掌握 Python"；形式为"先大纲讲义，后逐课互动"，讲解参照 JS 对照
 - **讲义准备**：第 01–22 课均已复核定稿。讲义准备状态与学员实际完成进度分别记录。
 - **回顾安排**：第 10 课综合练习复用前 9 课知识；其余未完成任务按关联内容在后续课中补做。
@@ -49,7 +49,7 @@ WorkBuddy 会读取大纲及所选课次的讲义，按其中的主题、对比�
 
 在全新的电脑或会话里，第一句话这样说：
 
-> 我在学 AvaStack 的 Studio 课程。请先读 `docs/course/README.md` 和 `docs/course/COURSE-PLAN.md`，从第 10 课第六节独立编程验收继续，保留已完成的分步练习记录。
+> 我在学 AvaStack 的 Studio 课程。请先读 `docs/course/README.md` 和 `docs/course/COURSE-PLAN.md`。第 11 课已讲完，保留第 10、11 课待补的编程验收，从第 12 课开始讲解。
 
 要点：
 
