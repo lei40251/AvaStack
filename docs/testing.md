@@ -24,6 +24,10 @@ PYTHONPATH=services python tests/integration/smoke_direct.py http://127.0.0.1:29
 
 `tests/integration/verify_continuous_reply.py <INT8 XML> <头像目录>` 会启动独立的临时 Studio 和 Renderer，需要可达的 ASR、LLM 和 TTS，支持 `--loopback` 模拟外放。 `tests/integration/bench_wav2lip_direct.py` 使用同样的两个位置参数测实时渲染。 `tests/integration/smoke_demo.py` 面向 `legacy-ui` 的独立容器入口。
 
+## 中文附和与打断识别
+
+[Easy-Turn 选型与离线测试](easy-turn.md) 记录了同一批 100 条中文录音的量化、硬件和短音频对比。该实验独立于 Demo，尚未接入通话。
+
 ## 正式部署与弱网
 
 - [RTP 收发审查和弱网基线](../tests/rtp-baseline.md) 提供固定录音的包级测试、隔离 Chrome 测试、复现命令和首轮结果。
