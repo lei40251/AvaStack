@@ -179,8 +179,46 @@ async def lifespan(self, app):
 
 关闭会话需要连接池仍可用，否则模型流和会话清理可能同时遇到已关闭连接。实际代码中 SIP 启动先于主体 try/yield；SipEndpoint.start() 自身负责部分初始化失败后的 libDestroy。学习时应区分进入失败、业务异常和正常关闭。
 
-JS 里 async generator 的 return/close 行为依具体 API 实现，Python 的 aclosing 则在提前退出时显式等待异步生成器关闭。[llm_client.py](../../services/studio/providers/llm_client.py) 还使用 aclosing(self._reply_chunks(...))：即使中途异常或停止消费，也可以在同一异步作用域内回收生成器及其响应。
+### 提前退出时关闭异步生成器
 
+JS 的 `for await...of` 提前跳出时会调用迭代器提供的 `return()` 并等待结果。Python 的 `async for` 提前 `break` 时，不能保证立即关闭异步生成器。[Studio 的 LLM 分句代码](../../services/studio/providers/llm_client.py#L90-L95) 用 `aclosing` 包住 `_reply_chunks()`，离开 `async with` 时会等待 `aclose()`，让生成器退出内部的 HTTP 响应上下文。
+
+下面的独立示例只消费第一段。将 `break` 后的打印放在两个代码块之间，可以看清关闭时机。
+
+```python
+import asyncio
+from contextlib import aclosing
+
+async def chunks():
+    try:
+        yield "第一段"
+        yield "第二段"
+    finally:
+        print("关闭流")
+
+async def main():
+    async with aclosing(chunks()) as stream:
+        async for chunk in stream:
+            print(chunk)
+            break
+        print("已跳出循环")
+    print("已退出上下文")
+
+asyncio.run(main())
+```
+
+输出顺序为「第一段 → 已跳出循环 → 关闭流 → 已退出上下文」。
+
+### 第 12 课总结
+
+- **资源何时释放？** 成功进入 `with` 或 `async with` 后，退出时自动调用退出方法。多个上下文按进入的逆序退出。进入阶段失败时，已经获取的部分资源需要自行清理。
+- **异常去了哪里？** `finally` 执行清理，异常默认继续传播。清理代码本身也可能失败，同一个 `finally` 后面的语句可能被跳过。
+- **谁在使用资源？** `@asynccontextmanager` 正常路径只 `yield` 一次。Studio 的 `lifespan` 由 aiohttp 包装，启动时运行到 `yield`，服务期间暂停，关闭时恢复。
+- **Studio 按什么顺序退出？** 正常路径先拒绝新 SIP 呼叫，再并发关闭会话，停止 SIP，最后释放共享 HTTP 连接池。`gather(return_exceptions=True)` 等待各会话结束，把单个任务的异常收进结果列表。
+
+本课讲解与随堂推演已结束，以下独立动手与验收待完成。
+
+<a id="practice"></a>
 ## 四、动手与验收
 
 将 connection 示例扩展为一个共享客户端和两个会话：
