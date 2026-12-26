@@ -1,8 +1,90 @@
-# SIP 独立通话接入计划
+# Studio SIP 接入与联调
 
-目标是让同一个服务号码接听多路相互独立的数字人通话，保留 WebRTC 入口。每次 SIP 呼入建立一个自动对话 Session，使用 FunASR 长连接持续识别、分轮和打断。当前已接入 PJSIP UDP 呼入和 aiortc PCMA 双向语音，默认关闭。已验证本机直呼和 FreeSWITCH 实验环境静态中继。
+Studio 支持 SBC 分机注册和静态 Trunk，保留 WebRTC 入口。每次 SIP 呼入建立独立对话 Session，支持 PCMA 双向语音和 H.264 数字人视频。
 
-## Windows 本机接入
+## 本机 Docker 版 7115
+
+当前项目目录在 Windows 映射为 `F:\home\officepc\workspace\Products\AvaStack-studio`，在 Ubuntu 中为 `/home/officepc/workspace/Products/AvaStack-studio`。未映射 F 盘时，可在资源管理器打开 `\\wsl.localhost\Ubuntu\home\officepc\workspace\Products\AvaStack-studio`。
+
+| 相对项目根目录的路径 | 容器内路径 | 用途 |
+|---|---|---|
+| `.env` | `/repo/.env` | 本机 SIP 注册和 TURN 凭据 |
+| `services/` | `/repo/services/` | Studio 源码，含 [SIP 信令](../services/studio/sip/signaling.py) 和 [媒体与 TURN](../services/studio/sip/media.py) |
+| `.local/pjsip/linux/` | `/pj/` | Linux Python 3.12 的 PJSUA2 绑定 |
+| `state/demo/` | `/data/` | Studio 运行数据 |
+
+### 启动、重启和停止
+
+以下 PowerShell 命令可在任意目录执行，按需选一条。它们依赖本机已有的 `avastack-7115-studio` 容器。通话前确认 GPU 渲染器 `avastack-7115-gpu` 和 FunASR、MeloTTS、Qwen 已运行。不要同时启动占用 29500 端口或注册同一号码的其他 Demo。
+
+```powershell
+# 启动 Studio，自动分配 TURN 并注册 7115
+wsl.exe -d Ubuntu --cd / -- docker start avastack-7115-studio
+
+# 修改挂载的源码或 .env 后重启，当前通话会断开
+wsl.exe -d Ubuntu --cd / -- docker restart avastack-7115-studio
+
+# 正常停止，等待 SIP 注销和 TURN 释放
+wsl.exe -d Ubuntu --cd / -- docker stop avastack-7115-studio
+```
+
+[健康检查](http://127.0.0.1:29500/healthz) 返回 `{"ready": true}` 表示 HTTP 服务就绪。拨打 **7115** 前，还要确认本次启动的日志中有四路 TURN 分配和有效期大于 0 的注册成功记录。
+
+### 注册与静态 Trunk 配置
+
+本机使用以下配置。分机鉴权和 TURN 凭据保留在本机 `.env`，完整字段见 [.env.example](../.env.example)。进程环境变量优先于文件。
+
+```dotenv
+STUDIO_SIP_PORT=15062
+STUDIO_SIP_REGISTER=1
+STUDIO_SIP_BIND=auto
+STUDIO_SIP_USERNAME=7115
+STUDIO_SIP_TURN_URLS=turn:5g.vsbc.com:60000?transport=udp
+STUDIO_SIP_TURN_REFRESH_SECONDS=15
+```
+
+- 端口为 0 时关闭 SIP。端口非零且 `STUDIO_SIP_REGISTER=1` 时，Studio 自动注册、续期和注销。TURN 用户名和密码分别填入 `STUDIO_SIP_TURN_USERNAME` 和 `STUDIO_SIP_TURN_CREDENTIAL`。当前一组中继同时只接听一路 SIP。
+- 静态 Trunk 使用 `STUDIO_SIP_REGISTER=0`，通过 `STUDIO_SIP_PEER` 限定来源 IPv4，无需注册和 TURN。Docker 部署还需确保对端能直接访问 SIP 和媒体 UDP 端口。
+
+### 实时查看注册和通话日志
+
+在 PowerShell 中运行。第一条显示完整日志，第二条在 WSL 内过滤，按 `Ctrl+C` 只结束跟踪。去掉 `-f` 可单次查看最近的记录。时间戳末尾的 `Z` 表示 UTC。
+
+```powershell
+wsl.exe -d Ubuntu --cd / -- docker logs -t --tail 100 -f avastack-7115-studio
+
+wsl.exe -d Ubuntu --cd / --exec sh -c 'docker logs -t --tail 100 -f avastack-7115-studio 2>&1 | grep --line-buffered -e REGISTER -e SIP -e TURN -e RTP -e RTCP'
+```
+
+| 日志关键字 | 含义 |
+|---|---|
+| `REGISTER 200 OK，有效期 60 秒` | 注册或续期成功。有效期由 SBC 决定 |
+| `REGISTER 200 OK，有效期 0 秒` | 注销成功 |
+| `TURN audio RTP`、`TURN audio RTCP`、`TURN video RTP`、`TURN video RTCP` | 四路中继已分配，端口可能随启动变化 |
+| `TURN refresh ... TTL=600` | 中继刷新成功，剩余有效期为 600 秒。正常刷新仅在 DEBUG 级别输出，刷新失败仍记录错误 |
+| `收到 INVITE 来电`、`信令来源` | 主叫、被叫和实际信令来源。按 Call-ID 追踪同一通电话，创建会话后还有 session 标识 |
+| `接受来电 INVITE 200 OK` | 已应答，记录音视频编码、TURN 或直连。此时还要等待 ACK |
+| `拒接 INVITE`、`应答失败` | 查看拒接原因、状态码或发送异常 |
+| `通话已接通 CONFIRMED` | 对端已确认接通 |
+| `通话结束 DISCONNECTED` | 查看状态码、原因和接通时长。有明确事件时区分对端 BYE、对端 CANCEL、本端挂断和拒接 |
+| `SIP 媒体资源已释放` | 本通话的媒体流已关闭，注册模式下中继可供下次来电复用 |
+| `中继 ... 对端`、`收到对端首包` | 已绑定媒体对端、对应通道开始收包 |
+| `结束，提交 ... 包，发送错误 ... 次，收到 ... 包` | 本次媒体流结束，按通道统计收发情况 |
+| `TURN allocation deleted` | 中继分配已释放 |
+
+例如，7115 实测中音频 RTP 提交 2552 包、收到 2547 包，视频 RTP 提交 16368 包，发送错误均为 0。数字人视频为单向下行，视频 RTP 收到 0 包符合该模式。挂断方向以信令日志为准，媒体发送统计不能证明远端已播放。
+
+### PowerShell 中文乱码
+
+优先使用上面的 WSL 内过滤命令，避免中文先经过 PowerShell 的 `Select-String` 管道。如果仍有乱码，在当前 PowerShell 窗口执行以下命令再查看日志，无需重启 Studio。
+
+```powershell
+chcp 65001
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+$OutputEncoding = [Console]::OutputEncoding
+```
+
+## Windows 本机静态 Trunk 接入
 
 在项目根目录使用 Windows x64 和 Demo 的 Python 3.12。当前机器已将第三方 PJSUA2 绑定放在 `.local/pjsip/win`，新环境才需要安装。安装时使用带 pip 的 Python 3.12 执行以下命令。
 
@@ -13,6 +95,7 @@ py -3.12 -m pip install --only-binary=:all: --no-deps --require-hashes -r servic
 启动 Demo 前设置以下环境变量。端口为 0 或未设置时不开启 SIP，不导入绑定。
 
 ```powershell
+$env:STUDIO_SIP_REGISTER = '0'
 $env:STUDIO_SIP_PORT = '5060'
 $env:STUDIO_SIP_BIND = '127.0.0.1'
 $env:STUDIO_SIP_PEER = '127.0.0.1'

@@ -5,6 +5,10 @@
 下游：media/tracks.py、renderer/protocol.py、rtc/opus_receive.py、rtc/video_send.py。
 """
 import asyncio  # 标准库 asyncio：async/await 协程与事件循环
+import logging
+from contextlib import asynccontextmanager
+from aioice import stun, turn
+
 import base64  # 标准库 base64：Base64 编解码
 import re  # 标准库 re：正则表达式
 import secrets  # 标准库 secrets：安全随机数
@@ -110,6 +114,8 @@ def select_media(sdp, peer, kind, secure=False):
                 return index, port, control, 8, crypto
             return
         # 视频使用96~127动态类型，要求 H264/90000、packetization-mode=1及兼容的Baseline等级
+        # 优先选择与 Answer 完全相同的显式 profile，再沿用原来的兼容顺序。
+        fallback = None
         for pt in line[3:]:
             if not re.fullmatch("[0-9]{2,3}", pt) or not 96 <= int(pt) <= 127:
                 continue
@@ -120,13 +126,17 @@ def select_media(sdp, peer, kind, secure=False):
             params = dict(re.findall(r"([\w-]+)\s*=\s*([^;\s]+)", fmt[1].lower())) if fmt else {}
             profile = params.get("profile-level-id", "42e01f")
             if params.get("packetization-mode") == "1" and re.fullmatch("42[0-9a-f]{4}", profile) and int(profile[-2:], 16) >= 31:
-                return index, port, control, int(pt), crypto
-        return
+                candidate = index, port, control, int(pt), crypto
+                if params.get("profile-level-id") == "42e01f":
+                    return candidate
+                if fallback is None:
+                    fallback = candidate
+        return fallback
 
 
 class SipMedia:
     # 每个 SipMedia 代表音频或视频各自的一对 RTP/RTCP UDP 套接字及可选 SRTP 会话
-    def __init__(self, settings, kind, offer):
+    def __init__(self, settings, kind, offer, *, relay=None):
         self.kind = kind
         # 解包 select_media 返回的五项；星号解包 crypto 为独立的 tag 和对端密钥参数
         self.index, port, control, self.pt, crypto = offer
@@ -134,25 +144,33 @@ class SipMedia:
         self.dest = (settings.sip_peer, port)
         self.rtcp_dest = (settings.sip_peer, control)
         self.bind = settings.sip_bind
-        # 最多尝试20次随机偶数端口，用于绑定 RTP 及紧邻的奇数 RTCP 端口
-        for _ in range(20):
-            local = 30000 + 2 * secrets.randbelow(15000)
-            self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            self.control = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            try:
-                self.sock.bind((self.bind, local))
-                self.control.bind((self.bind, local + 1))
-                break
-            # 绑定失败立即关闭已创建的两个 socket，继续试其他端口
-            except OSError:
-                self.sock.close()
-                self.control.close()
-        # for 的 else 仅在未执行 break 的情况下运行，表示所有端口尝试都失败
+        self.relay = relay
+        if relay:
+            # 同步 SDP 回调只能使用已经分配好的中继。RTP 与 RTCP 端口不一定相邻。
+            self.sock, self.control = relay
+            self.bind = self.sock.getsockname()[0]
+            self.sock.attach(self.dest)
+            self.control.attach(self.rtcp_dest)
         else:
-            raise OSError("没有可用的 RTP/RTCP 端口对")
-        # 非阻塞 socket 必须由当前 asyncio 循环接管读写，不能卡住其他会话
-        self.sock.setblocking(False)
-        self.control.setblocking(False)
+            # 最多尝试20次随机偶数端口，用于绑定 RTP 及紧邻的奇数 RTCP 端口
+            for _ in range(20):
+                local = 30000 + 2 * secrets.randbelow(15000)
+                self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                self.control = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                try:
+                    self.sock.bind((self.bind, local))
+                    self.control.bind((self.bind, local + 1))
+                    break
+                # 绑定失败立即关闭已创建的两个 socket，继续试其他端口
+                except OSError:
+                    self.sock.close()
+                    self.control.close()
+            # for 的 else 仅在未执行 break 的情况下运行，表示所有端口尝试都失败
+            else:
+                raise OSError("没有可用的 RTP/RTCP 端口对")
+            # 非阻塞 socket 必须由当前 asyncio 循环接管读写，不能卡住其他会话
+            self.sock.setblocking(False)
+            self.control.setblocking(False)
         self.state = "connected"
         self._stats_id = "sip-" + kind
         self.sender = self.receiver = None
@@ -170,6 +188,9 @@ class SipMedia:
         profile = "RTP/SAVP" if self.sdes else "RTP/AVP"
         parts[n] = (f"{self.kind} {self.sock.getsockname()[1]} {profile} {self.pt}\r\n"
                     f"c=IN IP4 {self.bind}\r\n")
+        if self.relay:
+            ip, port = self.control.getsockname()
+            parts[n] += f"a=rtcp:{port} IN IP4 {ip}\r\n"
         if self.sdes:
             parts[n] += self.sdes.attribute
         # 音频双向 PCMA 每包20ms；视频只向对端发送 H264 数字人画面
@@ -208,20 +229,30 @@ class SipMedia:
                         ) if hasattr(stat, k)})
         return rows
 
+    async def _send_packet(self, sock, data, addr):
+        if self.relay:
+            sock.sendto(data, addr)
+        else:
+            await asyncio.get_running_loop().sock_sendto(sock, data, addr)
+
+    async def _receive_packet(self, sock):
+        if self.relay:
+            return await sock.recvfrom()
+        return await asyncio.get_running_loop().sock_recvfrom(sock, 8192)
+
     # 分辨 RTP 和 RTCP，再按相应 UDP 套接字与 SRTP/SRTCP 加密方式发送
     async def _send_rtp(self, data):
-        loop = asyncio.get_running_loop()
         if is_rtcp(data):
             if self.sdes:
                 data = self.sdes.tx.protect_rtcp(data)
-            await loop.sock_sendto(self.control, data, self.rtcp_dest)
+            await self._send_packet(self.control, data, self.rtcp_dest)
         else:
             if self.sdes:
                 data = self.sdes.tx.protect(data)
             # 视频采用码率节奏控制，避免编码器短时间集中发送大量分片造成网络拥堵
             if self.policy:
                 await self.policy.pace(len(data))
-            await loop.sock_sendto(self.sock, data, self.dest)
+            await self._send_packet(self.sock, data, self.dest)
 
     # 替换默认 H264 编码器并包装下一帧编码方法，每隔约1秒请求关键帧
     def pace_video(self, sender):
@@ -245,9 +276,8 @@ class SipMedia:
 
     # 非阻塞接收 UDP 音频；只允许收到来自协商指定 IP 和端口的数据
     async def read_audio(self, receiver):
-        loop = asyncio.get_running_loop()
         while True:
-            data, addr = await loop.sock_recvfrom(self.sock, 8192)
+            data, addr = await self._receive_packet(self.sock)
             if addr != self.dest:
                 continue
             # 加密通话先认证解密 SRTP，再解析 RTP 头；错误密钥或无效协议包直接忽略
@@ -261,9 +291,8 @@ class SipMedia:
 
     # RTCP 控制包包含统计、反馈、结束等信息，按协商对端来源校验并分别交给收发端
     async def read_control(self, sender, receiver):
-        loop = asyncio.get_running_loop()
         while True:
-            data, addr = await loop.sock_recvfrom(self.control, 8192)
+            data, addr = await self._receive_packet(self.control)
             if addr != self.rtcp_dest:
                 continue
             try:
@@ -321,3 +350,114 @@ class SipMedia:
         self.state = "closed"
         self.sock.close()
         self.control.close()
+
+
+# 注册模式在接听前预分配音视频各自的 RTP、RTCP 中继，供同步 SDP 回调使用。
+class SipTurnClient(turn.TurnClientUdpProtocol):
+    async def refresh(self, time_to_expiry):
+        # 服务端固定返回 600 秒。空闲时也要维持 UDP 映射，避免下一次呼叫出现 437。
+        while True:
+            await asyncio.sleep(min(self.refresh_seconds, time_to_expiry / 2))
+            request = stun.Message(stun.Method.REFRESH, stun.Class.REQUEST)
+            request.attributes["LIFETIME"] = self.lifetime
+            try:
+                response, _ = await self.request_with_retry(request)
+                time_to_expiry = response.attributes.get("LIFETIME", 0)
+                if not time_to_expiry:
+                    raise ConnectionError("TURN 分配已失效")
+                logging.debug("TURN refresh %s TTL=%s", self.relayed_address, time_to_expiry)
+            except (OSError, stun.TransactionError) as exc:
+                logging.error("TURN refresh %s failed: %s", self.relayed_address, exc)
+                self.transport.close()
+                return
+
+
+async def create_relay(server, username, password, refresh_seconds):
+    udp, client = await asyncio.get_running_loop().create_datagram_endpoint(
+        lambda: SipTurnClient(server, username, password, 600, 500), remote_addr=server)
+    try:
+        udp.get_extra_info("socket").setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, turn.UDP_SOCKET_BUFFER_SIZE)
+        client.refresh_seconds = refresh_seconds
+        protocol = Relay()
+        # 与 aioice.create_turn_endpoint 相同的连接步骤，使用短周期刷新。
+        await turn.TurnTransport(client)._connect(protocol)
+        return protocol
+    except BaseException:
+        udp.close()
+        raise
+
+
+class Relay(asyncio.DatagramProtocol):
+    def __init__(self):
+        self.errors = 0
+        self.peer = None
+        self.closed = asyncio.Event()
+        self.queue = asyncio.Queue(maxsize=256)
+
+    def connection_made(self, transport):
+        self.transport = transport
+
+    def getsockname(self):
+        return self.transport.get_extra_info("sockname")
+
+    def connection_lost(self, exc):
+        self.closed.set()
+
+    def error_received(self, exc):
+        self.errors += 1
+        if self.errors == 1 or self.errors % 500 == 0:
+            logging.error("TURN %s 发送失败 %s 次 %s", self.label, self.errors, exc)
+        if "437" in str(exc):
+            self.closed.set()
+
+    def attach(self, peer):
+        self.peer = peer
+        self.rx = self.tx = self.errors = 0
+        logging.info("%s 中继 %s 对端 %s", self.label, self.getsockname(), peer)
+
+    def sendto(self, data, addr):
+        if self.closed.is_set() or addr != self.peer:
+            raise OSError("TURN 分配失效或对端不匹配")
+        self.transport.sendto(data, addr)
+        self.tx += 1
+
+    def datagram_received(self, data, addr):
+        if addr == self.peer and not self.queue.full():
+            self.queue.put_nowait((data, addr))
+            self.rx += 1
+            if self.rx == 1:
+                logging.info(f"{self.label} 收到对端首包，{len(data)} 字节")
+
+    async def recvfrom(self):
+        return await self.queue.get()
+
+    def close(self):
+        # 注册模式只允许一通 SIP 呼叫。摘掉旧对端并清空队列，下一通复用分配。
+        logging.info(f"{self.label} 结束，提交 {self.tx} 包，发送错误 {self.errors} 次，收到 {self.rx} 包")
+        self.peer = None
+        self.queue = asyncio.Queue(maxsize=256)
+
+
+@asynccontextmanager
+async def allocate_relays(server, username, password, *, refresh_seconds=15):
+    relays = {}
+    try:
+        async with asyncio.timeout(25):
+            for kind in ("audio", "video"):
+                relays[kind] = []
+                for channel in ("RTP", "RTCP"):
+                    protocol = await create_relay(server, username, password, refresh_seconds)
+                    protocol.label = f"{kind} {channel}"
+                    relays[kind].append(protocol)
+                    logging.info(f"TURN {protocol.label} {protocol.getsockname()}")
+        yield relays
+    finally:
+        active = [r for pair in relays.values() for r in pair]
+        for r in active:
+            r.transport.close()
+        if active:
+            try:
+                async with asyncio.timeout(8):
+                    await asyncio.gather(*(r.closed.wait() for r in active))
+            except TimeoutError:
+                logging.warning("等待 TURN 中继释放超时")

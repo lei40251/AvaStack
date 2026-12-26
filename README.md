@@ -157,7 +157,7 @@ bash bin/studio local-llm up -d --no-build --pull never
 | [音频弱网](docs/audio-resilience.md) | RED、Opus FEC、PLC 与抓包排查 |
 | [术语表](docs/glossary.md) | 媒体与协商术语 |
 | [联调记录](docs/media-integration.md) | 2026-12-06 测试范围与结果 |
-| [SIP 接入](docs/sip-plan.md) | 电话接入、依赖安装与本机回环 |
+| [SIP 接入](docs/sip-plan.md) | [本机 Docker 版 7115](docs/sip-plan.md#本机-docker-版-7115) 的目录、启停、注册和通话日志、中文乱码处理，以及静态 Trunk 联调 |
 | [测试指南](docs/testing.md) | 单元测试、Demo 联调与弱网验证 |
 | [离线交付](docs/deployment.md) | 镜像、模型、离线依赖与交付验收 |
 

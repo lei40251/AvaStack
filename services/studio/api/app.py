@@ -5,6 +5,9 @@
 下游：api/webrtc.py、api/avatar.py、api/diagnostics.py、config.py、providers/model_clients.py、session/session_manager.py、media/tracks.py、sip/signaling.py。
 """
 
+import asyncio
+import os
+from contextlib import AsyncExitStack
 import logging  # 标准库 logging：日志记录
 import weakref  # 标准库 weakref：弱引用
 from dataclasses import replace  # 标准库 dataclasses：数据类
@@ -70,7 +73,8 @@ class StudioApp:
         self.settings.data_dir.mkdir(parents=True, exist_ok=True)
         # 所有会话共用 HTTP 连接池，退出时先关闭会话，再关闭连接池。
         # 共享 ClientSession 管理 HTTP 连接池；async with 确保所有模型连接最终被关闭
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=75)) as http_client:
+        async with (aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=75)) as http_client,
+                    AsyncExitStack() as resources):
             # 合成缓存按引擎隔离，同一句话也要使用所选音色合成。
             for engine, selected in self.tts_settings.items():
                 self.tts_providers[engine] = ModelClients(http_client, selected)
@@ -80,7 +84,11 @@ class StudioApp:
                 from ..sip.signaling import SipEndpoint  # 项目内：SIP 信令端点 SipEndpoint
 
                 sip = SipEndpoint(self.settings, self.sessions, self.tts_providers["melo"])
-                sip.start()
+                await resources.enter_async_context(sip.running())
+            # Windows 后台进程没有控制台信号，通过本次启动独有的文件请求正常退出。
+            stop_file = os.getenv("STUDIO_DEMO_STOP_FILE")
+            if stop_file:
+                watcher = asyncio.create_task(_watch_stop(Path(stop_file)))
             # yield 将控制权交还给 HTTP 应用，应用此时正常服务请求
             try:
                 yield
@@ -88,9 +96,10 @@ class StudioApp:
                 # 先拒绝新 SIP 呼叫，再关闭共享 SessionManager 中所有连接，最后停止信令端点
                 if sip:
                     sip.accepting = False
+                if stop_file:
+                    watcher.cancel()
+                    await asyncio.gather(watcher, return_exceptions=True)
                 await self.sessions.close_all()
-                if sip:
-                    await sip.stop()
 
     # 按路由中的会话标识查找对象，已回收的会话转换为 HTTP 404
     # match_info 从 URL 路由占位符取出 session ID；已失效或正在关闭的对象返回404
@@ -176,8 +185,14 @@ def create_app(settings):
     return application
 
 
+async def _watch_stop(path):
+    while not path.exists():
+        await asyncio.sleep(0.5)
+    raise web.GracefulExit()
+
+
 # 程序主入口加载环境配置和日志设置，再运行 aiohttp HTTP 服务器的事件循环
 def main():
     logging.basicConfig(level=logging.INFO)
-    config = Settings.load()
+    config = Settings.load(sip_env=Path(__file__).resolve().parents[3] / ".env")
     web.run_app(create_app(config), host=config.bind_host, port=config.port)

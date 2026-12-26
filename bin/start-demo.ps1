@@ -15,9 +15,19 @@ $root = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath(
 $dataDir = Join-Path $root 'state\demo'
 $processFile = Join-Path $dataDir 'windows-processes.json'
 
-function Stop-DemoProcess([int]$ProcessId, [long]$StartedAt) {
+function Stop-DemoProcess([int]$ProcessId, [long]$StartedAt, [string]$StopToken) {
     $running = Get-Process -Id $ProcessId -ErrorAction SilentlyContinue
     if ($running -and $running.StartTime.ToUniversalTime().Ticks -eq $StartedAt) {
+        if ($StopToken -match '^[a-f0-9]{32}$') {
+            $request = Join-Path $dataDir "stop-$StopToken"
+            New-Item -ItemType File -Path $request -Force | Out-Null
+            try {
+                if ($running.WaitForExit(20000)) { return }
+                Write-Warning 'Studio shutdown timed out. SIP unregistration may be incomplete.'
+            } finally {
+                Remove-Item -LiteralPath $request -ErrorAction SilentlyContinue
+            }
+        }
         & taskkill.exe /PID $ProcessId /T /F | Out-Null
         if ($LASTEXITCODE -ne 0 -and !$running.HasExited) { throw "Could not stop Demo process $ProcessId." }
     }
@@ -26,7 +36,7 @@ function Stop-DemoProcess([int]$ProcessId, [long]$StartedAt) {
 if ($Stop) {
     if (Test-Path -LiteralPath $processFile -PathType Leaf) {
         $recorded = Get-Content -LiteralPath $processFile -Raw | ConvertFrom-Json
-        foreach ($entry in $recorded) { Stop-DemoProcess $entry.Id $entry.StartedAt }
+        foreach ($entry in $recorded) { Stop-DemoProcess $entry.Id $entry.StartedAt $entry.StopToken }
         Remove-Item -LiteralPath $processFile
     }
     Write-Host 'Background Studio and Renderer stopped. WSL model containers remain available.'
@@ -168,9 +178,9 @@ $settings = @{
     STUDIO_TTS_MOSS_URL = 'http://127.0.0.1:29608'
     STUDIO_TTS_KOKORO_URL = 'http://127.0.0.1:29609'
 }
-if ($env:STUDIO_SIP_PORT -and $env:STUDIO_SIP_PORT -ne '0') {
-    $settings.PYTHONPATH += ';' + (Join-Path $root '.local\pjsip\win')
-}
+$settings.PYTHONPATH += ';' + (Join-Path $root '.local\pjsip\win')
+$stopToken = [guid]::NewGuid().ToString('N')
+$settings.STUDIO_DEMO_STOP_FILE = Join-Path $dataDir "stop-$stopToken"
 $previous = @{}
 $processes = @()
 $ready = $false
@@ -200,7 +210,9 @@ try {
     $processes += $studio
     Wait-ForHttp $studio 'http://127.0.0.1:29500/healthz' 'Studio'
     $records = foreach ($process in @($studio, $renderer)) {
-        @{ Id = $process.Id; StartedAt = $process.StartTime.ToUniversalTime().Ticks }
+        $record = @{ Id = $process.Id; StartedAt = $process.StartTime.ToUniversalTime().Ticks }
+        if ($process.Id -eq $studio.Id) { $record.StopToken = $stopToken }
+        $record
     }
     ConvertTo-Json -InputObject @($records) | Set-Content -LiteralPath $processFile -Encoding UTF8
     $ready = $true
@@ -211,7 +223,8 @@ try {
     }
     foreach ($process in $processes) {
         if (!$ready -and !$process.HasExited) {
-            Stop-DemoProcess $process.Id $process.StartTime.ToUniversalTime().Ticks
+            $token = if ($process -eq $studio) { $stopToken }
+            Stop-DemoProcess $process.Id $process.StartTime.ToUniversalTime().Ticks $token
         }
         $process.Dispose()
     }

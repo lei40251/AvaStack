@@ -12,7 +12,8 @@ import hashlib  # 标准库 hashlib：哈希摘要
 import hmac  # 标准库 hmac：HMAC 签名（TURN 临时凭据）
 import os  # 标准库 os：环境变量与系统接口
 import time  # 标准库 time：时间函数
-from dataclasses import dataclass  # 标准库 dataclasses：数据类
+from dataclasses import dataclass, field  # 标准库 dataclasses：数据类
+from ipaddress import IPv4Address
 from pathlib import Path  # 标准库 pathlib：文件路径
 
 # 32 ×1024² 字节即32MiB，限制上传图片或视频的请求体
@@ -78,7 +79,8 @@ class Settings:
     tts_kokoro_url: str = ""
     # 同一 Studio 进程接纳的会话总数，包含协商和释放中的连接。
     max_sessions: int = 4
-    # 首期 SIP 静态中继，只接收指定 IPv4 对端的 UDP 呼叫。端口 0 表示关闭。
+    # 端口 0 关闭 SIP；静态中继不需要账号，注册凭据不写入配置日志。
+    sip_registration: dict | None = field(default=None, repr=False)
     sip_port: int = 0
     # SIP 本地 UDP 监听地址和唯一获准对端地址；sip_srtp 控制是否启用 SDES-SRTP
     sip_bind: str = "127.0.0.1"
@@ -90,7 +92,7 @@ class Settings:
     # 读取环境变量和密钥文件，校验范围后一次性创建运行配置
     # classmethod 的第一个参数 cls 代表 Settings 类，因此可由 load 创建并返回新的配置实例
     @classmethod
-    def load(cls):
+    def load(cls, *, sip_env=None):
         secrets = Path(os.getenv("STUDIO_SECRETS_DIR", "/run/studio-secrets"))
 
         # 读取挂载密钥并去掉首尾空白；文件不存在时返回空字符串
@@ -113,11 +115,7 @@ class Settings:
         if needs_turn and not turn_secret:
             # 说明：配置了 TURN_URL 就必须挂载 turn_secret 共享密钥
             raise ValueError("TURN_URL requires the mounted turn_secret")
-        # 提前校验加密开关和值域，避免开始处理会话后才发现配置错误
-        sip_srtp = os.getenv("STUDIO_SIP_SRTP", "0")
-        if sip_srtp not in ("0", "1"):
-            # 说明：STUDIO_SIP_SRTP 只能取 0 或 1
-            raise ValueError("STUDIO_SIP_SRTP must be 0 or 1")
+        sip = load_sip_config(sip_env)
         # 把环境字符串转换成 int 后校验范围，Python 的链式比较 0 <= x <= 32 表示同时满足两个边界
         max_sessions = int(os.getenv("STUDIO_MAX_SESSIONS", "4"))
         if max_sessions < 1:
@@ -157,10 +155,7 @@ class Settings:
             bind_host=os.getenv("STUDIO_BIND_HOST", cls.bind_host),
             port=int(os.getenv("STUDIO_PORT", "29400")),
             max_sessions=max_sessions,
-            sip_port=int(os.getenv("STUDIO_SIP_PORT", "0")),
-            sip_bind=os.getenv("STUDIO_SIP_BIND", "127.0.0.1"),
-            sip_peer=os.getenv("STUDIO_SIP_PEER", "127.0.0.1"),
-            sip_srtp=sip_srtp == "1",
+            **sip,
             origin=origin,
             asr_url=os.getenv("ASR_URL", "ws://127.0.0.1:11095"),
             tts_url=os.getenv("TTS_URL", "http://127.0.0.1:15000"),
@@ -215,3 +210,91 @@ class Settings:
                 "credential": base64.b64encode(signature).decode("ascii"),
             }
         ]
+
+
+def load_sip_config(path=None):
+    """仅 Studio 入口传入项目 .env，进程环境变量优先。"""
+    path = Path(path) if path else None
+    values = {}
+    # 只解析本机 SIP 的单行设置，不向其他 Demo 或 WebRTC 进程注入环境变量。
+    if path and path.is_file():
+        for line in path.read_text(encoding="utf-8-sig").splitlines():
+            key, sep, raw = line.strip().partition("=")
+            key = key.strip()
+            if not sep or not key.startswith("STUDIO_SIP_"):
+                continue
+            raw = raw.strip()
+            if raw.startswith(("'", '"')):
+                end = raw.rfind(raw[0])
+                suffix = raw[end + 1:].strip()
+                if end < 1 or (suffix and not suffix.startswith("#")):
+                    raise ValueError(f"{key} 引号未闭合")
+                raw = raw[1:end].replace("\\" + raw[0], raw[0])
+            else:
+                raw = raw.partition(" #")[0].rstrip()
+            values[key] = raw
+
+    def value(name, default=None):
+        key = "STUDIO_SIP_" + name
+        item = os.getenv(key, values.get(key, default))
+        if default is None and not (item and item.strip()):
+            raise ValueError(f"请配置 {key}")
+        return item
+
+    def number(name):
+        raw = value(name)
+        if not raw.isascii() or not raw.isdigit() or not 1 <= int(raw) <= 65535:
+            raise ValueError(f"STUDIO_SIP_{name} 应为 1 到 65535 的整数")
+        return int(raw)
+
+    def enabled(name):
+        flag = value(name, "0")
+        if flag not in ("0", "1"):
+            raise ValueError(f"STUDIO_SIP_{name} must be 0 or 1")
+        return flag == "1"
+
+    port = int(value("PORT", "0"))
+    config = dict(sip_port=port, sip_srtp=enabled("SRTP"))
+    if not port:
+        return config
+    if not 1 <= port <= 65535:
+        raise ValueError("STUDIO_SIP_PORT 应为 0 到 65535 的整数")
+    # 旧部署只指定端口和对端时保持静态 Trunk，不读取账号和 TURN 密码。
+    register = enabled("REGISTER")
+    peer = str(IPv4Address(value("HOST") if register else value("PEER", "127.0.0.1")))
+    bind = value("BIND", "127.0.0.1")
+    if bind == "auto":
+        import socket
+        # UDP connect 仅查询系统路由，不发送数据。
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as route:
+            route.connect((peer, 5060))
+            bind = route.getsockname()[0]
+    config.update(sip_bind=str(IPv4Address(bind)), sip_peer=peer)
+    if not register:
+        return config
+
+    sip = {
+        "host": peer, "port": number("SERVER_PORT"),
+        "domain": value("DOMAIN"), "username": value("USERNAME"),
+        "auth_username": value("AUTH_USERNAME"), "password": value("PASSWORD"),
+        "expires": number("EXPIRES"),
+    }
+    if not sip["username"].isascii() or not sip["username"].isdigit():
+        raise ValueError("STUDIO_SIP_USERNAME 应为数字分机号")
+    # 沿用 RTCIceServer 的参数名和 URI 解析规则，SIP 中继只支持 UDP。
+    from aiortc.rtcicetransport import parse_stun_turn_uri
+
+    urls = value("TURN_URLS").strip()
+    try:
+        uri = parse_stun_turn_uri(urls)
+    except ValueError as exc:
+        raise ValueError("STUDIO_SIP_TURN_URLS 应为 turn:主机:端口?transport=udp") from exc
+    if uri["scheme"] != "turn" or uri["transport"] != "udp" or not 1 <= uri["port"] <= 65535:
+        raise ValueError("STUDIO_SIP_TURN_URLS 仅支持 UDP TURN，端口范围 1 到 65535")
+    turn = {
+        "server": (uri["host"], uri["port"]),
+        "username": value("TURN_USERNAME"), "credential": value("TURN_CREDENTIAL"),
+        "refresh_seconds": number("TURN_REFRESH_SECONDS"),
+    }
+    config["sip_registration"] = {**sip, "turn": turn}
+    return config
