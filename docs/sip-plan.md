@@ -6,27 +6,34 @@ Studio 支持 SBC 分机注册和静态 Trunk，保留 WebRTC 入口。每次 SI
 
 当前项目目录在 Windows 映射为 `F:\home\officepc\workspace\Products\AvaStack-studio`，在 Ubuntu 中为 `/home/officepc/workspace/Products/AvaStack-studio`。未映射 F 盘时，可在资源管理器打开 `\\wsl.localhost\Ubuntu\home\officepc\workspace\Products\AvaStack-studio`。
 
-| 相对项目根目录的路径 | 容器内路径 | 用途 |
+| 项目相对路径或 Docker 卷 | 容器内路径 | 用途 |
 |---|---|---|
 | `.env` | `/repo/.env` | 本机 SIP 注册和 TURN 凭据 |
-| `services/` | `/repo/services/` | Studio 源码，含 [SIP 信令](../services/studio/sip/signaling.py) 和 [媒体与 TURN](../services/studio/sip/media.py) |
+| `services/studio/` | `/repo/services/studio/` | Studio 源码，含 [SIP 信令](../services/studio/sip/signaling.py) 和 [媒体与 TURN](../services/studio/sip/media.py) |
 | `.local/pjsip/linux/` | `/pj/` | Linux Python 3.12 的 PJSUA2 绑定 |
-| `state/demo/` | `/data/` | Studio 运行数据 |
+| Docker 命名卷 `xavatar-unified_demo-data` | `/data/` | 统一 Demo 运行数据，原独立实例的 `state/demo/` 保留在本机 |
 
 ### 启动、重启和停止
 
-以下 PowerShell 命令可在任意目录执行，按需选一条。它们依赖本机已有的 `avastack-7115-studio` 容器。通话前确认 GPU 渲染器 `avastack-7115-gpu` 和 FunASR、MeloTTS、Qwen 已运行。不要同时启动占用 29500 端口或注册同一号码的其他 Demo。
+在 Docker Desktop 已启动、Ubuntu 已启用 WSL 集成、本地镜像和模型已就绪的情况下，第一条命令可以从全部服务停止或容器尚未创建的状态启动整个项目。首次准备见 [统一 Docker Demo](../README.md#统一-docker-demo)。本机 SIP 还需在 `.local/pjsip/linux/` 准备 Linux Python 3.12 的 PJSUA2 绑定（本机使用 `pjsua2-python==2.15.1.post1`）。
+
+在任意 PowerShell 目录按需运行。不要再同时启动原来的 `avastack-7115-studio` 或 Windows Demo，以免重复注册和占用 29500 端口。
 
 ```powershell
-# 启动 Studio，自动分配 TURN 并注册 7115
-wsl.exe -d Ubuntu --cd / -- docker start avastack-7115-studio
+# 启动整套服务，等待模型、GPU 渲染器、WebRTC TURN 和 Studio 健康
+wsl.exe -d Ubuntu --cd /home/officepc/workspace/Products/AvaStack-studio -- bash bin/demo up -d --no-build --pull never --wait studio
 
-# 修改挂载的源码或 .env 后重启，当前通话会断开
-wsl.exe -d Ubuntu --cd / -- docker restart avastack-7115-studio
+# 查看所有服务状态
+wsl.exe -d Ubuntu --cd /home/officepc/workspace/Products/AvaStack-studio -- bash bin/demo ps
 
-# 正常停止，等待 SIP 注销和 TURN 释放
-wsl.exe -d Ubuntu --cd / -- docker stop avastack-7115-studio
+# 仅重启已运行的 Studio，重新读取 SIP 配置，当前通话会断开
+wsl.exe -d Ubuntu --cd /home/officepc/workspace/Products/AvaStack-studio -- bash bin/demo restart studio
+
+# 整套停止，Studio 正常退出时自动注销并释放中继，保留容器和数据卷
+wsl.exe -d Ubuntu --cd /home/officepc/workspace/Products/AvaStack-studio -- bash bin/demo stop
 ```
+
+已在 WSL 项目根目录时，直接使用 `bash bin/demo up -d --no-build --pull never --wait studio`。末尾的 `studio` 会连同它的全部依赖一起启动。首次启动前检查根目录 `.env`，示例文件默认关闭 SIP，本机开启注册后无需另启 SIP 进程。
 
 [健康检查](http://127.0.0.1:29500/healthz) 返回 `{"ready": true}` 表示 HTTP 服务就绪。拨打 **7115** 前，还要确认本次启动的日志中有四路 TURN 分配和有效期大于 0 的注册成功记录。
 
@@ -51,9 +58,9 @@ STUDIO_SIP_TURN_REFRESH_SECONDS=15
 在 PowerShell 中运行。第一条显示完整日志，第二条在 WSL 内过滤，按 `Ctrl+C` 只结束跟踪。去掉 `-f` 可单次查看最近的记录。时间戳末尾的 `Z` 表示 UTC。
 
 ```powershell
-wsl.exe -d Ubuntu --cd / -- docker logs -t --tail 100 -f avastack-7115-studio
+wsl.exe -d Ubuntu --cd / -- docker logs -t --tail 100 -f xavatar-unified-studio-1
 
-wsl.exe -d Ubuntu --cd / --exec sh -c 'docker logs -t --tail 100 -f avastack-7115-studio 2>&1 | grep --line-buffered -e REGISTER -e SIP -e TURN -e RTP -e RTCP'
+wsl.exe -d Ubuntu --cd / --exec sh -c 'docker logs -t --tail 100 -f xavatar-unified-studio-1 2>&1 | grep --line-buffered -e REGISTER -e SIP -e TURN -e RTP -e RTCP'
 ```
 
 | 日志关键字 | 含义 |

@@ -454,9 +454,17 @@ x-unified: |
     studio:
       profiles: !reset []
       image: xavatar-studio/studio:unified
+      # 从当前仓库运行 Studio，注册参数由 Settings 读取，不向模型服务注入凭据。
+      working_dir: /repo/services
+      stop_grace_period: 25s
+      volumes:
+        - ./services/studio:/repo/services/studio:ro
+        - ./.env:/repo/.env:ro
+        - ./.local/pjsip/linux:/pj:ro
       ports: !override
         - "127.0.0.1:${DEMO_PORT:-29500}:${DEMO_PORT:-29500}"
       environment:
+        PYTHONPATH: /repo/services:/opt/studio-dependencies:/pj
         STUDIO_PORT: "${DEMO_PORT:-29500}"
         STUDIO_BIND_HOST: "0.0.0.0"
         STUDIO_DIRECT_RENDER_URL: "ws://wav2lip:${DEMO_RENDER_PORT:-29521}/stream"
@@ -489,6 +497,7 @@ x-unified: |
         - /dev/dxg:/dev/dxg
       volumes:
         - /usr/lib/wsl:/usr/lib/wsl:ro
+        - ./services/studio:/opt/demo/services/studio:ro
         - type: bind
           source: ${DEMO_MODEL_DIR:-./models/wav2lip-direct}
           target: /models

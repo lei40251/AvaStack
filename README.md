@@ -20,6 +20,8 @@ bash bin/demo up -d --no-build --pull never --wait studio
 bash bin/demo ps
 ```
 
+日常从全部服务停止的状态启动，只需执行上面的 `bash bin/demo up -d --no-build --pull never --wait studio`。Studio 读取项目根目录的 `.env`。本机配置了非零 `STUDIO_SIP_PORT` 和 `STUDIO_SIP_REGISTER=1` 时，启动后自动注册 SIP，正常关闭时注销。示例配置默认关闭 SIP。详见 [PowerShell 整套启停、PJSUA2 依赖和注册日志](docs/sip-plan.md#启动重启和停止)。
+
 打开 [本机 Demo](http://127.0.0.1:29500/)，选择模式后点击「输入示例录音」或「连接麦克风」。切换前先断开。对话默认使用本地 FunASR、Qwen 和 MeloTTS，也可以在页面选择 MOSS 或 Kokoro。
 
 - `bin/demo` 加载 [正式配置](compose.yaml) 和 [Demo 配置](compose.demo.yaml)，并启用其中的 `x-unified` 配置。Compose 从根目录 `.env` 读取参数，改动后再次运行上面的 up 命令。
