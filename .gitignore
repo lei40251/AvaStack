@@ -24,8 +24,12 @@ __pycache__/
 !/bin/demo-lowlatency
 !/bin/studio
 !/bin/demo
-!/bin/tts-groups
-!/bin/start-demo.ps1
+!/bin/windows-docker/
+/bin/windows-docker/*
+!/bin/windows-docker/docker-demo.ps1
+!/bin/windows-docker/start-docker-demo.cmd
+!/bin/windows-docker/stop-docker-demo.cmd
+!/bin/windows-docker/stop-docker-all.cmd
 # 本地资源准备、测试产物与工具数据
 /.local/
 

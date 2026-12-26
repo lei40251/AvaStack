@@ -55,9 +55,9 @@
 | | 16 | session 与对话打断 | 状态、Future、Event、shield、任务生命周期 | `session.py`、`audio_input.py`、`turn.py`、`conversation.py` |
 | | 17 | providers 与流式模型调用 | HTTP/WebSocket、二进制处理、流解析、异常 | ASR/LLM/TTS/Renderer 客户端 |
 | | 18 | renderer、media 与 avatar | NumPy、PCM、音视频帧、缓冲、时间戳、素材 | `reply_stream.py`、`direct_stream.py`、`playback.py`、`tracks.py`、`avatar/` |
-| | 19 | WebRTC 与 RTP 媒体传输 | struct、字节序、RTP/RTCP、ICE、媒体诊断 | `rtc/connection.py`、`rtc/`、`docs/media-integration.md` |
-| | 20 | SIP 电话接入 | SIP/SDP、信令与媒体、会话清理 | `sip/signaling.py`、`sip/media.py`、`docs/sip-plan.md` |
-| **五、动手改造** | 21 | 运行、日志与故障定位 | 虚拟环境、依赖、日志、trace、性能分析 | `diagnostics/`、`docs/trace-schema.md`、`tests/` |
+| | 19 | WebRTC 与 RTP 媒体传输 | struct、字节序、RTP/RTCP、ICE、媒体诊断 | `rtc/connection.py`、`rtc/`、`docs/reports/media-integration.md` |
+| | 20 | SIP 电话接入 | SIP/SDP、信令与媒体、会话清理 | `sip/signaling.py`、`sip/media.py`、`docs/sip.md` |
+| **五、动手改造** | 21 | 运行、日志与故障定位 | 虚拟环境、依赖、日志、trace、性能分析 | `diagnostics/`、`docs/diagnostics.md`、`tests/` |
 | | 22 | 独立完成一次真实改造 | 需求、调用链、实现、测试和回归 | 自选模块 + 对应测试 |
 
 ---
@@ -69,7 +69,7 @@
 **第 01 课｜项目全景与学习地图**
 - 目标：说清 Studio 在做什么、一轮语音对话经过哪些环节、Python 在其中的角色。
 - Python 知识点：Python 是什么、为什么适合做这类服务、环境确认（`python --version`）。
-- 代码锚点：`__main__.py`、`README.md`、`docs/architecture.md`。
+- 代码锚点：`__main__.py`、`README.md`、`docs/README.md`。
 - 动手任务：确认本机 Python 可用；在项目里找到 studio 模块；读懂 6 行的 `__main__.py`。
 - 验收：能口述一轮对话的 5 个环节（采集 → 识别 → 生成 → 合成/渲染 → 回传）。
 
@@ -226,14 +226,14 @@
 **第 19 课｜WebRTC 与 RTP 媒体传输**
 - 目标：从第 15 课的浏览器建连进一步理解 Studio 媒体传输与诊断。
 - 知识点：ICE、SDP、DTLS-SRTP、RTP/RTCP，媒体轨与编解码；Python 的 `struct.pack`、`struct.unpack`、`unpack_from`、网络字节序、位运算和二进制字段；按项目实际实现了解丢包与反馈机制。
-- 代码锚点：`rtc/connection.py`、`rtc/opus_receive.py`、`rtc/video_send.py`、`docs/media-integration.md`、已有 RTP 单元测试。
+- 代码锚点：`rtc/connection.py`、`rtc/opus_receive.py`、`rtc/video_send.py`、`docs/reports/media-integration.md`、已有 RTP 单元测试。
 - 动手任务：用 struct 和位运算构造、解析简化的 RTP 固定头部（扩展及 CSRC 按协议另行处理），核对序列号和时间戳的字节序；再结合浏览器 WebRTC 统计或项目 RTP 测试结果，区分连接异常、丢包和播放问题。
 - 验收：能解释网络字节序、二进制字段和边界检查，画出信令、媒体传输、解码和播放的分层流程，并定位一个典型问题的排查入口。
 
 **第 20 课｜SIP 电话接入**
 - 目标：在理解 WebRTC 接入之后，理解电话接入如何复用 Studio 的对话与媒体能力。
 - 知识点：SIP 信令、SDP、RTP、连接适配、异常与挂断清理。
-- 代码锚点：`sip/signaling.py`、`sip/media.py`、`MediaConnection`、`docs/sip-plan.md`。
+- 代码锚点：`sip/signaling.py`、`sip/media.py`、`MediaConnection`、`docs/sip.md`。
 - 动手任务：跟踪一次来电到 session 建立、媒体传递和挂断清理；对照 WebRTC 接入，画出双方共用的调用链。
 - 验收：能区分 SIP 信令和 RTP 媒体，解释 WebRTC 与 SIP 如何接入同一套 Studio 业务逻辑。
 
@@ -242,7 +242,7 @@
 **第 21 课｜运行、日志与故障定位**
 - 目标：掌握实际运行、调试、测试和定位问题的工程方法。
 - Python 知识点：项目入口、Python 解释器与 venv、pip、requirements 文件及 pyproject.toml 的职责（阅读项目实际依赖配置，以独立示例理解 pyproject.toml）、环境变量、logging、trace、断点与调用栈（breakpoint/pdb 或 IDE 调试器）、pytest，以及 cProfile 和 tracemalloc 的基础用法。
-- 代码锚点：项目 README、`diagnostics/trace.py`、`diagnostics/statistics.py`、`docs/trace-schema.md`、`tests/`。
+- 代码锚点：项目 README、`diagnostics/trace.py`、`diagnostics/statistics.py`、`docs/diagnostics.md`、`tests/`。
 - 动手任务：使用与项目兼容的环境运行相关测试和可用的 Studio demo，改变一个配置参数，比较日志或 trace，并用断点观察一次调用中的参数与调用栈；对可复现的独立操作用 cProfile 分析 CPU 热点，用 tracemalloc 比较 Python 内存分配快照，区分 Python 分配与原生扩展或 GPU 内存；若完整模型不可用，使用已有 demo 或替身验证。
 - 验收：能独立准备兼容环境、安装依赖并解释项目配置，能复现问题、定位延迟阶段，区分 CPU 热点与 Python 内存增长，并用日志、测试或测量验证判断。
 
@@ -262,7 +262,7 @@
 | Python | 本机 3.13.14 可用 | 基础阶段直接用它做练习 |
 | 项目运行 | 需 Python 3.12 + Docker/模型 | 第 14 课起按需准备测试环境，第 21–22 课按需运行服务 |
 | 编辑器 | 任意（推荐 VS Code） | 用来打开 `services/studio/` 源码 |
-| 已有文档 | `docs/studio.md`、`services/studio/README.md` | 作为每课的查阅手册 |
+| 已有文档 | `docs/course/studio.md`、`services/studio/README.md` | 作为每课的查阅手册 |
 
 > 说明：第 10–13 课优先用独立 Python 练习；第 14 课起使用项目已有单元测试，按需要准备项目兼容的 Python 环境和依赖；第 21–22 课结合可用的 demo 或完整服务进行验证。
 

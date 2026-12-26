@@ -4,20 +4,40 @@ Studio 支持 SBC 分机注册和静态 Trunk，保留 WebRTC 入口。每次 SI
 
 ## 本机 Docker 版 7115
 
-当前项目目录在 Windows 映射为 `F:\home\officepc\workspace\Products\AvaStack-studio`，在 Ubuntu 中为 `/home/officepc/workspace/Products/AvaStack-studio`。未映射 F 盘时，可在资源管理器打开 `\\wsl.localhost\Ubuntu\home\officepc\workspace\Products\AvaStack-studio`。
+[整套启停](#启动重启和停止) · [PowerShell](#powershell) · [SIP 配置](#sip-模式与配置) · [查日志](#实时查看注册和通话日志) · [常见问题](#常见问题) · [目录与依赖](#目录与依赖) · [Docker 回环](#docker-sip-回环) · [FreeSWITCH 联调](#freeswitch-真实模型联调)
 
-| 项目相对路径或 Docker 卷 | 容器内路径 | 用途 |
-|---|---|---|
-| `.env` | `/repo/.env` | 本机 SIP 注册和 TURN 凭据 |
-| `services/studio/` | `/repo/services/studio/` | Studio 源码，含 [SIP 信令](../services/studio/sip/signaling.py) 和 [媒体与 TURN](../services/studio/sip/media.py) |
-| `.local/pjsip/linux/` | `/pj/` | Linux Python 3.12 的 PJSUA2 绑定 |
-| Docker 命名卷 `xavatar-unified_demo-data` | `/data/` | 统一 Demo 运行数据，原独立实例的 `state/demo/` 保留在本机 |
+**SIP 和 WebRTC 共用 Studio 进程。** 在原项目目录可以单独启动、停止或重启 Studio，无法只重启 SIP。要重新注册分机，请在没有通话时重启 Studio。此操作会断开所有 SIP 和 WebRTC 会话，模型和 GPU 渲染器继续运行。
 
 ### 启动、重启和停止
 
-在 Docker Desktop 已启动、Ubuntu 已启用 WSL 集成、本地镜像和模型已就绪的情况下，第一条命令可以从全部服务停止或容器尚未创建的状态启动整个项目。首次准备见 [统一 Docker Demo](../README.md#统一-docker-demo)。本机 SIP 还需在 `.local/pjsip/linux/` 准备 Linux Python 3.12 的 PJSUA2 绑定（本机使用 `pjsua2-python==2.15.1.post1`）。
+**Windows 一键启动整套项目**　双击 [start-docker-demo.cmd](../bin/windows-docker/start-docker-demo.cmd)。Docker Desktop 未启动时脚本会尝试自动启动，并等待 WSL 中的 Docker 引擎就绪。启动完成后先看服务检查结果，再按[注册日志](#实时查看注册和通话日志)确认分机状态。等待时间和失败处理见 [Windows 启动与状态检查](deployment.md#windows-启动与状态检查)。
 
-在任意 PowerShell 目录按需运行。不要再同时启动原来的 `avastack-7115-studio` 或 Windows Demo，以免重复注册和占用 29500 端口。
+**Windows 一键停止**　结束通话后双击 [stop-docker-demo.cmd](../bin/windows-docker/stop-docker-demo.cmd)，Studio 正常退出时会注销分机并释放 TURN 中继。若还要关闭 Docker Desktop，改用 [stop-docker-all.cmd](../bin/windows-docker/stop-docker-all.cmd)，这会中断其他 Docker Desktop 项目。两个入口都会移除项目容器和网络，保留数据卷。仅想暂停并保留容器时使用下方的 `stop` 命令。详见 [Windows 一键启停](deployment.md#windows-一键启停)。
+
+首次使用先检查[目录与依赖](#目录与依赖)。整套启动用 `up`，它会创建缺少的容器，启动模型、渲染器、WebRTC TURN 和 Studio。仅当依赖都已运行且 Studio 容器已存在时，才用 `start studio`。
+
+#### WSL
+
+```bash
+cd /home/officepc/workspace/Products/AvaStack-studio
+
+# 从全部停止状态启动整个项目
+bash bin/demo up -d --no-build --pull never --wait studio
+
+# 查看服务状态
+bash bin/demo ps
+
+# 以下操作按需选一条
+bash bin/demo restart studio  # 重读 SIP 配置，注册模式下重新注册
+bash bin/demo stop studio     # 仅停止 Studio，正常退出时注销分机
+bash bin/demo start studio    # 仅启动已存在的 Studio 容器
+bash bin/demo stop            # 停止整套服务并保留容器
+bash bin/demo down            # 停止并移除项目容器和网络，保留命名卷
+```
+
+#### PowerShell
+
+在任意 PowerShell 目录按需运行。避免多个实例同时注册同一号码或占用 29500 端口。
 
 ```powershell
 # 启动整套服务，等待模型、GPU 渲染器、WebRTC TURN 和 Studio 健康
@@ -29,15 +49,32 @@ wsl.exe -d Ubuntu --cd /home/officepc/workspace/Products/AvaStack-studio -- bash
 # 仅重启已运行的 Studio，重新读取 SIP 配置，当前通话会断开
 wsl.exe -d Ubuntu --cd /home/officepc/workspace/Products/AvaStack-studio -- bash bin/demo restart studio
 
+# 依赖仍在运行时，可以单独停止或启动已有的 Studio 容器
+wsl.exe -d Ubuntu --cd /home/officepc/workspace/Products/AvaStack-studio -- bash bin/demo stop studio
+wsl.exe -d Ubuntu --cd /home/officepc/workspace/Products/AvaStack-studio -- bash bin/demo start studio
+
 # 整套停止，Studio 正常退出时自动注销并释放中继，保留容器和数据卷
 wsl.exe -d Ubuntu --cd /home/officepc/workspace/Products/AvaStack-studio -- bash bin/demo stop
-```
 
-已在 WSL 项目根目录时，直接使用 `bash bin/demo up -d --no-build --pull never --wait studio`。末尾的 `studio` 会连同它的全部依赖一起启动。首次启动前检查根目录 `.env`，示例文件默认关闭 SIP，本机开启注册后无需另启 SIP 进程。
+# 停止并移除项目容器和网络，保留命名卷
+wsl.exe -d Ubuntu --cd /home/officepc/workspace/Products/AvaStack-studio -- bash bin/demo down
+```
 
 [健康检查](http://127.0.0.1:29500/healthz) 返回 `{"ready": true}` 表示 HTTP 服务就绪。拨打 **7115** 前，还要确认本次启动的日志中有四路 TURN 分配和有效期大于 0 的注册成功记录。
 
-### 注册与静态 Trunk 配置
+### SIP 模式与配置
+
+修改项目根目录的 `.env`，然后执行 `bash bin/demo restart studio`。若同时修改了 Compose 端口映射、挂载或容器环境变量，重新执行整套 `up` 命令以应用变更。
+
+| `STUDIO_SIP_PORT` | `STUDIO_SIP_REGISTER` | 启动行为 |
+|---|---|---|
+| 未设置或 `0` | 任意 | 关闭 SIP，不导入 PJSUA2，不注册。WebRTC 仍可使用 |
+| `1` 到 `65535` | 未设置或 `0` | 静态 Trunk，监听 UDP，按 `STUDIO_SIP_PEER` 限制来源，不注册 |
+| `1` 到 `65535` | `1` | 分配 SIP TURN 中继，向 SBC 注册、自动续期，正常关闭时注销 |
+
+**关闭 SIP** 时把 `STUDIO_SIP_PORT` 改为 `0`。只把 `STUDIO_SIP_REGISTER` 改为 `0` 会保留静态监听。
+
+#### 注册分机 7115
 
 本机使用以下配置。分机鉴权和 TURN 凭据保留在本机 `.env`，完整字段见 [.env.example](../.env.example)。进程环境变量优先于文件。
 
@@ -50,10 +87,36 @@ STUDIO_SIP_TURN_URLS=turn:5g.vsbc.com:60000?transport=udp
 STUDIO_SIP_TURN_REFRESH_SECONDS=15
 ```
 
-- 端口为 0 时关闭 SIP。端口非零且 `STUDIO_SIP_REGISTER=1` 时，Studio 自动注册、续期和注销。TURN 用户名和密码分别填入 `STUDIO_SIP_TURN_USERNAME` 和 `STUDIO_SIP_TURN_CREDENTIAL`。当前一组中继同时只接听一路 SIP。
-- 静态 Trunk 使用 `STUDIO_SIP_REGISTER=0`，通过 `STUDIO_SIP_PEER` 限定来源 IPv4，无需注册和 TURN。Docker 部署还需确保对端能直接访问 SIP 和媒体 UDP 端口。
+保留 [.env.example](../.env.example) 中的其他 SIP 字段，按实际环境填写以下参数。示例文件中的口令留空。
+
+| 功能 | 配置项 |
+|---|---|
+| SBC 信令地址与注册域 | `STUDIO_SIP_HOST`、`STUDIO_SIP_SERVER_PORT`、`STUDIO_SIP_DOMAIN` |
+| 分机、鉴权账号和密码 | `STUDIO_SIP_USERNAME`、`STUDIO_SIP_AUTH_USERNAME`、`STUDIO_SIP_PASSWORD` |
+| 请求的注册有效期（秒） | `STUDIO_SIP_EXPIRES`，最终以 SBC 响应为准 |
+| SIP 专用 UDP TURN | `STUDIO_SIP_TURN_URLS`、`STUDIO_SIP_TURN_USERNAME`、`STUDIO_SIP_TURN_CREDENTIAL` |
+
+注册模式下音视频共用一组预分配的四路中继，同一时间接听一路 SIP。WebRTC 的 TURN 配置独立。
+
+#### 静态 Trunk
+
+```dotenv
+STUDIO_SIP_PORT=5060
+STUDIO_SIP_REGISTER=0
+STUDIO_SIP_BIND=auto
+STUDIO_SIP_PEER=127.0.0.1
+```
+
+回环地址只适用于同一网络命名空间。连接外部中继时填入实际信令源 IPv4，并确保对端可访问 SIP 和媒体 UDP 端口。统一 Demo 默认没有发布这些 UDP 端口。
 
 ### 实时查看注册和通话日志
+
+在 WSL 项目根目录运行以下命令，按需选择完整日志或过滤日志。
+
+```bash
+bash bin/demo logs -t --tail 100 -f studio
+bash bin/demo logs -t --tail 100 -f studio 2>&1 | grep --line-buffered -E 'REGISTER|SIP|TURN|RTP|RTCP'
+```
 
 在 PowerShell 中运行。第一条显示完整日志，第二条在 WSL 内过滤，按 `Ctrl+C` 只结束跟踪。去掉 `-f` 可单次查看最近的记录。时间戳末尾的 `Z` 表示 UTC。
 
@@ -81,7 +144,16 @@ wsl.exe -d Ubuntu --cd / --exec sh -c 'docker logs -t --tail 100 -f xavatar-unif
 
 例如，7115 实测中音频 RTP 提交 2552 包、收到 2547 包，视频 RTP 提交 16368 包，发送错误均为 0。数字人视频为单向下行，视频 RTP 收到 0 包符合该模式。挂断方向以信令日志为准，媒体发送统计不能证明远端已播放。
 
-### PowerShell 中文乱码
+### 常见问题
+
+| 现象 | 优先检查 |
+|---|---|
+| 页面可用，没有 REGISTER | 核对端口、注册开关和本次启动日志。确认运行的是统一 Demo 的 `studio` 服务 |
+| Studio 启动失败 | 执行 `bash bin/demo logs --tail 100 studio`，检查 PJSUA2、缺失配置和 TURN 分配错误 |
+| 已注册但无法接听 | 按 Call-ID 查看 INVITE。403 检查信令来源，486 检查线路与会话容量，488 检查音频协商，503 检查接听状态与媒体资源 |
+| 使用旧的容器名查不到日志 | 在当前仓库执行 `bash bin/demo ps`，再按服务名查看 `studio` 日志 |
+
+#### PowerShell 中文乱码
 
 优先使用上面的 WSL 内过滤命令，避免中文先经过 PowerShell 的 `Select-String` 管道。如果仍有乱码，在当前 PowerShell 窗口执行以下命令再查看日志，无需重启 Studio。
 
@@ -91,33 +163,32 @@ chcp 65001
 $OutputEncoding = [Console]::OutputEncoding
 ```
 
-## Windows 本机静态 Trunk 接入
+### 目录与依赖
 
-在项目根目录使用 Windows x64 和 Demo 的 Python 3.12。当前机器已将第三方 PJSUA2 绑定放在 `.local/pjsip/win`，新环境才需要安装。安装时使用带 pip 的 Python 3.12 执行以下命令。
+当前项目目录在 Windows 映射为 `F:\home\officepc\workspace\Products\AvaStack-studio`，在 Ubuntu 中为 `/home/officepc/workspace/Products/AvaStack-studio`。未映射 F 盘时，可在资源管理器打开 `\\wsl.localhost\Ubuntu\home\officepc\workspace\Products\AvaStack-studio`。
 
-```powershell
-py -3.12 -m pip install --only-binary=:all: --no-deps --require-hashes -r services/studio/requirements/sip-win.txt --target .local/pjsip/win
-```
+| 项目相对路径或 Docker 卷 | 容器内路径 | 用途 |
+|---|---|---|
+| `.env` | `/repo/.env` | 本机 SIP 注册和 TURN 凭据 |
+| `services/studio/` | `/repo/services/studio/` | Studio 源码，含 [SIP 信令](../services/studio/sip/signaling.py) 和 [媒体与 TURN](../services/studio/sip/media.py) |
+| `.local/pjsip/linux/` | `/pj/` | Linux Python 3.12 的 PJSUA2 绑定 |
+| Docker 命名卷 `xavatar-unified_demo-data` | `/data/` | 统一 Demo 运行数据 |
 
-启动 Demo 前设置以下环境变量。端口为 0 或未设置时不开启 SIP，不导入绑定。
+统一 Demo 需要 Docker Desktop 的 Ubuntu WSL 集成、已准备的[模型与镜像](deployment.md#首次准备统一-demo)。启用 SIP 时还需 Linux Python 3.12 的 PJSUA2 绑定，本机使用 `pjsua2-python==2.15.1.post1`。
 
-```powershell
-$env:STUDIO_SIP_REGISTER = '0'
-$env:STUDIO_SIP_PORT = '5060'
-$env:STUDIO_SIP_BIND = '127.0.0.1'
-$env:STUDIO_SIP_PEER = '127.0.0.1'
-.\bin\start-demo.ps1
-```
-
-本机软电话可拨 `sip:8001@127.0.0.1:5060`，使用 UDP 和 PCMA/8000。8001 是示例被叫号，当前按来源 IPv4 准入，不区分被叫号码。对接静态中继时把 BIND 设为主机实际内网地址，PEER 设为 FreeSWITCH 的信令源地址，由 FreeSWITCH 将目标号码路由到该地址和端口。仅用于受控内网，需限制防火墙来源并保证 SDP 协商的 RTP/RTCP 端口可达。当前无加密和账号认证，禁止直接暴露到公网。
+## Docker SIP 回环
 
 配置实时渲染后，支持 PCMA 双向语音和 H.264 单向数字人视频。视频要求对端提供 RTP/AVP、H.264 基线档次、级别至少 3.1、packetization-mode=1，且视频目的地址等于 STUDIO_SIP_PEER。音视频均由 [SipMedia](../services/studio/sip/media.py) 通过 aiortc 收发。音频使用 PCMA 接收重排与丢包补偿，视频复用分片节奏控制。每路媒体各有一对 RTP/RTCP 端口，目的地址必须匹配配置的对端 IPv4。PJSUA2 使用第三方媒体模式，不创建真实媒体套接字。未提供兼容视频时保留语音。
 
 运行 [本机回环](../tests/integration/smoke_sip.py) 无需启动 Demo 或模型。脚本用临时端口发起 INVITE，输入 400 Hz 音频，经过真实 Session 和模拟识别、对话及合成服务，验证收到 800 Hz 的 PCMA 回复、BYE 成功和会话回收。
 
-```powershell
-$env:PYTHONPATH = 'services;.local/pjsip/win'
-& '.\.local\windows-demo-venv\Scripts\python.exe' -B tests/integration/smoke_sip.py
+在 WSL 项目根目录执行。测试容器仅使用回环网络，不读取注册账号。
+
+```bash
+docker run --rm --network none -w /repo/services \
+  -v "$PWD/services:/repo/services:ro" -v "$PWD/tests:/repo/tests:ro" \
+  -v "$PWD/.local/pjsip/linux:/pj:ro" -e PYTHONPATH=/pj:/repo/services:/opt/studio-dependencies \
+  --entrypoint python xavatar-studio/studio:unified -B -u /repo/tests/integration/smoke_sip.py
 ```
 
 ## 本机 SRTP 联调
@@ -130,24 +201,26 @@ $env:PYTHONPATH = 'services;.local/pjsip/win'
 
 ## FreeSWITCH 真实模型联调
 
-在 WSL 项目根目录运行。使用 freeswitch-lab 的本地镜像和[独立拨号规则](../tests/integration/sip_trunk.xml)，仅在 Demo 模型转发容器的回环网络内测试。需要本机 FunASR、MeloTTS、Qwen 在 29605–29607 可用。Linux x86_64 绑定使用 Python 3.12 的 pjsua2-python 2.15.1.post1 wheel，解压至 `.local/pjsip/linux`，保留随附的动态库目录。
+先启动统一 Docker Demo。在 WSL 项目根目录运行以下命令。测试端与 FreeSWITCH 共用网络命名空间，SIP 和 RTP 在回环地址上交换，模型请求通过 Docker 服务名访问。使用本地 freeswitch-lab 镜像和[独立拨号规则](../tests/integration/sip_trunk.xml)。
 
 ```bash
-net=container:xavatar-studio-demo-demo-tts-relay-1
-docker run --rm -d --name xavatar-fs-trunk-check --network "$net" \
+docker run --rm -d --name xavatar-fs-trunk-check --network xavatar-unified_default \
   -v "$PWD/tests/integration/sip_trunk.xml:/usr/local/freeswitch/etc/freeswitch/freeswitch.xml:ro" freeswitch-dev:1.11.2
+net=container:xavatar-fs-trunk-check
 # 等待 Sofia 启动后拨打 8001
-docker run --rm --network "$net" -v "$PWD/services:/repo/services:ro" -v "$PWD/tests:/repo/tests:ro" \
+docker run --rm --network "$net" -w /repo/services -v "$PWD/services:/repo/services:ro" -v "$PWD/tests:/repo/tests:ro" \
   -v "$PWD/.local/pjsip/linux:/pj:ro" -e PYTHONPATH=/pj:/repo/services:/opt/studio-dependencies \
-  --entrypoint python xavatar-studio/studio:0.1.2-demo -B -u /repo/tests/integration/smoke_sip.py --trunk
+  --entrypoint python xavatar-studio/studio:unified -B -u /repo/tests/integration/smoke_sip.py --trunk
 docker stop xavatar-fs-trunk-check
 ```
 
 主叫向 15060 发送 INVITE，FreeSWITCH 转接至 15062。当前测试配置开启 bypass media，端点在同一回环网络直传 RTP。跨机时需单独规划媒体地址白名单。测试播放 smoke-input.wav，检查真实识别、模型回答、合成回传和 BYE 清理。
 
-视频联调使用运行中的 Wav2Lip。在上述 Studio 容器命令的镜像名前增加 `-e STUDIO_DIRECT_RENDER_URL=ws://host.docker.internal:29523/stream`（替换为实际可达地址），脚本参数改为 `--trunk --video`。统一 aiortc 后的本机复测解码 274 帧 720×1280 视频，主叫收到 1036 个 PCMA 包，其中 52 个达到有声阈值。初测首个有声配对的服务端轨道读取时差为 513 ms，使用 veryfast 编码预设后单次复测约 132 ms，未测接收端口型同步。尚未验证 FreeSWITCH 转发音视频、跨机或多路并发。
+视频联调使用运行中的 Wav2Lip。在上述 Studio 容器命令的镜像名前增加 `-e STUDIO_DIRECT_RENDER_URL=ws://wav2lip:29521/stream`（替换为实际可达地址），脚本参数改为 `--trunk --video`。统一 aiortc 后的本机复测解码 274 帧 720×1280 视频，主叫收到 1036 个 PCMA 包，其中 52 个达到有声阈值。初测首个有声配对的服务端轨道读取时差为 513 ms，使用 veryfast 编码预设后单次复测约 132 ms，未测接收端口型同步。尚未验证 FreeSWITCH 转发音视频、跨机或多路并发。
 
 ## 分阶段验收
+
+下表列出研发阶段的验收目标。当前注册模式只支持单路来电，外呼和同一分机多路并发仍属于规划范围。
 
 | 阶段 | 改动范围 | 验收条件 |
 | --- | --- | --- |

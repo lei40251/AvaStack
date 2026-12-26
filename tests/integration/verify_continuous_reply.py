@@ -14,7 +14,7 @@ from aiohttp.test_utils import TestServer
 from aiortc import RTCBundlePolicy, RTCConfiguration, RTCPeerConnection, RTCSessionDescription
 from av import AudioResampler
 
-from smoke_demo import Input
+from wav_input import Input
 from studio.api.app import create_app
 from studio.config import Settings
 

@@ -48,7 +48,7 @@ print(len(pcm), int.from_bytes(pcm[:2], "little", signed=True),
 
 HTTP 请求适合请求/响应及流式正文，响应状态错误需要显式检查。WebSocket 是双向持续连接，可分别收发 JSON 和二进制消息。Python aiohttp 通常通过 async with 管理响应或连接，通过 async for 或 await receive 接收数据；JS 的 fetch/reader/WebSocket 事件处理要遵循对应 API 的释放、超时及取消约定。JS 习惯用 Promise 配合 stream reader 读取数据，Python 这里用 async for 读取流；同步回调直接调用，异步回调需要 await，两类回调不要混用。
 
-源码地图：[providers](../../services/studio/providers/)。
+源码地图：[providers](../../services/studio/providers)。
 
 | 客户端 | 输入与输出 | 阅读重点 |
 | --- | --- | --- |

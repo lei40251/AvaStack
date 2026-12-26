@@ -1,2 +1,0 @@
-# 仅供 Windows x64 / CPython 3.12 的独立 SIP 可选目录使用。
-pjsua2-python==2.15.1.post1 --hash=sha256:6a47b9eef62700f84337cd059c7edbd85d213a90ee2db6d233b021f4abd49eff

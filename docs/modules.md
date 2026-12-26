@@ -1,8 +1,8 @@
 # 模块间接口与参数
 
-本文依据当前源码描述直接对接契约，不是新增接口设计。外部客户端 API 和模型服务 HTTP/WebSocket 详细字段见 [外部对接文档](external-api.md)。部署默认值见 [项目说明](../README.md#正式部署)。
+本文依据当前源码描述直接对接契约，不是新增接口设计。外部客户端 API 和模型服务 HTTP/WebSocket 详细字段见 [外部对接文档](api.md)。部署默认值见 [项目说明](deployment.md#正式部署)。
 
-详细索引：[内部方法逐项契约](#7-内部方法逐项契约) · [配置逐项说明](#8-配置参数逐项来源与校验) · [诊断字段](trace-schema.md) · [网络协议](protocol-reference.md)
+详细索引：[内部方法逐项契约](#7-内部方法逐项契约) · [配置逐项说明](#8-配置参数逐项来源与校验) · [诊断字段](diagnostics.md) · [网络协议](protocols.md)
 
 ## 1. 模块边界与调用顺序
 
@@ -15,13 +15,13 @@
 | ModelClients → 模型服务 | WebSocket、HTTP/SSE、HTTP 表单 | 见下文服务契约及外部文档 |
 | Session → Playback → StudioTrack | [媒体模块](../services/studio/media/tracks.py) | PCM、视频帧、播放时刻 → aiortc 音视频帧 |
 | Session → Trace | [诊断模块](../services/studio/diagnostics/trace.py) | 阶段事件、状态、RTP 计数 → 实时快照和轮次 JSON |
-| HTTP 入口 → RTC 扩展 | [RTC 模块](../services/studio/rtc/) | SDP、配置、连接实例 → 本连接的纠错、反馈和诊断包装 |
+| HTTP 入口 → RTC 扩展 | [RTC 模块](../services/studio/rtc) | SDP、配置、连接实例 → 本连接的纠错、反馈和诊断包装 |
 
 模型服务互不直接调用，由 Studio 统一编排。默认不上传摄像头；浏览器上行音频，下行接收音视频。
 
 ### 1.1 单轮处理时序
 
-下图展示会话级收音与 ASR，以及后续单轮处理分支。ASR 持续运行，完整连接与录音流程见 [外部调用时序](external-api.md#20-调用时序与参数来源)。
+下图展示会话级收音与 ASR，以及后续单轮处理分支。ASR 持续运行，完整连接与录音流程见 [外部调用时序](api.md#20-调用时序与参数来源)。
 
 #### 收音与会话级 ASR
 
@@ -83,7 +83,7 @@ sequenceDiagram
     S->>S: 150ms检查、标记complete、保存诊断
 ```
 
-[静态 SVG 预览](diagrams/module-interfaces-2.svg)
+[静态 SVG 预览](modules-sentence-streaming.svg)
 
 #### 分句关闭且未配置 Renderer
 
@@ -117,7 +117,7 @@ sequenceDiagram
     S->>S: 150ms检查、标记complete、保存诊断
 ```
 
-[静态 SVG 预览](diagrams/module-interfaces-3.svg)
+[静态 SVG 预览](modules-full-reply.svg)
 
 #### 批量 Renderer 的兼容播放路径
 
@@ -142,7 +142,7 @@ sequenceDiagram
     S->>S: 150ms检查、标记complete、保存诊断
 ```
 
-[静态 SVG 预览](diagrams/module-interfaces-4.svg)
+[静态 SVG 预览](modules-batch-renderer.svg)
 
 以上为成功路径；异常/取消会跳过未执行步骤，统一进入 process 的 finally 尝试收集 RTP 和保存快照，只有保存成功才更新 last_saved_turn。媒体轨从调度后独立运行，不需要等待图中下一条 HTTP 请求。
 
@@ -220,7 +220,7 @@ Settings 的 TTS 缓存默认关闭，Compose 可覆盖；缓存键是完整文�
 | Studio → Renderer | RENDER_URL + /render | 整轮 audio/wav → 完整 video/mp4 |
 | 浏览器/Studio → TURN | TURN_URL / STUDIO_SERVER_TURN_URL | ICE 配置中的 urls、username、credential |
 
-完整字段、示例及服务错误见 [外部对接文档](external-api.md#3-替换或直接调用模型服务)。正式 Compose 使用宿主机回环地址；Demo 使用容器 DNS 地址，不能把容器内部地址直接交给远程浏览器。
+完整字段、示例及服务错误见 [外部对接文档](api.md#3-替换或直接调用模型服务)。正式 Compose 使用宿主机回环地址；Demo 使用容器 DNS 地址，不能把容器内部地址直接交给远程浏览器。
 
 ## 5. 播放缓冲与媒体轨
 
@@ -259,7 +259,7 @@ Session.close() 幂等结束录音、取消采集/处理任务、保存诊断、
 
 ### 7.1 配置和对象创建
 
-会话管理与 SIP 独立通话的分阶段接入范围见 [SIP 接入计划](sip-plan.md)。
+会话管理与 SIP 独立通话的分阶段接入范围见 [SIP 接入计划](sip.md)。
 
 | 接口 | 功能/调用方 | 参数含义、来源、约束 | 返回与副作用 |
 | --- | --- | --- | --- |
@@ -308,7 +308,7 @@ Settings 构造器允许代码直接传字段，只有 load() 执行环境变量
 | on_segment | callable(dict) | Session.on_asr_segment，处理 ASR 分段事件 |
 | 返回 | None | 正常收到关闭输入后的 is_final=true |
 
-发送和接收由 TaskGroup 管理；异常导致会话级采集停止。详见 [ASR 协议](protocol-reference.md#2-funasr-websocket-2pass)。
+发送和接收由 TaskGroup 管理；异常导致会话级采集停止。详见 [ASR 协议](protocols.md#2-funasr-websocket-2pass)。
 
 ### 7.5 LLM 与分句接口
 
@@ -358,7 +358,7 @@ queue_reply_sentences 的切句参数是模块常量，不从调用者传入：�
 | Trace.save(directory) | directory:Path，settings.data_dir；session/turn 来自 Trace | await None；写 directory/session/turn.json；先生成 snapshot 默认不带预览 |
 | write_atomic(target, content) | target:Path，save 拼接结果；content:str，JSON ensure_ascii=false/indent=2 | 同步 None；创建父目录，先写同名 .tmp，再 replace；在线程调用，避免读到半文件 |
 
-完整响应、所有 duration 键、事件额外参数及文件字段见 [诊断字典](trace-schema.md)。
+完整响应、所有 duration 键、事件额外参数及文件字段见 [诊断字典](diagnostics.md)。
 
 ## 8. 配置参数逐项来源与校验
 
@@ -433,7 +433,7 @@ Connection 的 Context 不等于业务 session，transport 也可能被多轨共
 | reserve_repair_space(sender, codec) | 当前视频 sender；codec:str/video/VP8或video/H264 | None；包装下一编码帧，对大于1100字节载荷分片 |
 | split_vp8(payload, limit) / split_h264(payload, limit) | 已编码载荷 bytes；limit:int，当前调用固定1100，须足够容纳编码头 | list<bytes>；保持 VP8/H264 描述符/分片语义，H264 非法聚合/格式可 ValueError |
 
-这些函数不直接校验 HTTP 身份，也不产生新 session；二进制字段语义和位宽见 [网络协议字典](protocol-reference.md)。
+这些函数不直接校验 HTTP 身份，也不产生新 session；二进制字段语义和位宽见 [网络协议字典](protocols.md)。
 
 ### 9.3 TWCC 公共接口
 

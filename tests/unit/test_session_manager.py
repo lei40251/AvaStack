@@ -1,4 +1,4 @@
-"""共享容量、会话隔离与纯音频回环。无需外部模型或 SIP 服务器。"""
+"""共享容量、会话隔离与音视频协商。无需外部模型或 SIP 服务器。"""
 import asyncio
 import os
 import unittest
@@ -116,6 +116,7 @@ class SessionManagerTests(unittest.IsolatedAsyncioTestCase):
         pc = RTCPeerConnection(RTCConfiguration(iceServers=[]))
         self.addAsyncCleanup(pc.close)
         pc.addTrack(AudioStreamTrack())
+        pc.addTransceiver("video", direction="recvonly")
         await pc.setLocalDescription(await pc.createOffer())
         offer = {"type": "offer", "sdp": pc.localDescription.sdp}
         async with TestClient(TestServer(create_app(replace(self.settings, max_sessions=1)))) as client:
@@ -133,11 +134,9 @@ class SessionManagerTests(unittest.IsolatedAsyncioTestCase):
                 while (await client.get(url)).status != 404:
                     await asyncio.sleep(0.02)
 
-    async def test_audio_only_offer_and_reply_without_renderer(self):
-        # 即使部署配置了两种 Renderer，纯语音也不应请求头像、开渲染流或等待视频首帧。
-        settings = replace(self.settings, max_sessions=1, render_url="http://unused",
-                           direct_render_url="ws://unused/stream", demo_mode_picker=True,
-                           tts_sentence_streaming=False, render_reply_streaming=True)
+    async def test_video_required_and_conversation_reply(self):
+        settings = replace(self.settings, max_sessions=1, render_url="", direct_render_url="ws://unused/stream",
+                           demo_mode_picker=False, tts_sentence_streaming=False, render_reply_streaming=False)
         pc = RTCPeerConnection(RTCConfiguration(iceServers=[]))
         self.addAsyncCleanup(pc.close)
         pc.addTrack(AudioStreamTrack())
@@ -157,15 +156,27 @@ class SessionManagerTests(unittest.IsolatedAsyncioTestCase):
 
         async with TestClient(TestServer(create_app(settings))) as client:
             self.assertEqual((await client.post("/api/rtc", json=dict(offer, auto=False))).status, 400)
-            response = await client.post("/api/rtc", json=dict(offer, mode="direct"))
-            self.assertEqual(response.status, 400)
+            for mode in ("conversation", "direct"):
+                response = await client.post("/api/rtc", json=dict(offer, mode=mode))
+                self.assertEqual(response.status, 400)
+                self.assertIn("视频", await response.text())
+            video = pc.addTransceiver("video", direction="sendonly")
+            for direction in ("sendonly", "inactive"):
+                video.direction = direction
+                invalid = await pc.createOffer()
+                response = await client.post("/api/rtc", json=dict(offer, sdp=invalid.sdp))
+                self.assertEqual(response.status, 400)
+                self.assertIn("视频", await response.text())
+            video.direction = "sendrecv"
+            await pc.setLocalDescription(await pc.createOffer())
+            offer["sdp"] = pc.localDescription.sdp
             with patch.object(RendererClient, "render") as render, patch.object(RendererClient, "idle_video") as idle, \
                     patch.object(ASRClient, "stream_recognize", recognize), patch.object(LLMClient, "reply", return_value="你好"), \
                     patch.object(TTSClient, "synthesize", synthesize):
                 response = await client.post("/api/rtc", json=offer)
                 self.assertEqual(response.status, 200, await response.text())
                 answer = await response.json()
-                self.assertNotIn("m=video", answer["sdp"])
+                self.assertIn("a=sendonly", answer["sdp"].split("m=video", 1)[1])
                 await pc.setRemoteDescription(RTCSessionDescription(answer["sdp"], "answer"))
                 base = "/api/sessions/" + answer["session"]
                 self.assertEqual((await client.post("/api/rtc", json=offer)).status, 503)
@@ -183,7 +194,7 @@ class SessionManagerTests(unittest.IsolatedAsyncioTestCase):
                         await asyncio.sleep(0.02)
                 self.assertEqual(trace["status"], "complete", trace)
                 self.assertTrue(Path(settings.data_dir, answer["session"], trace["saved_turn"] + ".json").exists())
-                render.assert_not_called()
+                render.assert_awaited_once()
                 idle.assert_not_called()
             self.assertEqual((await client.delete(base)).status, 200)
             self.assertEqual((await client.get(base + "/trace")).status, 404)

@@ -11,7 +11,7 @@ from aiortc import RTCConfiguration, RTCPeerConnection, RTCSessionDescription
 from aiortc.mediastreams import MediaStreamError
 from av import AudioFrame, VideoFrame
 
-from smoke_demo import Input
+from wav_input import Input
 from studio.renderer.direct_stream import MAX_DIRECT_PAIRS, DirectStream
 from studio.renderer.protocol import PCM_CHUNK_BYTES
 from studio.media import StudioTrack

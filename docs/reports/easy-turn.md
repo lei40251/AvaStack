@@ -4,7 +4,7 @@
 
 ## 选型背景
 
-当前 [Session.on_asr_segment()](../services/studio/session/session.py) 在旧轮生成或播放期间收到新的非空 ASR 分段时，会调用 `interrupt_reply()`。用户说“嗯，也是”也可能触发这个条件。[PlaybackEcho](../services/studio/media/echo.py) 可以抑制播报回声，但真人附和仍会进入 ASR。以下实验没有改变这条链路。
+当前 [Session.on_asr_segment()](../../services/studio/session/session.py) 在旧轮生成或播放期间收到新的非空 ASR 分段时，会调用 `interrupt_reply()`。用户说“嗯，也是”也可能触发这个条件。[PlaybackEcho](../../services/studio/media/echo.py) 可以抑制播报回声，但真人附和仍会进入 ASR。以下实验没有改变这条链路。
 
 | 候选 | 与本项目的关系 | 验证状态 |
 |---|---|---|

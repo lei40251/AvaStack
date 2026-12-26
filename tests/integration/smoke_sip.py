@@ -72,9 +72,9 @@ async def main(http, trunk):
         )
         if trunk:
             dest = (HOST, 15060)
-            settings = replace(settings, sip_port=15062, asr_url="ws://127.0.0.1:29605",
-                               tts_url="http://127.0.0.1:29606", tts_speaker="ZH",
-                               llm_url="http://127.0.0.1:29607/v1", llm_model="qwen2.5-0.5b-instruct")
+            settings = replace(settings, sip_port=15062, asr_url="ws://funasr:10095",
+                               tts_url="http://melotts:50000", tts_speaker="ZH",
+                               llm_url="http://qwen:8000/v1", llm_model="qwen2.5-0.5b-instruct")
             if video:
                 from aiortc.codecs.h264 import H264Decoder, h264_depayload
                 from aiortc.jitterbuffer import JitterFrame

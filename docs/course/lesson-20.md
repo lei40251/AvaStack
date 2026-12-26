@@ -16,7 +16,7 @@ BYE                 ──→   释放会话和媒体
 200 OK              ←──
 ```
 
-这里是典型简化流程；临时响应、协商方式、事务和异常可能有变化。SDP 描述媒体地址、端口、编码等；确认信令与网络媒体连接是不同阶段。项目使用 PJSUA2 处理可选 SIP 信令，并在 Python 媒体层接入 RTP/RTCP。实际安全配置和允许范围应以 docs/sip-plan.md 和当前实现为准。
+这里是典型简化流程；临时响应、协商方式、事务和异常可能有变化。SDP 描述媒体地址、端口、编码等；确认信令与网络媒体连接是不同阶段。项目使用 PJSUA2 处理可选 SIP 信令，并在 Python 媒体层接入 RTP/RTCP。实际安全配置和允许范围应以 docs/sip.md 和当前实现为准。
 
 ## 二、来电、确认与回收的状态流转
 
@@ -179,7 +179,7 @@ asyncio.run(main())
 
 ## 五、真实媒体回归与验收
 
-在项目 Python 3.12 环境中运行 `PYTHONPATH=services:tests/unit python -m unittest test_sip_media`。该测试使用真实的 PCMA RTP 和 SDES-SRTP 套接字，模型由替身提供，可验证 SIP 媒体进入共享长连接 ASR 队列及回复回传与关闭。若要验证完整 INVITE、ACK、BYE 信令，需要安装 PJSUA2 并按 [SIP 接入文档](../sip-plan.md) 运行 `tests/integration/smoke_sip.py`（可加 `--srtp`）。两种测试关注不同层级。
+在项目 Python 3.12 环境中运行 `PYTHONPATH=services:tests/unit python -m unittest test_sip_media`。该测试使用真实的 PCMA RTP 和 SDES-SRTP 套接字，模型由替身提供，可验证 SIP 媒体进入共享长连接 ASR 队列及回复回传与关闭。若要验证完整 INVITE、ACK、BYE 信令，需要安装 PJSUA2 并按 [SIP 接入文档](../sip.md) 运行 `tests/integration/smoke_sip.py`（可加 `--srtp`）。两种测试关注不同层级。
 
 - [ ] 能说明 JS async 函数与 Python 同步事件回调的启动差异。
 - [ ] 能画出典型来电信令与 RTP 媒体的分层时序。

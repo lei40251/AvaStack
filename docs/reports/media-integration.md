@@ -53,7 +53,7 @@ Melo分句实际依次提交“你好！”与“有什么我可以帮助你的�
 - 正式入口抓包关闭且未产生任何轮次时，关闭后capture四项均false，turns=[]，capture.zip为404“该会话暂无已保存的诊断文件”
 - 正式入口允许匹配的Origin，拒绝其他Origin（403“Origin 不匹配”）；OPTIONS返回405，HEAD /healthz返回200且无Body
 
-这些响应与 [外部API说明](external-api.md) 和 [诊断字典](trace-schema.md) 一致。
+这些响应与 [外部API说明](../api.md) 和 [诊断字典](../diagnostics.md) 一致。
 
 ## 4. 本次明确的说明边界
 
@@ -67,4 +67,4 @@ Melo分句实际依次提交“你好！”与“有什么我可以帮助你的�
 
 ## 5. 后续弱网专项验证
 
-后续已单独完成真实Chrome视频下行20%丢包的NACK/RTX验证，并分析用户提供会话中的RED/Opus FEC/PLC证据，见 [音频弱网恢复与抓包识别](audio-resilience.md)。第4节的未覆盖项描述本页原始完整链路测试范围，不包括这次后续专项验证。
+后续已单独完成真实Chrome视频下行20%丢包的NACK/RTX验证，并分析用户提供会话中的RED/Opus FEC/PLC证据，见 [音频弱网恢复与抓包识别](../testing.md#音频弱网恢复)。第4节的未覆盖项描述本页原始完整链路测试范围，不包括这次后续专项验证。

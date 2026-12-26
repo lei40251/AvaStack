@@ -1,8 +1,8 @@
 # 外部对接接口与参数
 
-依据当前仓库实现整理。本文区分业务客户端接入 Studio 和模型服务替换两种方向；进程内接口见 [模块间文档](module-interfaces.md)。地址、端口随部署配置变化，以下 Studio 示例使用 http://127.0.0.1:29400；本机独立正式部署入口见 [README](../README.md#独立本地-qwen-部署)。
+依据当前仓库实现整理。本文区分业务客户端接入 Studio 和模型服务替换两种方向；进程内接口见 [模块间文档](modules.md)。地址、端口随部署配置变化，以下 Studio 示例使用 http://127.0.0.1:29400；本机独立正式部署入口见 [部署指南](deployment.md#独立本地-qwen-部署)。
 
-详细索引：[逐接口说明](#26-逐接口使用说明) · [响应与事件字段](trace-schema.md) · [WS/SSE/媒体协议字段](protocol-reference.md) · [全部文档](../README.md#文档与测试)
+详细索引：[逐接口说明](#26-逐接口使用说明) · [响应与事件字段](diagnostics.md) · [WS/SSE/媒体协议字段](protocols.md) · [全部文档](README.md)
 
 ## 1. 通用约定
 
@@ -99,7 +99,7 @@ sequenceDiagram
     end
 ```
 
-[静态 SVG 预览](diagrams/external-api-3.svg)
+[静态 SVG 预览](api-session-close.svg)
 
 
 对话连接统一由 FunASR 自动分轮；原声直驱持续送音。收到 rtc HTTP 成功响应后仍需等待媒体连接就绪。旧手动录音 start/stop 路由已删除，旧客户端需改用自动对话。
@@ -256,7 +256,7 @@ iceServers 为数组；未配置 TURN_URL 时为空。iceTransportPolicy 仅在 
 
 ### 2.4 状态、轮次与下载字段
 
-直驱 trace 返回 [直驱状态字段](trace-schema.md#直驱状态)，对话 trace 附带：
+直驱 trace 返回 [直驱状态字段](diagnostics.md#直驱状态)，对话 trace 附带：
 
 | 字段 | 类型 | 含义 |
 | --- | --- | --- |
@@ -303,7 +303,7 @@ curl -fS "$BASE/api/sessions/$SESSION/capture.zip" -o session.zip
 
 ### 2.6 逐接口使用说明
 
-以下每项均受第 1 节通用约定约束。响应快照的完整嵌套字段见 [轮次与诊断字典](trace-schema.md)，模型消息逐字段解释见 [协议字典](protocol-reference.md)。
+以下每项均受第 1 节通用约定约束。响应快照的完整嵌套字段见 [轮次与诊断字典](diagnostics.md)，模型消息逐字段解释见 [协议字典](protocols.md)。
 
 #### GET /healthz：检查 Studio HTTP 服务就绪
 
@@ -334,7 +334,7 @@ curl -fS "$BASE/api/sessions/$SESSION/capture.zip" -o session.zip
 - **功能/时机**：在获取麦克风、添加音频轨及所需的下行视频 transceiver、完成本地 Offer/ICE gathering 后调用一次
 - **请求位置**：Content-Type: application/json，Body 为第 2.3 节对象；无 session 路径参数、无 query
 - **输入来源**：type/sdp 来自 peer.localDescription；uplink_loss/rtp_repair 来自用户或集成配置
-- **参数范围**：字段表见第 2.3 节；更详细的逐字段处理、未知字段行为见 [信令字段](protocol-reference.md#1-http-信令和连接选项)
+- **参数范围**：字段表见第 2.3 节；更详细的逐字段处理、未知字段行为见 [信令字段](protocols.md#1-http-信令和连接选项)
 - **副作用**：创建 RTCPeerConnection 与 Session、注册音频采集、按协商添加下行轨、安装 RTC 包装、创建一小时回收任务
 - **成功响应**：200 JSON；此时还应等待 PeerConnection connected，会话将自动接收音频
 
@@ -627,11 +627,11 @@ curl -fS http://127.0.0.1:18081/render -H 'Content-Type: audio/wav' \
 | STUDIO_TTS_CACHE_SIZE | 0–32，0 关闭 |
 | STUDIO_RTC_DIAGNOSTICS | 1 开启明文媒体与信令诊断，默认关闭 |
 
-本表是程序配置能力，不保证每项都已由 Compose 透传。直接启动 Settings.load() 默认 TTS_SPEAKER 为“中文女”，与自带 MeloTTS 所需 ZH 不符；正式 Compose 和 Demo 均显式使用 ZH。分句/FEC 的代码默认与 Compose 默认也有差异，部署应按 [README](../README.md#正式部署的分句流水配置) 与实际文件组合确认。
+本表是程序配置能力，不保证每项都已由 Compose 透传。直接启动 Settings.load() 默认 TTS_SPEAKER 为“中文女”，与自带 MeloTTS 所需 ZH 不符；正式 Compose 和 Demo 均显式使用 ZH。分句/FEC 的代码默认与 Compose 默认也有差异，部署应按 [部署指南](deployment.md#正式部署的分句流水配置) 与实际文件组合确认。
 
 ## 头像制作与选择
 
-先按[部署说明](../README.md#docker-头像制作)准备权重。以下命令从 Studio 入口上传，使用实际端口和本机素材路径替换示例。每次上传会创建一个新头像。
+先按[部署说明](deployment.md#docker-头像制作)准备权重。以下命令从 Studio 入口上传，使用实际端口和本机素材路径替换示例。每次上传会创建一个新头像。
 
 ```bash
 base=http://127.0.0.1:29500

@@ -96,6 +96,8 @@ with TemporaryDirectory() as directory:
 
 ## 二、异步上下文管理器
 
+**[随堂推演：第二次 yield 把 200 交给了谁？](lesson-12-async-context.md)** 从缩进和计数器开始，逐步加回异步生成器、退出检查和装饰器。每一步都有完整代码、预测题和可展开的答案。
+
 async with 会 await `__aenter__` 和 `__aexit__` 的结果，使连接建立、响应回收等步骤能够等待异步 I/O。JS 在支持相关运行时或库时可以用 using/await using、也可以显式调用 dispose 表达类似约定；Python 的上下文管理器则通过 `__enter__`/`__exit__` 或 `__aenter__`/`__aexit__` 实现协议。contextlib.asynccontextmanager 可以把异步生成器包装为上下文管理器；yield 前是进入，yield 后是退出。只有一次 yield，资源使用阶段的异常会回到 yield 所在位置。
 
 异步 HTTP 响应是实际的异步上下文管理器（[renderer_client.py](../../services/studio/providers/renderer_client.py#L32-L40)）
@@ -178,6 +180,26 @@ async def lifespan(self, app):
 - finally：将 SIP 的 accepting 置 False，await self.sessions.close_all()，再 await sip.stop()（若启用）；随后退出 ClientSession 的 async with，关闭连接池。
 
 关闭会话需要连接池仍可用，否则模型流和会话清理可能同时遇到已关闭连接。实际代码中 SIP 启动先于主体 try/yield；SipEndpoint.start() 自身负责部分初始化失败后的 libDestroy。学习时应区分进入失败、业务异常和正常关闭。
+
+<a id="gather-cancellation"></a>
+
+### B 失败后，谁会取消 C？谁会等待 C？
+
+[SessionManager.close_all()](../../services/studio/session/session_manager.py#L81-L83) 用 `gather(..., return_exceptions=True)` 并发关闭会话。把 `return_exceptions` 读作**把异常当作结果返回**。记住两件事就够了：**True 收集异常，False 传播异常。两者都不会因为 B 抛出普通异常而取消 C。**
+
+假设 A、B、C 同时开始，A 在第 1 秒成功，B 在第 2 秒抛出 `ValueError`，C 原本需要 3 秒。下表假设没有外部取消，事件循环保持运行。
+
+| 方式 | B 失败时会请求取消 C 吗？ | 调用方等到什么时候？ |
+|---|---|---|
+| `gather(..., return_exceptions=True)` | 不会 | 约第 3 秒，C 完成后按输入顺序返回结果，B 的位置是异常对象。类似 JS 的 `Promise.allSettled()`，结果结构不同 |
+| `gather(...)`，默认 `False` | 不会 | 约第 2 秒就向调用方抛出 B 的异常，C 可以继续运行。类似 JS 的 `Promise.all()` |
+| `asyncio.TaskGroup` | 会 | 退出任务组前等 C 处理取消、完成清理，再向外抛出异常组。清理耗时也要算进去 |
+
+**为什么默认的 gather 有时看起来取消了 C？** 如果 B 的异常让 `main()` 提前结束，`asyncio.run()` 在关闭事件循环前会请求取消并等待剩余任务。即使 `main()` 捕获异常后立即返回，C 也可能因此被取消。如果 `main()` 捕获异常后继续运行到第 3 秒以后，C 就有时间正常完成。
+
+另外，直接调用 `task_c.cancel()`，或者取消仍在等待的 `gather`，也会请求取消 C。后者与 `return_exceptions` 的取值无关。若默认的 `gather` 已经抛出 B 的异常并结束，此时再调用它的 `cancel()` 就不会取消 C。
+
+回到 Studio，单个会话关闭失败时，`close_all()` 仍会等其他会话的关闭调用结束，再由上层停止 SIP。它没有读取返回列表，因此不能据此认定所有会话都关闭成功。[close()](../../services/studio/session/session_manager.py#L74-L79) 还用 `asyncio.shield()` 保护共享清理任务，取消等待它的协程不会把这次取消传给底层清理任务。
 
 ### 提前退出时关闭异步生成器
 

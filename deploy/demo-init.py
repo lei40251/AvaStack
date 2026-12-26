@@ -1,5 +1,5 @@
 # 一次性初始化演示卷：保留已有 TURN 密钥，并据此生成 coturn 配置
-# 初始化容器以 root 运行，将三个数据卷的所有者交给 Studio 使用的 UID/GID 1000
+# 初始化容器以 root 运行，将数据目录的所有者交给 Studio 使用的 UID/GID 1000
 import os
 import secrets
 from pathlib import Path
@@ -28,5 +28,4 @@ secret = secret_file.read_text(encoding="ascii").strip()
     "log-file=stdout\n",
     encoding="ascii",
 )
-for data_dir in ("/data", "/data-moss", "/data-kokoro"):
-    os.chown(data_dir, 1000, 1000)
+os.chown("/data", 1000, 1000)

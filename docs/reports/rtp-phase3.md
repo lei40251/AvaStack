@@ -58,15 +58,15 @@
 
 ## 实现与复现
 
-- [TWCC](../services/studio/rtc/twcc.py) 合并最近 600 ms 的发送记录，按序号去重、修正迟到确认、处理参考时间回绕。按收发跨度较长者估计吞吐并平滑，结合窗口丢包和排队趋势退让。低需求时避免持续探测。
-- [视频发送](../services/studio/rtc/extended_media.py) 从编码器接受的目标继续调整，避免控制目标远低于编码器下限。主视频仍超出预算时，[发送策略](../services/studio/rtc/video_send.py) 临时减少编码帧数，最多连续跳两帧，自动 FEC 最多一行。先解除限帧，稳定后分步回到拥塞前目标，再按需求探测。未协商 TWCC 时沿用原有反馈路径。
+- [TWCC](../../services/studio/rtc/twcc.py) 合并最近 600 ms 的发送记录，按序号去重、修正迟到确认、处理参考时间回绕。按收发跨度较长者估计吞吐并平滑，结合窗口丢包和排队趋势退让。低需求时避免持续探测。
+- [视频发送](../../services/studio/rtc/extended_media.py) 从编码器接受的目标继续调整，避免控制目标远低于编码器下限。主视频仍超出预算时，[发送策略](../../services/studio/rtc/video_send.py) 临时减少编码帧数，最多连续跳两帧，自动 FEC 最多一行。先解除限帧，稳定后分步回到拥塞前目标，再按需求探测。未协商 TWCC 时沿用原有反馈路径。
 - 在项目根目录按[第一阶段环境](rtp-baseline.md#复现)准备 Python、Node 和 Chrome。固定场景沿用原命令。动态场景如下，汇总写入 `.local/weaknet/rtp-adaptation.json`，每次覆盖，需提前另存。
 
 ```powershell
 $env:PYTHONPATH = 'services;tests/unit'
 $env:RTP_ADAPTATION_TEST = '1'
 try {
-    & '.\.local\windows-demo-venv\Scripts\python.exe' -B tests/browser/rtp_baseline.py
+    py -3.12 -B tests/browser/rtp_baseline.py
 } finally {
     Remove-Item Env:RTP_ADAPTATION_TEST
 }

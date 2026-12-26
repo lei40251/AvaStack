@@ -34,7 +34,7 @@ services:
       STUDIO_OPUS_PACKET_LOSS: "${STUDIO_OPUS_PACKET_LOSS:-10}"
       # Studio 连接的 FunASR WebSocket 地址，地址按当前网络模式选择
       ASR_URL: "ws://127.0.0.1:${ASR_PORT:-11095}"
-      # 当前入口所使用的 TTS HTTP 地址，三个演示入口分别指向不同引擎
+      # 正式部署使用的 TTS HTTP 地址
       TTS_URL: "http://127.0.0.1:${TTS_PORT:-15000}"
       # 提交给 TTS 的 spk_id；需匹配引擎允许的音色标识
       TTS_SPEAKER: "${TTS_SPEAKER:-ZH}"

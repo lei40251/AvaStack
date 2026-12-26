@@ -121,7 +121,7 @@ def red_sequence(sequence, timestamp, delta, duration, last_sequence, last_times
 - [opus_receive.py](../../services/studio/rtc/opus_receive.py) 中 OpusReorderBuffer 管理乱序、预缓冲；OpusFecDecoder 参与解码和丢包恢复。识别普通媒体包、重复包、迟到或缺失包的差别。
 - [video_send.py](../../services/studio/rtc/video_send.py) 的 VideoSendPolicy 根据反馈考虑发送、节奏、关键帧及修复；具体配置参照当前代码。
 - RTX/NACK 可将需要重传的包重新请求；FEC 利用冗余恢复部分丢失；关键帧请求用于解码恢复；TWCC 等反馈帮助估计传输状况。每种机制是否实际启用取决于 SDP、项目配置和当前媒体策略。
-- [docs/media-integration.md](../media-integration.md)、[docs/protocol-reference.md](../protocol-reference.md) 提供项目协议说明；不要把单一媒体指标当作整个音视频体验。
+- [docs/reports/media-integration.md](../reports/media-integration.md)、[docs/protocols.md](../protocols.md) 提供项目协议说明；不要把单一媒体指标当作整个音视频体验。
 
 ## 四、诊断练习
 

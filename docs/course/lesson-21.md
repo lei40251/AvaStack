@@ -55,7 +55,7 @@ PYTHONPATH=services:tests/unit python -m unittest test_rtp_delta
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=services:tests/unit python -m unittest discover -s tests/unit
 ```
 
-Studio 的 Python 入口可从 services 目录运行 python -m studio，运行前需要所需服务和环境设置。部署 demo 应根据当前 README 的 Intel GPU/WSL 或 Windows 等适用入口操作。若已有运行的 demo，可以查看 /healthz、页面或对应冒烟脚本；如果模型和硬件不齐，使用 TestServer 和 fake 验证局部功能。
+Studio 的 Python 入口可从 services 目录运行 python -m studio，运行前需要所需服务和环境设置。部署 Demo 请按 README 的统一 Docker Demo 说明操作。若已有运行的 demo，可以查看 /healthz、页面或对应冒烟脚本；如果模型和硬件不齐，使用 TestServer 和 fake 验证局部功能。
 
 实际项目的 WSL Docker demo 日志入口示意（需要相关服务已经按 README 启动）：
 
@@ -120,7 +120,7 @@ except Exception as error:
 - snapshot 根据阶段 start/end 计算 elapsed，处理 failure 状态和首帧延迟，并在具备统计时调用 rtp_delta。
 - save 将 snapshot 序列化，再 to_thread 调用 write_atomic。临时文件写完后替换目标，避免读取半份 JSON。
 
-[docs/trace-schema.md](../trace-schema.md) 描述诊断载荷；API 在 /api/sessions/{session}/trace 读取会话实时诊断。可利用现有 demo 观察 input.end、llm.first_token、tts.first_bytes、media.audio_first_frame 等事件。流式阶段可能重叠，不能把各阶段耗时简单相加推断端到端延迟。
+[docs/diagnostics.md](../diagnostics.md) 描述诊断载荷；API 在 /api/sessions/{session}/trace 读取会话实时诊断。可利用现有 demo 观察 input.end、llm.first_token、tts.first_bytes、media.audio_first_frame 等事件。流式阶段可能重叠，不能把各阶段耗时简单相加推断端到端延迟。
 
 如果 input.end=100、asr.end=180、media.audio_first_frame=560，根据上面的实际 snapshot 算法，after_input_to_audio 为 460 ms，after_input_to_asr 为 80 ms。若事件缺失，先检查阶段是否启动、失败或当前模式没有该阶段；现有 snapshot 会省略缺少起止标记的指标。
 

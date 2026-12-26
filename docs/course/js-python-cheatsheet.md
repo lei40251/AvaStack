@@ -269,7 +269,7 @@ JS 调用 async 函数会立即执行到首次 await；Python 调用 async def �
 6. 绑定方法的 self、类属性、浅拷贝、冻结对象与 JS 类比时尤其关注共享引用。
 7. 类型注解和 TypedDict 不自动验证输入；Python except 可选择异常类型。
 8. 直接调用协程函数不会执行，await 裸协程也不保证让出事件循环。
-9. gather 默认不取消兄弟任务；TaskGroup 在非取消异常时请求取消其余任务，退出前等待清理。
+9. [B 失败后，谁取消 C、谁等待 C？](lesson-12.md#gather-cancellation) `return_exceptions` 意为“把异常当作结果返回”。B 抛出普通异常时，默认 `gather` 像 `Promise.all` 一样立即传播异常，设为 `True` 则像 `Promise.allSettled` 一样等全部完成、收集结果。两者都不会因此取消 C。`TaskGroup` 会请求取消 C 并等待清理。
 10. CancelledError 是 BaseException；finally 仍可清理。取消等待线程不保证线程停止。
 11. 异常组需按 except* 拆分；超时和 shield 会改变取消传播路径。
 12. 有界队列用于背压；异步生成器需要正确完成或关闭。

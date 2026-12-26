@@ -1,4 +1,4 @@
-"""用同一录音重复驱动 Windows 原生 Renderer → Studio → WebRTC。"""
+"""用同一录音重复驱动 Renderer → Studio → WebRTC。"""
 
 import argparse
 import asyncio
@@ -20,7 +20,7 @@ from aiortc.codecs.h264 import H264Encoder
 from aiortc.codecs.vpx import Vp8Encoder
 from aiortc.mediastreams import MediaStreamError
 
-from smoke_demo import Input
+from wav_input import Input
 from studio.api.app import create_app as studio_app
 from studio.config import Settings
 from studio.renderer.protocol import STREAM_VIDEO_FPS

@@ -18,7 +18,7 @@ AvaStack 就是搭这套系统的工程。它的核心服务端叫 **Studio**，
 
 项目里除了 Studio，还有 FunASR（语音识别）、Qwen（大模型）、三种 TTS（语音合成）、Wav2Lip Renderer（口型渲染）等独立服务。Studio 是把它们串起来的那个"大脑"。
 
-> 对应文档：`README.md`、`docs/architecture.md`。
+> 对应文档：`README.md`、`docs/README.md`。
 
 ---
 
@@ -120,7 +120,7 @@ def main():
 
 1. 在终端运行 `python --version`，确认输出版本号。
 2. 用编辑器打开 `services/studio/__main__.py`，对照上面的表格读一遍。
-3. 打开 `docs/architecture.md` 和 `services/studio/README.md`，浏览一眼，知道"详细文档在哪里"。
+3. 打开 `docs/README.md` 和 `services/studio/README.md`，浏览一眼，知道"详细文档在哪里"。
 
 ---
 

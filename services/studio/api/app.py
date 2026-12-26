@@ -5,8 +5,6 @@
 下游：api/webrtc.py、api/avatar.py、api/diagnostics.py、config.py、providers/model_clients.py、session/session_manager.py、media/tracks.py、sip/signaling.py。
 """
 
-import asyncio
-import os
 from contextlib import AsyncExitStack
 import logging  # 标准库 logging：日志记录
 import weakref  # 标准库 weakref：弱引用
@@ -85,10 +83,6 @@ class StudioApp:
 
                 sip = SipEndpoint(self.settings, self.sessions, self.tts_providers["melo"])
                 await resources.enter_async_context(sip.running())
-            # Windows 后台进程没有控制台信号，通过本次启动独有的文件请求正常退出。
-            stop_file = os.getenv("STUDIO_DEMO_STOP_FILE")
-            if stop_file:
-                watcher = asyncio.create_task(_watch_stop(Path(stop_file)))
             # yield 将控制权交还给 HTTP 应用，应用此时正常服务请求
             try:
                 yield
@@ -96,9 +90,6 @@ class StudioApp:
                 # 先拒绝新 SIP 呼叫，再关闭共享 SessionManager 中所有连接，最后停止信令端点
                 if sip:
                     sip.accepting = False
-                if stop_file:
-                    watcher.cancel()
-                    await asyncio.gather(watcher, return_exceptions=True)
                 await self.sessions.close_all()
 
     # 按路由中的会话标识查找对象，已回收的会话转换为 HTTP 404
@@ -183,12 +174,6 @@ def create_app(settings):
         ]
     )
     return application
-
-
-async def _watch_stop(path):
-    while not path.exists():
-        await asyncio.sleep(0.5)
-    raise web.GracefulExit()
 
 
 # 程序主入口加载环境配置和日志设置，再运行 aiohttp HTTP 服务器的事件循环

@@ -1,21 +1,21 @@
 #!/usr/bin/env bash
-# 在 Ubuntu WSL 内运行，固定项目名，避免覆盖原生 Demo 的模型容器。
+# 两种渲染模式共用同一个 Compose 项目和数据卷。
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
-source deploy/compose.sh
-overlay=$(compose_overlay compose.demo.yaml unified)
-if [[ ${AVASTACK_DUAL_GPU:-0} == 1 ]]; then
-    extra=$(compose_overlay compose.demo.yaml low-latency)
-    overlay+=$'\n---\n'"$extra"
-fi
 compose=(docker compose --env-file .env -p xavatar-unified
-    -f compose.yaml -f compose.demo.yaml -f -)
+    -f compose.yaml -f compose.demo.yaml)
+if [[ ${AVASTACK_DUAL_GPU:-0} == 1 ]]; then
+    source deploy/compose.sh
+    overlay=$(compose_overlay compose.demo.yaml low-latency)
+    compose+=(-f -)
+    exec <<< "$overlay"
+fi
 if [[ ${1:-} == prepare-avatar ]]; then
     shift
-    model_dir=$("${compose[@]}" config --format json <<< "$overlay" | python3 -c '
+    model_dir=$("${compose[@]}" config --format json | python3 -c '
 import json, sys
 mounts = json.load(sys.stdin)["services"]["wav2lip"]["volumes"]
 print(next(v["source"] for v in mounts if v["target"] == "/models"))')
     exec python3 services/studio/avatar/s3fd.py "$model_dir" "$@"
 fi
-exec "${compose[@]}" "$@" <<< "$overlay"
+exec "${compose[@]}" "$@"

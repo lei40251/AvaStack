@@ -71,13 +71,12 @@ class WebRTCAPI:
             media = SessionDescription.parse(body["sdp"]).media
         except (ValueError, IndexError, AssertionError) as error:
             raise web.HTTPBadRequest(text="SDP offer 无效") from error
-        # 集合推导式只收集实际启用且端口非零的媒体类型；纯音频对话允许没有视频
-        kinds = {m.kind for m in media if m.port and m.direction != "inactive"}
-        has_video = "video" in kinds
-        if "audio" not in kinds:
+        # 两种模式都要求浏览器能接收数字人视频。
+        active = [m for m in media if m.port and m.direction != "inactive"]
+        if not any(m.kind == "audio" for m in active):
             raise web.HTTPBadRequest(text="需要音频轨")
-        if not has_video and (direct or avatar):
-            raise web.HTTPBadRequest(text="直驱或指定头像需要视频轨")
+        if not any(m.kind == "video" and m.direction in (None, "recvonly", "sendrecv") for m in active):
+            raise web.HTTPBadRequest(text="需要可接收的视频轨")
         if avatar:
             if not self.settings.direct_render_url or not (direct or self.settings.render_reply_streaming):
                 raise web.HTTPBadRequest(text="当前模式不支持选择头像")
@@ -110,7 +109,7 @@ class WebRTCAPI:
                 providers,
                 session_settings,
                 direct=direct,
-                video=has_video,
+                video=True,
                 lease_seconds=3600,
             )
         except SessionLimitReached:
@@ -164,7 +163,7 @@ class WebRTCAPI:
                     idle_url = idle_url.update_query(reply="1")
             # 满足视频待机条件时预取原始画面；预取失败记录日志但不阻断通话
             if idle_url or (
-                has_video and not direct and self.settings.demo_mode_picker and self.settings.render_url
+                not direct and self.settings.demo_mode_picker and self.settings.render_url
             ):
                 try:
                     session.idle_video = await providers.renderer.idle_video(idle_url)
@@ -177,20 +176,19 @@ class WebRTCAPI:
             if self.settings.demo_mode_picker and not direct and engine == "melo":
                 # 补偿 MeloTTS 约 12 dB 的电平差，峰值仍由音轨限制。
                 gain *= 4.0
-            # 添加本端送给浏览器播放的音频轨及可选视频轨，轨道从 Session 拉取帧
+            # 添加本端送给浏览器播放的音频轨及视频轨，轨道从 Session 拉取帧
             pc.addTrack(self.track_factory(session, "audio", audio_rate, gain=gain))
-            if has_video:
-                pc.addTrack(self.track_factory(session, "video"))
-                if not direct:
-                    video = next(item for item in pc.getTransceivers() if item.kind == "video")
-                    video.setCodecPreferences(preferred)
+            pc.addTrack(self.track_factory(session, "video"))
+            if not direct:
+                video = next(item for item in pc.getTransceivers() if item.kind == "video")
+                video.direction = "sendonly"
+                video.setCodecPreferences(preferred)
             # 在协商 Answer 前后安装音频编码、解码、丢包模拟、FEC/RTX 等连接级 RTP 策略
             configure_audio_senders(pc, body["sdp"], self.settings, session.id, rtc)
             # 直驱即使未开启 FEC，也能跳过填充序号并保留紧接着的原声。
             configure_audio_receivers(pc, self.settings, rtc, reorder_opus=direct,
                                       low_latency=bool(session.direct_stream and session.direct_stream.raw_frames))
-            if has_video:
-                configure_video_resilience(pc, body["sdp"], rtc)
+            configure_video_resilience(pc, body["sdp"], rtc)
             extended = ExtendedMedia(pc, body["sdp"], repair_options, rtc)
             configure_uplink_loss(pc, uplink_loss, rtc)
             extended.install_receive()
